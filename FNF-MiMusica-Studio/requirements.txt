@@ -1,0 +1,15 @@
+--extra-index-url https://download.pytorch.org/whl/cpu
+torch
+torchaudio
+demucs
+librosa
+scipy
+soundfile
+numpy
+onnxruntime
+faster-whisper
+pretty-midi
+resampy
+mir-eval
+yt-dlp
+beat-this @ https://github.com/CPJKU/beat_this/archive/main.zip
