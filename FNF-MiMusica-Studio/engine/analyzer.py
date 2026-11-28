@@ -1,0 +1,726 @@
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import numpy as np
+import soundfile as sf
+import librosa
+from scipy.signal import butter, sosfiltfilt
+from scipy.ndimage import gaussian_filter1d, binary_closing, binary_opening
+
+from .config import SR, ANA_SR, HOP
+from .neural import (
+    track_beats_neural,
+    transcribe_basic_pitch,
+    transcribe_whisper_words,
+)
+from .some_engine import transcribe_singing_some
+from .neural_refiner import predict_neural_refiner
+
+
+def convert_to_stereo_44k_wav(src_path: str, dst_wav: str):
+    os.makedirs(os.path.dirname(dst_wav), exist_ok=True)
+    subprocess.run(
+        [
+            "ffmpeg", "-y", "-v", "error",
+            "-i", src_path,
+            "-ar", str(SR),
+            "-ac", "2",
+            "-c:a", "pcm_s16le",
+            dst_wav,
+        ],
+        check=True,
+    )
+
+
+def separate_stems(src_path: str, stems_dir: str, progress_cb=None):
+    """Run local HTDemucs two-stem vocal separation with live progress updates."""
+    os.makedirs(stems_dir, exist_ok=True)
+    voc_dst = os.path.join(stems_dir, "vocals.wav")
+    inst_dst = os.path.join(stems_dir, "no_vocals.wav")
+    if os.path.exists(voc_dst) and os.path.exists(inst_dst):
+        if progress_cb:
+            progress_cb(42, "Usando stems separados en caché...")
+        return voc_dst, inst_dst
+
+    if progress_cb:
+        progress_cb(5, "Preparando audio a 44.1 kHz estéreo...")
+
+    src_wav = os.path.join(stems_dir, "_source_44k.wav")
+    convert_to_stereo_44k_wav(src_path, src_wav)
+
+    tmp_out = os.path.join(stems_dir, "_demucs_tmp")
+    if os.path.exists(tmp_out):
+        shutil.rmtree(tmp_out, ignore_errors=True)
+    os.makedirs(tmp_out, exist_ok=True)
+
+    if progress_cb:
+        progress_cb(10, "Separando voz e instrumental con IA (HTDemucs)...")
+
+    cmd = [
+        sys.executable, "-m", "demucs",
+        "--two-stems=vocals",
+        "-n", "htdemucs",
+        "-o", tmp_out,
+        src_wav,
+    ]
+    proc = subprocess.Popen(
+        cmd,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        bufsize=1,
+        encoding="utf-8",
+        errors="replace",
+    )
+
+    pct_re = re.compile(r"(\d{1,3})%\|")
+    last_lines = []
+    if proc.stdout:
+        buf = ""
+        while True:
+            ch = proc.stdout.read(1)
+            if not ch:
+                break
+            if ch in ("\r", "\n"):
+                line = buf.strip()
+                buf = ""
+                if line:
+                    last_lines.append(line)
+                    last_lines = last_lines[-20:]
+                    m = pct_re.search(line)
+                    if m and progress_cb:
+                        p = int(m.group(1))
+                        mapped = 10 + int(p * 0.34)
+                        progress_cb(mapped, f"Separando voz e instrumental con IA ({p}%)...")
+            else:
+                buf += ch
+
+    rc = proc.wait()
+    if rc != 0:
+        tail = "\n".join(last_lines[-8:])
+        raise RuntimeError(f"HTDemucs falló (código {rc}): {tail}")
+
+    found_voc = None
+    found_inst = None
+    for root, _, files in os.walk(tmp_out):
+        for fn in files:
+            if fn == "vocals.wav":
+                found_voc = os.path.join(root, fn)
+            elif fn == "no_vocals.wav":
+                found_inst = os.path.join(root, fn)
+
+    if not found_voc or not found_inst:
+        raise RuntimeError("No se encontraron vocals.wav / no_vocals.wav tras HTDemucs.")
+
+    shutil.move(found_voc, voc_dst)
+    shutil.move(found_inst, inst_dst)
+    shutil.rmtree(tmp_out, ignore_errors=True)
+    if os.path.exists(src_wav):
+        try:
+            os.remove(src_wav)
+        except OSError:
+            pass
+
+    if progress_cb:
+        progress_cb(46, "Separación completada correctamente.")
+    return voc_dst, inst_dst
+
+
+def load_stems(stems_dir: str):
+    voc, sr_v = sf.read(os.path.join(stems_dir, "vocals.wav"), dtype="float32")
+    inst, sr_i = sf.read(os.path.join(stems_dir, "no_vocals.wav"), dtype="float32")
+    if voc.ndim == 1:
+        voc = np.stack([voc, voc], axis=-1)
+    if inst.ndim == 1:
+        inst = np.stack([inst, inst], axis=-1)
+    if sr_v != SR:
+        voc = np.stack([librosa.resample(voc[:, c], orig_sr=sr_v, target_sr=SR) for c in range(2)], axis=-1).astype(np.float32)
+    if sr_i != SR:
+        inst = np.stack([librosa.resample(inst[:, c], orig_sr=sr_i, target_sr=SR) for c in range(2)], axis=-1).astype(np.float32)
+    n = min(len(voc), len(inst))
+    return voc[:n], inst[:n]
+
+
+def slice_stems(voc_st: np.ndarray, inst_st: np.ndarray, trim_start: float, trim_end: float):
+    total_s = len(inst_st) / SR
+    t0 = max(0.0, min(float(trim_start), total_s - 2.0))
+    t1 = max(t0 + 2.0, min(float(trim_end), total_s))
+    s0 = int(round(t0 * SR))
+    s1 = int(round(t1 * SR))
+    v = voc_st[s0:s1].copy()
+    i = inst_st[s0:s1].copy()
+    fade_n = min(int(1.2 * SR), max(0, len(i) // 10))
+    if fade_n > 0 and (total_s - t1) > 0.4:
+        ramp = np.linspace(1.0, 0.0, fade_n, dtype=np.float32)[:, None]
+        v[-fade_n:] *= ramp
+        i[-fade_n:] *= ramp
+    return v, i, t0, t1
+
+
+def build_waveform_peaks(voc_st: np.ndarray, inst_st: np.ndarray, n_bins: int = 1200):
+    n = min(len(voc_st), len(inst_st))
+    if n < 10:
+        return {"vocals": [0.0], "inst": [0.0]}
+    v_mono = np.abs(voc_st[:n].mean(axis=1))
+    i_mono = np.abs(inst_st[:n].mean(axis=1))
+    bins = min(n_bins, max(60, n // 512))
+    edges = np.linspace(0, n, bins + 1, dtype=int)
+    vp = np.array([float(np.max(v_mono[edges[k]:max(edges[k] + 1, edges[k + 1])])) for k in range(bins)], dtype=np.float32)
+    ip = np.array([float(np.max(i_mono[edges[k]:max(edges[k] + 1, edges[k + 1])])) for k in range(bins)], dtype=np.float32)
+    v_norm = max(float(np.percentile(vp, 99.5)) if np.any(vp > 0) else 1.0, 1e-4)
+    i_norm = max(float(np.percentile(ip, 99.5)) if np.any(ip > 0) else 1.0, 1e-4)
+    return {
+        "vocals": [round(min(1.0, float(x / v_norm)), 3) for x in vp],
+        "inst": [round(min(1.0, float(x / i_norm)), 3) for x in ip],
+    }
+
+
+def detect_auto_trim(voc_st: np.ndarray, inst_st: np.ndarray):
+    mix_m = (voc_st.mean(axis=1) + inst_st.mean(axis=1)) * 0.5
+    win = int(0.10 * SR)
+    n_win = max(1, len(mix_m) // win)
+    rms = np.array([float(np.sqrt(np.mean(mix_m[k * win:(k + 1) * win] ** 2))) for k in range(n_win)])
+    total_s = len(mix_m) / SR
+    peak = float(np.percentile(rms, 95)) if len(rms) else 0.1
+    thr_start = max(0.012, peak * 0.08)
+    thr_end = max(0.008, peak * 0.05)
+
+    active_start = np.where(rms >= thr_start)[0]
+    active_end = np.where(rms >= thr_end)[0]
+    t_start = 0.0
+    if len(active_start) > 0:
+        first_s = active_start[0] * 0.10
+        if first_s > 1.8:
+            t_start = round(max(0.0, first_s - 0.35), 2)
+    t_end = round(total_s, 2)
+    if len(active_end) > 0:
+        last_s = (active_end[-1] + 1) * 0.10
+        if total_s - last_s > 2.0:
+            t_end = round(min(total_s, last_s + 1.0), 2)
+    if t_end - t_start < 4.0:
+        return 0.0, round(total_s, 2)
+    return t_start, t_end
+
+
+def detect_musical_scale(audio_m: np.ndarray, sr: int = ANA_SR):
+    chroma = librosa.feature.chroma_stft(y=audio_m, sr=sr, hop_length=512)
+    hist = np.mean(chroma, axis=1)
+    if float(np.sum(hist)) <= 1e-6:
+        return np.array([0, 2, 4, 5, 7, 9, 11], dtype=np.int32)
+    return np.sort(np.argsort(hist)[-7:]).astype(np.int32)
+
+
+def _attach_refiner_v4(project_dir: str, voc_tr: np.ndarray, inst_tr: np.ndarray, sig_v3: str, out: dict, progress_cb=None):
+    """
+    Fast v4 sidecar cache (~0.8s once, <0.01s cached) holding:
+      - FNFChartRefinerNet 100 Hz predictions (ref_p_voice, ref_p_onset, ref_p_hold)
+      - inst_rms at 5.8ms (HOP=128) for strict per-note vocal-vs-bleed gating
+      - inst_punch_100 at 100 Hz for musical Pro/Erect snare & kick jump accents
+    Never invalidates slow BeatThis / Whisper / BasicPitch / SOME caches!
+    """
+    npz_v4 = os.path.join(project_dir, "refiner_v4.npz")
+    meta_v4 = os.path.join(project_dir, "refiner_v4.json")
+    sig_v4 = f"v4a_{sig_v3}"
+
+    if os.path.exists(npz_v4) and os.path.exists(meta_v4):
+        try:
+            m4 = json.load(open(meta_v4, "r", encoding="utf-8"))
+            if m4.get("sig") == sig_v4:
+                z4 = np.load(npz_v4, allow_pickle=False)
+                for k in z4.files:
+                    out[k] = z4[k]
+                out["refiner_active"] = bool(m4.get("refiner_active", False))
+                return out
+        except Exception:
+            pass
+
+    if progress_cb:
+        progress_cb(75, "Refinando ataques vocales y filtro anti-sangrado (Red Neuronal FNF v4)...")
+
+    inst_m = librosa.resample(inst_tr.mean(axis=1), orig_sr=SR, target_sr=ANA_SR).astype(np.float32)
+    inst_rms = librosa.feature.rms(y=inst_m, frame_length=1024, hop_length=HOP)[0].astype(np.float32)
+
+    inst_16k = librosa.resample(inst_tr.mean(axis=1), orig_sr=SR, target_sr=16000).astype(np.float32)
+    inst_punch_100 = librosa.onset.onset_strength(y=inst_16k, sr=16000, hop_length=160).astype(np.float32)
+
+    pred = predict_neural_refiner(voc_tr, inst_tr, sr=SR)
+    arrays_v4 = {
+        "inst_rms": inst_rms,
+        "inst_punch_100": inst_punch_100,
+    }
+    ref_ok = False
+    if pred is not None:
+        arrays_v4["ref_p_voice"] = pred["p_voice"].astype(np.float32)
+        arrays_v4["ref_p_onset"] = pred["p_onset"].astype(np.float32)
+        arrays_v4["ref_p_hold"] = pred["p_hold"].astype(np.float32)
+        ref_ok = True
+
+    try:
+        np.savez_compressed(npz_v4, **arrays_v4)
+        with open(meta_v4, "w", encoding="utf-8") as f:
+            json.dump({"sig": sig_v4, "refiner_active": ref_ok}, f)
+    except Exception:
+        pass
+
+    out.update(arrays_v4)
+    out["refiner_active"] = ref_ok
+    return out
+
+
+def extract_neural_features_cached(
+    project_dir: str,
+    voc_tr: np.ndarray,
+    inst_tr: np.ndarray,
+    trim_start: float,
+    trim_end: float,
+    progress_cb=None,
+):
+    """
+    Penta-Modal Neural Feature Extraction v4 (cached per trim window!):
+    1. Beat This! (CPJKU): exact neural beats[], downbeats[], jitter-free BPM
+    2. OpenVPI SOME: dedicated singing-voice MIDI extractor (true holds & vibrato-proof!)
+    3. Faster-Whisper (base int8): synced karaoke lyrics + rap syllable cross-check
+    4. Spotify Basic Pitch (ONNX): Guitar Hero / Synth instrumental melody + polyphonic harmonies
+    5. FNFChartRefinerNet (PyTorch 1D-TCN trained on official FNF songs): 100 Hz onset & anti-bleed gate!
+    Reuses v2/v3 cache components when trim matches so upgrading to v4 takes <1s!
+    """
+    npz_v3 = os.path.join(project_dir, "neural_cache_v3.npz")
+    meta_v3 = os.path.join(project_dir, "neural_cache_v3.json")
+    sig_v3 = f"v3_{round(trim_start, 3)}_{round(trim_end, 3)}_{len(inst_tr)}"
+
+    if os.path.exists(npz_v3) and os.path.exists(meta_v3):
+        try:
+            meta = json.load(open(meta_v3, "r", encoding="utf-8"))
+            if meta.get("sig") == sig_v3:
+                z = np.load(npz_v3, allow_pickle=False)
+                out = dict(meta)
+                for k in z.files:
+                    out[k] = z[k]
+                return _attach_refiner_v4(project_dir, voc_tr, inst_tr, sig_v3, out, progress_cb=progress_cb)
+        except Exception:
+            pass
+
+    # Check if we can reuse BeatThis / Whisper / BasicPitch from an existing v2 cache with identical trim!
+    v2_meta = None
+    v2_arrays = None
+    npz_v2 = os.path.join(project_dir, "neural_cache_v2.npz")
+    meta_v2 = os.path.join(project_dir, "neural_cache_v2.json")
+    sig_v2 = f"v2_{round(trim_start, 3)}_{round(trim_end, 3)}_{len(inst_tr)}"
+    if os.path.exists(npz_v2) and os.path.exists(meta_v2):
+        try:
+            m2 = json.load(open(meta_v2, "r", encoding="utf-8"))
+            if m2.get("sig") == sig_v2:
+                v2_meta = m2
+                z2 = np.load(npz_v2, allow_pickle=False)
+                v2_arrays = {k: z2[k] for k in z2.files}
+        except Exception:
+            pass
+
+    if v2_meta is not None:
+        beat_info = {
+            "bpm": v2_meta["bpm_detected"],
+            "beats": v2_meta["beats"],
+            "downbeats": v2_meta["downbeats"],
+        }
+        whisper_info = {
+            "language": v2_meta["whisper_lang"],
+            "words": v2_meta["whisper_words"],
+        }
+        bp_vocals = v2_meta["bp_vocals"]
+        bp_inst = v2_meta["bp_inst"]
+    else:
+        if progress_cb:
+            progress_cb(48, "Detectando compases y BPM exacto (Beat This! IA)...")
+        mix_m = (voc_tr.mean(axis=1) + inst_tr.mean(axis=1)) * 0.5
+        beat_info = track_beats_neural(mix_m, SR)
+
+        if progress_cb:
+            progress_cb(55, f"BPM exacto: {beat_info['bpm']} — transcribiendo letra (Whisper IA)...")
+        whisper_info = transcribe_whisper_words(voc_tr, SR)
+
+        if progress_cb:
+            progress_cb(62, "Transcribiendo melodía instrumental / synth (Basic Pitch IA)...")
+        bp_inst = transcribe_basic_pitch(
+            inst_tr, SR,
+            onset_threshold=0.50, frame_threshold=0.34, minimum_note_length=70.0,
+            minimum_frequency=135.0, maximum_frequency=1750.0,
+        )
+        bp_vocals = transcribe_basic_pitch(
+            voc_tr, SR,
+            onset_threshold=0.42, frame_threshold=0.28, minimum_note_length=60.0,
+            minimum_frequency=85.0, maximum_frequency=1300.0,
+        )
+
+    if progress_cb:
+        progress_cb(70, "Extrayendo canto real y notas sostenidas (OpenVPI SOME IA)...")
+
+    some_vocals = transcribe_singing_some(voc_tr, SR)
+
+    if v2_arrays is not None:
+        arrays = v2_arrays
+    else:
+        if progress_cb:
+            progress_cb(76, "Calculando envolventes vocales a 5.8 ms...")
+        voc_m = librosa.resample(voc_tr.mean(axis=1), orig_sr=SR, target_sr=ANA_SR).astype(np.float32)
+        inst_m = librosa.resample(inst_tr.mean(axis=1), orig_sr=SR, target_sr=ANA_SR).astype(np.float32)
+        sos_voc = butter(4, [240, 4200], btype="bandpass", fs=ANA_SR, output="sos")
+        voc_bp = sosfiltfilt(sos_voc, voc_m).astype(np.float32)
+
+        rms_raw = librosa.feature.rms(y=voc_m, frame_length=1024, hop_length=HOP)[0].astype(np.float32)
+        rms_bp = librosa.feature.rms(y=voc_bp, frame_length=512, hop_length=HOP)[0].astype(np.float32)
+        rms_sm = gaussian_filter1d(rms_bp, sigma=2.0).astype(np.float32)
+        log_env = np.log1p(rms_sm * 32.0).astype(np.float32)
+        env_slope = np.maximum(0.0, np.diff(log_env, prepend=log_env[0])).astype(np.float32)
+        oenv_voc = librosa.onset.onset_strength(
+            y=voc_bp, sr=ANA_SR, hop_length=HOP, aggregate=np.mean, fmin=240, fmax=4200
+        ).astype(np.float32)
+        scale_pcs = detect_musical_scale(voc_m + 0.5 * inst_m, ANA_SR)
+        arrays = {
+            "rms_raw": rms_raw,
+            "rms_bp": rms_bp,
+            "log_env": log_env,
+            "env_slope": env_slope,
+            "oenv_voc": oenv_voc,
+            "scale_pcs": scale_pcs.astype(np.int32),
+        }
+
+    meta = {
+        "sig": sig_v3,
+        "bpm_detected": beat_info["bpm"],
+        "beats": beat_info["beats"],
+        "downbeats": beat_info["downbeats"],
+        "whisper_lang": whisper_info["language"],
+        "whisper_words": whisper_info["words"],
+        "some_vocals": some_vocals,
+        "bp_vocals": bp_vocals,
+        "bp_inst": bp_inst,
+    }
+
+    with open(meta_v3, "w", encoding="utf-8") as f:
+        json.dump(meta, f, ensure_ascii=False)
+    np.savez_compressed(npz_v3, **arrays)
+
+    out = dict(meta)
+    out.update(arrays)
+    return _attach_refiner_v4(project_dir, voc_tr, inst_tr, sig_v3, out, progress_cb=progress_cb)
+
+
+def _nearest_downbeat(t: float, downbeats: list, max_dist: float = 0.65) -> float:
+    if not downbeats:
+        return t
+    arr = np.asarray(downbeats, dtype=np.float32)
+    idx = int(np.argmin(np.abs(arr - t)))
+    if abs(float(arr[idx]) - t) <= max_dist:
+        return float(arr[idx])
+    return t
+
+
+def detect_sections_neural(
+    voc_st: np.ndarray,
+    inst_st: np.ndarray,
+    feats: dict,
+    bpm: float,
+    voice_mode: str = "auto",
+    chart_source: str = "auto",
+):
+    """
+    Phrase-aware, Downbeat-aligned Section Segmentation v3:
+    Uses OpenVPI SOME + Whisper + Beat This! downbeats so turns never cut mid-phrase or mid-hold!
+    """
+    dur_s = len(inst_st) / float(SR)
+    if dur_s < 2.0:
+        return [{"id": "sec_1", "t0": 0.0, "t1": round(dur_s, 2), "type": "bf", "intensity": 1}], "vocals"
+
+    downbeats = feats.get("downbeats") or []
+    words = feats.get("whisper_words") or []
+    some_voc = feats.get("some_vocals") or []
+    bp_voc = feats.get("bp_vocals") or []
+    bp_inst = feats.get("bp_inst") or []
+
+    voc_m = librosa.resample(voc_st.mean(axis=1), orig_sr=SR, target_sr=ANA_SR)
+    inst_m = librosa.resample(inst_st.mean(axis=1), orig_sr=SR, target_sr=ANA_SR)
+    sos_voc = butter(4, [240, 4200], btype="bandpass", fs=ANA_SR, output="sos")
+    voc_bp = sosfiltfilt(sos_voc, voc_m).astype(np.float32)
+    inst_oenv = librosa.onset.onset_strength(y=inst_m, sr=ANA_SR, hop_length=512)
+    voc_chroma = librosa.feature.chroma_stft(y=voc_bp, sr=ANA_SR, hop_length=512)
+
+    step_s = 0.25
+    step_44 = int(round(step_s * SR))
+    step_22 = int(round(step_s * ANA_SR))
+    n_grid = max(4, int(np.floor(dur_s / step_s)))
+    frames_per_step = (step_s * ANA_SR) / 512.0
+
+    v_rms = np.zeros(n_grid, dtype=np.float32)
+    i_rms = np.zeros(n_grid, dtype=np.float32)
+    i_punch = np.zeros(n_grid, dtype=np.float32)
+    v_width = np.zeros(n_grid, dtype=np.float32)
+    v_harm = np.zeros(n_grid, dtype=np.float32)
+    neural_voc_present = np.zeros(n_grid, dtype=bool)
+
+    for w in words:
+        a = max(0, int(w["t0"] / step_s))
+        b = min(n_grid, int(np.ceil(w["t1"] / step_s)) + 1)
+        neural_voc_present[a:b] = True
+    for n in (some_voc if some_voc else bp_voc):
+        if n.get("amp", 0.7) >= 0.42:
+            a = max(0, int(n["t0"] / step_s))
+            b = min(n_grid, int(np.ceil(n["t1"] / step_s)))
+            neural_voc_present[a:b] = True
+
+    for k in range(n_grid):
+        a22, b22 = k * step_22, min(len(voc_bp), (k + 1) * step_22)
+        a44, b44 = k * step_44, min(len(voc_st), (k + 1) * step_44)
+        if b22 > a22:
+            v_rms[k] = float(np.sqrt(np.mean(voc_bp[a22:b22] ** 2)))
+            i_rms[k] = float(np.sqrt(np.mean(inst_m[a22:b22] ** 2)))
+        if b44 > a44:
+            L, R = voc_st[a44:b44, 0], voc_st[a44:b44, 1]
+            mid = np.sqrt(np.mean((0.5 * (L + R)) ** 2))
+            side = np.sqrt(np.mean((0.5 * (L - R)) ** 2))
+            v_width[k] = float(side / (mid + 1e-4))
+        fa = int(k * frames_per_step)
+        fb = min(len(inst_oenv), max(fa + 1, int((k + 1) * frames_per_step)))
+        if fb > fa:
+            i_punch[k] = float(np.mean(inst_oenv[fa:fb]))
+        fa_c = min(voc_chroma.shape[1] - 1, fa)
+        fb_c = min(voc_chroma.shape[1], max(fa_c + 1, fb))
+        c_sl = voc_chroma[:, fa_c:fb_c]
+        if c_sl.size:
+            cm = c_sl.mean(axis=1)
+            cn = cm / (np.sum(cm) + 1e-6)
+            v_harm[k] = float(-np.sum(cn * np.log(cn + 1e-6)))
+
+    v_p85 = float(np.percentile(v_rms, 85)) if np.any(v_rms > 0) else 0.04
+    i_p85 = float(np.percentile(i_rms, 85)) if np.any(i_rms > 0) else 0.10
+    p_p85 = float(np.percentile(i_punch, 85)) if np.any(i_punch > 0) else 1.0
+
+    voc_active = (v_rms >= max(0.015, v_p85 * 0.17)) & (neural_voc_present | (v_rms >= max(0.032, v_p85 * 0.40)))
+    voc_active = binary_closing(voc_active, structure=np.ones(6))
+    voc_active = binary_opening(voc_active, structure=np.ones(3))
+
+    voc_coverage = float(np.mean(voc_active))
+    eff_source = chart_source
+    if eff_source == "auto":
+        if len(bp_inst) >= 120 and (voc_coverage < 0.20 or (voc_coverage < 0.34 and len(words) < 45)):
+            eff_source = "melody"
+        else:
+            eff_source = "vocals"
+
+    # MODE 1: INSTRUMENTAL / SYNTH / GUITAR HERO BATTLE
+    if eff_source == "melody":
+        bar_s = 4.0 * 60.0 / max(60.0, bpm)
+        db = [d for d in downbeats if 0.2 <= d <= dur_s - 0.5]
+        if len(db) < 4:
+            db = list(np.arange(0.0, dur_s, bar_s))
+        step_bars = 4 if bar_s <= 2.4 else 2
+        cuts = [0.0] + [round(float(db[i]), 2) for i in range(0, len(db), step_bars) if db[i] > 1.5]
+        if dur_s - cuts[-1] > 1.0:
+            cuts.append(round(dur_s, 2))
+        else:
+            cuts[-1] = round(dur_s, 2)
+
+        mel_blocks = []
+        turn_i = 0
+        for a, b in zip(cuts[:-1], cuts[1:]):
+            if b - a < 0.4:
+                continue
+            ka, kb = int(a / step_s), min(n_grid, max(int(a / step_s) + 1, int(b / step_s)))
+            im = float(np.mean(i_rms[ka:kb]))
+            n_mel = sum(1 for x in bp_inst if a <= x["t0"] < b)
+            if im < max(0.025, i_p85 * 0.28) or n_mel < 3:
+                mel_blocks.append({"t0": a, "t1": b, "type": "silence", "intensity": 0})
+            else:
+                inten = 3 if im >= i_p85 * 0.88 else (2 if im >= i_p85 * 0.62 else 1)
+                if inten == 3 and (turn_i % 4 == 3):
+                    tp = "duet"
+                else:
+                    tp = "opp" if (turn_i % 2 == 0) else "bf"
+                turn_i += 1
+                mel_blocks.append({"t0": a, "t1": b, "type": tp, "intensity": inten})
+
+        if not mel_blocks:
+            mel_blocks = [{"t0": 0.0, "t1": round(dur_s, 2), "type": "bf", "intensity": 2}]
+        for idx, sec in enumerate(mel_blocks):
+            sec["id"] = f"sec_{idx + 1}"
+        return mel_blocks, "melody"
+
+    # MODE 2: VOCALS / HYBRID
+    raw_spans = []
+    cur_st = bool(voc_active[0])
+    cur_s = 0
+    for k in range(1, n_grid):
+        st = bool(voc_active[k])
+        if st != cur_st:
+            raw_spans.append([cur_s, k, cur_st])
+            cur_s = k
+            cur_st = st
+    raw_spans.append([cur_s, n_grid, cur_st])
+
+    merged_spans = []
+    for sp in raw_spans:
+        dur_sp = (sp[1] - sp[0]) * step_s
+        if not sp[2] and dur_sp < 2.5 and merged_spans and merged_spans[-1][2]:
+            merged_spans[-1][1] = sp[1]
+        elif merged_spans and merged_spans[-1][2] == sp[2]:
+            merged_spans[-1][1] = sp[1]
+        else:
+            merged_spans.append(sp)
+
+    # Combine natural phrase pauses from SOME singing notes AND Whisper words (never cut inside a long hold!)
+    phrase_gaps = []
+    ref_seq = some_voc if len(some_voc) >= 20 else words
+    for i in range(len(ref_seq) - 1):
+        g = ref_seq[i + 1]["t0"] - ref_seq[i]["t1"]
+        if g >= 0.25:
+            mid_t = 0.5 * (ref_seq[i]["t1"] + ref_seq[i + 1]["t0"])
+            phrase_gaps.append((mid_t, g))
+
+    bar_s = 4.0 * 60.0 / max(60.0, bpm)
+    target_turn_s = float(np.clip(bar_s * 4.0, 5.5, 11.5))
+    min_turn_s = float(np.clip(bar_s * 2.0, 3.2, 6.0))
+
+    blocks = []
+    for idx_sp, (k0, k1, is_voc) in enumerate(merged_spans):
+        t0 = k0 * step_s
+        t1 = dur_s if idx_sp == len(merged_spans) - 1 else min(dur_s, k1 * step_s)
+        span_dur = t1 - t0
+        if span_dur < 0.25:
+            continue
+
+        if not is_voc:
+            im = float(np.mean(i_rms[k0:k1]))
+            pm = float(np.mean(i_punch[k0:k1]))
+            is_drop = (span_dur >= 3.2) and (im >= max(0.035, i_p85 * 0.48)) and (pm >= p_p85 * 0.42)
+            if t0 < 2.0 and span_dur < 12.0:
+                is_drop = False
+            if is_drop:
+                has_big_next = False
+                if idx_sp + 1 < len(merged_spans) and merged_spans[idx_sp + 1][2]:
+                    nk0, nk1, _ = merged_spans[idx_sp + 1]
+                    if float(np.mean(v_rms[nk0:nk1])) >= v_p85 * 0.72 and float(np.mean(i_rms[nk0:nk1])) >= i_p85 * 0.65:
+                        has_big_next = True
+                if eff_source == "hybrid":
+                    blocks.append({"t0": round(t0, 2), "t1": round(t1, 2), "type": "melody", "intensity": 3})
+                elif span_dur >= 10.5 and has_big_next:
+                    split_t = round(_nearest_downbeat(t1 - min(6.5, span_dur * 0.38), downbeats, 0.8), 2)
+                    blocks.append({"t0": round(t0, 2), "t1": split_t, "type": "disco", "intensity": 3})
+                    blocks.append({"t0": split_t, "t1": round(t1, 2), "type": "strobe", "intensity": 3})
+                else:
+                    blocks.append({"t0": round(t0, 2), "t1": round(t1, 2), "type": "disco", "intensity": 3})
+            else:
+                blocks.append({"t0": round(t0, 2), "t1": round(t1, 2), "type": "silence", "intensity": 0})
+        else:
+            cur_t = t0
+            while cur_t < t1 - 0.1:
+                rem = t1 - cur_t
+                if rem <= target_turn_s * 1.48:
+                    nxt_t = t1
+                else:
+                    ideal_t = cur_t + target_turn_s
+                    lo_t = cur_t + min_turn_s
+                    hi_t = min(t1 - min_turn_s, ideal_t + 3.2)
+                    if hi_t <= lo_t:
+                        nxt_t = t1
+                    else:
+                        cands = []
+                        for gt, gdur in phrase_gaps:
+                            if lo_t <= gt <= hi_t:
+                                db_dist = abs(_nearest_downbeat(gt, downbeats, 2.0) - gt)
+                                score = gdur * 2.5 - abs(gt - ideal_t) * 0.25 - db_dist * 0.8
+                                cands.append((score, gt))
+                        if cands:
+                            cands.sort(key=lambda x: -x[0])
+                            nxt_t = cands[0][1]
+                        else:
+                            db_cands = [d for d in downbeats if lo_t <= d <= hi_t]
+                            if db_cands:
+                                nxt_t = min(db_cands, key=lambda d: float(v_rms[min(n_grid - 1, int(d / step_s))]))
+                            else:
+                                kl, kh = int(lo_t / step_s), min(n_grid, int(hi_t / step_s))
+                                nxt_t = (kl + int(np.argmin(v_rms[kl:kh]))) * step_s if kh > kl else ideal_t
+
+                ka = max(0, min(n_grid - 1, int(cur_t / step_s)))
+                kb = max(ka + 1, min(n_grid, int(nxt_t / step_s)))
+                blocks.append({
+                    "t0": round(cur_t, 2),
+                    "t1": round(min(dur_s, nxt_t), 2),
+                    "type": "vocal_pending",
+                    "e_v": float(np.mean(v_rms[ka:kb])),
+                    "e_i": float(np.mean(i_rms[ka:kb])),
+                    "w_v": float(np.mean(v_width[ka:kb])),
+                    "h_v": float(np.mean(v_harm[ka:kb])),
+                })
+                cur_t = nxt_t
+
+    voc_blocks = [b for b in blocks if b["type"] == "vocal_pending"]
+    if voc_blocks:
+        comb = np.array([0.55 * (b["e_v"] / (v_p85 + 1e-5)) + 0.45 * (b["e_i"] / (i_p85 + 1e-5)) for b in voc_blocks])
+        q25, q55, q78 = np.percentile(comb, [25, 55, 78])
+        w_med = float(np.median([b["w_v"] for b in voc_blocks]))
+        h_med = float(np.median([b["h_v"] for b in voc_blocks]))
+
+        for b, c in zip(voc_blocks, comb):
+            if c >= q78 and b["e_i"] >= i_p85 * 0.55:
+                b["intensity"] = 3
+            elif c >= q55:
+                b["intensity"] = 2
+            elif c >= q25:
+                b["intensity"] = 1
+            else:
+                b["intensity"] = 0
+
+        turn_toggle = 0
+        for b in voc_blocks:
+            is_duet = False
+            if voice_mode == "duet":
+                is_duet = (b["intensity"] >= 3) or (b["intensity"] >= 2 and b["w_v"] >= w_med * 1.05)
+            elif voice_mode == "auto":
+                score = 0.0
+                if b["intensity"] == 3:
+                    score += 1.0
+                if b["w_v"] > w_med * 1.15:
+                    score += 0.9
+                if b["h_v"] > h_med * 1.05:
+                    score += 0.5
+                if b["e_v"] >= v_p85 * 0.92:
+                    score += 0.5
+                is_duet = (score >= 2.0) and ((b["t1"] - b["t0"]) >= 4.0)
+
+            if is_duet:
+                b["type"] = "duet"
+            else:
+                b["type"] = "opp" if (turn_toggle % 2 == 0) else "bf"
+                turn_toggle += 1
+
+        if not any(b["type"] in ("bf", "duet") for b in voc_blocks):
+            voc_blocks[-1]["type"] = "bf"
+
+    clean = []
+    for b in blocks:
+        item = {
+            "t0": round(float(b["t0"]), 2),
+            "t1": round(float(b["t1"]), 2),
+            "type": b["type"],
+            "intensity": int(b.get("intensity", 1)),
+        }
+        if item["t1"] <= item["t0"] + 0.08:
+            continue
+        if clean and clean[-1]["type"] == item["type"] and item["type"] in ("silence", "disco", "strobe", "duet"):
+            clean[-1]["t1"] = item["t1"]
+            clean[-1]["intensity"] = max(clean[-1]["intensity"], item["intensity"])
+        else:
+            clean.append(item)
+
+    if not clean:
+        clean = [{"t0": 0.0, "t1": round(dur_s, 2), "type": "bf", "intensity": 1}]
+    clean[0]["t0"] = 0.0
+    for i in range(1, len(clean)):
+        clean[i]["t0"] = clean[i - 1]["t1"]
+    clean[-1]["t1"] = round(dur_s, 2)
+    for i, s in enumerate(clean):
+        s["id"] = f"sec_{i + 1}"
+
+    return clean, eff_source
