@@ -10,6 +10,7 @@ FNF-MiMusica-Studio/models/
 funkin-windows-64bit/
 Mi Musica/*
 !Mi Musica/.gitkeep
+GameBanana_Upload/
 
 # Cachés de Python y archivos temporales
 **/__pycache__/

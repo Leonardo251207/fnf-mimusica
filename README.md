@@ -15,9 +15,9 @@
 
 <br />
 
-![FNF MiMusica Studio v5 — Interfaz Principal](docs/studio-v5-preview.png)
+![FNF MiMusica Studio v5 — Demo Animada en Vivo](docs/studio-v5-demo.gif)
 
-> 🎬 **[Ver video demo de 24 segundos (1080p 60fps — audio oficial FNF)](docs/FNF-MiMusica-Studio-v5-Demo.mp4)**
+[![Descargar Video HD con Audio](https://img.shields.io/badge/%F0%9F%8E%AC%20Descargar%20Video%20Demo%20HD%20con%20Audio-1080p%2060fps%20MP4%20(4.1%20MB)-ff2e93?style=flat-square)](https://github.com/Leonardo251207/fnf-mimusica/raw/main/docs/FNF-MiMusica-Studio-v5-Demo.mp4)
 
 </div>
 
@@ -79,6 +79,12 @@ Descarga **Friday Night Funkin' `v0.8.6` (Windows 64-bit)** desde la página ofi
 ## 📸 Galería del Studio
 
 <table>
+  <tr>
+    <td colspan="2" align="center">
+      <img src="docs/studio-v5-preview.png" alt="Interfaz Principal FNF MiMusica Studio v5" />
+      <p align="center"><strong>🕹️ Interfaz Arcade FNF v5 · 5 Dificultades (Easy → Nightmare) · Verificador en Vivo</strong></p>
+    </td>
+  </tr>
   <tr>
     <td width="50%">
       <img src="docs/studio-v5-director-live.png" alt="Director IA y Editor en Tiempo Real DFJK" />
