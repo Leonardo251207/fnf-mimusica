@@ -1,0 +1,70 @@
+name: Release FNF MiMusica Studio
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (e.g. v5.0.0)"
+        required: true
+        default: "v5.0.0"
+
+permissions:
+  contents: write
+
+jobs:
+  build-release:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Determine Release Tag
+        id: meta
+        shell: pwsh
+        run: |
+          $tag = if ("${{ github.event_name }}" -eq "workflow_dispatch") { "${{ inputs.tag }}" } else { "${{ github.ref_name }}" }
+          "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+
+      - name: Build Clean Quick-Install Studio ZIP
+        shell: pwsh
+        run: |
+          $tag = "${{ steps.meta.outputs.tag }}"
+          $st = "dist/stage/FNF-MiMusica-Studio-$tag"
+          New-Item -ItemType Directory -Force -Path $st, "$st/Mi Musica" | Out-Null
+          Copy-Item -Recurse "FNF-MiMusica-Studio" "$st/FNF-MiMusica-Studio"
+          Copy-Item "Mi Musica/.gitkeep" "$st/Mi Musica/.gitkeep"
+          Copy-Item "Abrir_FNF_Studio.bat", "Instalar_FNF_Studio.bat", "Jugar_FNF.bat", "README.md", "LICENSE", "CHANGELOG.md" $st
+          Compress-Archive -Path "$st/*" -DestinationPath "dist/FNF-MiMusica-Studio-$tag-Windows.zip" -Force
+          Get-ChildItem dist/*.zip | Select-Object Name, @{N='MB';E={[math]::Round($_.Length/1MB, 2)}}
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.tag }}
+          name: "🎤 FNF MiMusica Studio ${{ steps.meta.outputs.tag }} (Easy → Nightmare + YouTube + Live Editor)"
+          draft: false
+          prerelease: false
+          generate_release_notes: true
+          body: |
+            ## 🎤 FNF MiMusica Studio ${{ steps.meta.outputs.tag }} — Open-Source FNF Auto-Charter & Live Studio
+
+            > **🎮 Compatible FNF Version:** Built and verified on **Friday Night Funkin' `v0.8.6` (Official V-Slice / Polymod API `0.8.0`)** · Chart `v2.0.0` · Metadata `v2.2.4`.
+            > *Clean 0-song release (no copyrighted audio or game binaries bundled — drop in your own copy of official FNF v0.8.6 and import any songs you want!)*
+
+            ### ⚡ Quick Install (Windows 64-bit)
+            1. Download **`FNF-MiMusica-Studio-${{ steps.meta.outputs.tag }}-Windows.zip`** below and unzip it.
+            2. Download official **Friday Night Funkin' `v0.8.6` (Windows 64-bit)** from [FunkinCrew's official release](https://github.com/FunkinCrew/Funkin/releases) / [itch.io](https://ninja-muffin24.itch.io/funkin) and place it inside the `funkin-windows-64bit/` folder.
+            3. Double-click **`Abrir_FNF_Studio.bat`** (auto-installs FFmpeg, Python 3.12, `yt-dlp`, and AI deps on first run).
+            4. Paste **any YouTube URL** or drag an **MP3/WAV** — the Studio auto-creates `mods/MiMusica/` and generates **Easy, Normal, Hard, Erect, and Nightmare** automatically!
+
+            ### ✨ Highlights in ${{ steps.meta.outputs.tag }}
+            - **🔗 1-Click YouTube / SoundCloud Import:** Paste any URL -> auto-clean title/artist -> auto-download & generate all 5 difficulties.
+            - **🔥 All 5 Official Difficulties:** Native V-Slice `Easy`, `Normal`, `Hard`, `Erect`, and `Nightmare` charts + Erect audio stems for Freeplay.
+            - **🔴 Real-Time Tap-to-Chart Editor:** Press `R` and tap `D F J K` live to the music (hold = Hold note), sweep-erase with right-click drag, drag golden Hold tails, and boost difficulty in 1 click (`+Acordes`, `Dueto`, `Escaleras`).
+            - **🧠 AI Director (`🧠 Director`):** Give direct Spanish/English orders like *"Dueto de 1:10 a 1:45, sin notas en 0:50-1:05 con estrobo, más acordes"* and preview all 5 charts in `< 0.5s`.
+            - **🚫 100% Free & Offline CPU AI:** 6 local neural models + in-house trained `FNFChartRefinerNet` (`F1 = 0.935`) — zero paid APIs, zero GPU required.
+          files: |
+            dist/FNF-MiMusica-Studio-*-Windows.zip
