@@ -1,0 +1,683 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>FNF MiMusica Studio v5 — Auto-Charter IA (Easy → Nightmare)</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@600;700&family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/style.css" />
+</head>
+<body>
+  <div class="fnf-top-stripe" aria-hidden="true"></div>
+
+  <div class="app-shell">
+    <!-- ==================== LEFT SIDEBAR ==================== -->
+    <aside class="sidebar">
+      <div class="brand">
+        <div class="brand-arrows" aria-hidden="true">
+          <span class="ar ar-l">◀</span>
+          <span class="ar ar-d">▼</span>
+          <span class="ar ar-u">▲</span>
+          <span class="ar ar-r">▶</span>
+        </div>
+        <div class="brand-text">
+          <div class="brand-title-row">
+            <h1>FNF MiMusica</h1>
+            <span class="ver-badge">v5</span>
+          </div>
+          <p>Auto-Charter IA · Easy → Nightmare</p>
+        </div>
+      </div>
+
+      <!-- COMPACT DRAG & DROP UPLOADER -->
+      <div id="dropZone" class="dropzone" title="Arrastra un MP3, WAV, OGG, FLAC o M4A o haz clic para subir">
+        <input id="fileInput" type="file" accept=".mp3,.wav,.ogg,.flac,.m4a,.aac,.opus" hidden />
+        <div class="drop-icon">＋</div>
+        <div class="drop-copy">
+          <strong>Agregar canción</strong>
+          <span>Arrastra MP3 / WAV o haz clic</span>
+        </div>
+      </div>
+
+      <!-- YOUTUBE / URL 1-CLICK IMPORTER -->
+      <div class="url-bar" title="Pega un enlace de YouTube, YouTube Music o SoundCloud para descargar e integrar automáticamente">
+        <input id="inpUrlQuick" type="url" placeholder="🔗 Pegar URL de YouTube..." autocomplete="off" />
+        <button id="btnUrlQuick" class="btn-url" title="Importar canción desde URL">⬇</button>
+      </div>
+
+      <!-- SIDEBAR LIBRARY TABS + SEARCH -->
+      <section class="panel panel-library">
+        <div class="lib-tabs" id="sidebarTabGroup">
+          <button data-stab="mod" class="active">
+            🎮 En el Mod <span id="modCountBadge" class="tab-count">0</span>
+          </button>
+          <button data-stab="files">
+            📁 Mi Musica <span id="filesCountBadge" class="tab-count">0</span>
+          </button>
+        </div>
+
+        <div class="lib-search-row">
+          <input id="inpSidebarSearch" type="search" placeholder="🔍 Buscar canción..." autocomplete="off" />
+          <button id="btnRefreshFiles" class="btn-icon" title="Actualizar listas">↻</button>
+        </div>
+
+        <!-- TAB 1: MOD SONGS -->
+        <div id="sidebarModPane" class="lib-pane">
+          <div id="modSongList" class="song-list">
+            <div class="empty-hint">Cargando mod...</div>
+          </div>
+        </div>
+
+        <!-- TAB 2: MI MUSICA FOLDER -->
+        <div id="sidebarFilesPane" class="lib-pane hidden">
+          <div id="miMusicaList" class="file-list">
+            <div class="empty-hint">Cargando archivos...</div>
+          </div>
+        </div>
+      </section>
+
+      <div class="sidebar-footer">
+        <span class="status-dot"></span>
+        <span>FNF v0.8.6 V-Slice · 100% Local</span>
+      </div>
+    </aside>
+
+    <!-- ==================== MAIN WORKSPACE ==================== -->
+    <main class="workspace">
+      <!-- TOP COMMAND HEADER -->
+      <header class="topbar">
+        <div class="topbar-row1">
+          <div class="song-heading">
+            <div class="title-line">
+              <h2 id="activeSongTitle">Selecciona o importa una canción</h2>
+              <span id="pillEngine" class="pill pill-gold">IA v5</span>
+            </div>
+            <div class="meta-pills">
+              <span id="pillBpm" class="pill">-- BPM</span>
+              <span id="pillDur" class="pill">0:00</span>
+              <span id="pillVoices" class="pill pill-pink">🎤 1 voz</span>
+              <span id="pillDrops" class="pill pill-purple">🪩 0 drops</span>
+              <span id="pillBursts" class="pill pill-cyan">⚡ 0 ráfagas</span>
+            </div>
+          </div>
+
+          <div class="top-actions">
+            <button id="btnQuickPreview" class="btn btn-secondary" disabled title="Recalcula los 5 charts en <0.5s usando caché neuronal">⚡ Vista previa</button>
+            <button id="btnUpgradeAI" class="btn btn-ai" disabled title="Re-analiza con los 6 modelos IA y genera Easy → Nightmare">✨ Re-analizar IA</button>
+            <button id="btnSaveMod" class="btn btn-primary" disabled title="Guarda Easy, Normal, Hard, Erect y Nightmare directo a mods/MiMusica (Ctrl+S)">💾 Guardar en FNF</button>
+            <button id="btnShortcuts" class="btn btn-icon-lg" title="Atajos de teclado (?)">⌨</button>
+          </div>
+        </div>
+
+        <!-- ROW 2: FNF FREEPLAY 5-DIFFICULTY SELECTOR BAR -->
+        <div class="topbar-row2">
+          <div class="diff-bar" id="diffTabs" role="tablist" aria-label="Selector de dificultad FNF">
+            <button data-diff="easy" class="diff-btn diff-easy" title="Easy (Tecla 1)">
+              <span class="diff-name">EASY</span>
+              <span class="diff-cnt" data-cnt="easy">0</span>
+            </button>
+            <button data-diff="normal" class="diff-btn diff-normal" title="Normal (Tecla 2)">
+              <span class="diff-name">NORMAL</span>
+              <span class="diff-cnt" data-cnt="normal">0</span>
+            </button>
+            <button data-diff="hard" class="diff-btn diff-hard active" title="Hard (Tecla 3)">
+              <span class="diff-name">HARD</span>
+              <span class="diff-cnt" data-cnt="hard">0</span>
+            </button>
+            <button data-diff="erect" class="diff-btn diff-erect" title="Erect — Pro 4K (Tecla 4)">
+              <span class="diff-name">ERECT</span>
+              <span class="diff-cnt" data-cnt="erect">0</span>
+            </button>
+            <button data-diff="nightmare" class="diff-btn diff-nightmare" title="Nightmare — Extremo (Tecla 5)">
+              <span class="diff-name">NIGHTMARE</span>
+              <span class="diff-cnt" data-cnt="nightmare">0</span>
+            </button>
+          </div>
+
+          <div class="diff-telemetry">
+            <span id="pillNotes" class="stat-chip">0 notas</span>
+            <span id="pillHolds" class="stat-chip stat-cyan">0 holds</span>
+            <span id="pillDuets" class="stat-chip stat-pink">0 duetos</span>
+            <span id="pillChords" class="stat-chip stat-gold">0 acordes</span>
+            <span id="pillSpeed" class="stat-chip stat-purple">3.15x</span>
+          </div>
+        </div>
+      </header>
+
+      <!-- LIVE JOB PROGRESS BANNER -->
+      <div id="jobBanner" class="job-banner hidden">
+        <div class="job-info">
+          <strong id="jobStage">Procesando con IA...</strong>
+          <span id="jobPct">0%</span>
+        </div>
+        <div class="progress-track">
+          <div id="jobBar" class="progress-fill" style="width:0%"></div>
+        </div>
+      </div>
+
+      <!-- EMPTY WELCOME STATE -->
+      <div id="emptyState" class="empty-state">
+        <div class="empty-card">
+          <div class="welcome-arrows" aria-hidden="true">
+            <span class="wa wa-l">◀</span>
+            <span class="wa wa-d">▼</span>
+            <span class="wa wa-u">▲</span>
+            <span class="wa wa-r">▶</span>
+          </div>
+          <h3>FNF MiMusica Studio <span class="gold-txt">v5</span></h3>
+          <p class="welcome-sub">Convierte cualquier MP3 o WAV en un mod completo de <strong>Friday Night Funkin' v0.8.6</strong> con las <strong>5 dificultades oficiales</strong> (Easy, Normal, Hard, Erect y Nightmare).</p>
+          <div class="welcome-grid">
+            <div class="wg-item"><strong>🧠 6 Modelos IA Locales</strong><span>HTDemucs + Beat This! + Whisper + SOME + CAM++ + FNFChartRefinerNet</span></div>
+            <div class="wg-item"><strong>🔥 Easy → Nightmare</strong><span>Genera y exporta automáticamente las 5 dificultades nativas V-Slice</span></div>
+            <div class="wg-item"><strong>🪩 Cero Notas en Drops</strong><span>Detecta silencios y música electrónica pura para activar luces disco/estrobo</span></div>
+            <div class="wg-item"><strong>🎹 Editor 8 Carriles</strong><span>Previsualiza en vivo con letra karaoke y retoca cualquier flecha a mano</span></div>
+          </div>
+          <div class="welcome-cta">
+            <button id="btnEmptyUpload" class="btn btn-primary btn-lg">🎵 Subir MP3 / WAV</button>
+            <button id="btnEmptyUrl" class="btn btn-ai btn-lg">🔗 Importar desde YouTube</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- ==================== ACTIVE EDITOR WORKSPACE ==================== -->
+      <div id="editorBody" class="editor-body hidden">
+        <!-- UPPER ROW: LIVE FNF HIGHWAY STAGE + TABBED SETTINGS -->
+        <div class="upper-grid">
+          <!-- LIVE FNF STAGE & VERIFIER -->
+          <section class="card highway-card">
+            <div class="card-head">
+              <div class="card-title">
+                <span class="stage-dot"></span>
+                <span>Escenario en Vivo</span>
+                <span id="liveSectionBadge" class="sec-badge sec-silence">SILENCIO</span>
+                <span id="liveDiffBadge" class="live-diff-pill diff-hard">HARD</span>
+              </div>
+              <div class="stage-head-right">
+                <button id="btnLiveRec" class="btn-rec" title="Graba flechas en tiempo real tocando D F J K (Tecla R)">● Grabar (DFJK)</button>
+                <div class="time-readout">
+                  <span id="timeNow">0:00.00</span>
+                  <span class="time-sep">/</span>
+                  <span id="timeTotal">0:00.00</span>
+                </div>
+              </div>
+            </div>
+
+            <div class="highway-wrap">
+              <canvas id="highwayCanvas" width="760" height="310"></canvas>
+              <!-- LIVE TAP-TO-CHART RECORDING HUD -->
+              <div id="liveRecHud" class="rec-hud hidden">
+                <span class="rec-pulse">● REC</span>
+                <div class="rec-keys">
+                  <kbd class="rk-l">D</kbd><kbd class="rk-d">F</kbd><kbd class="rk-u">J</kbd><kbd class="rk-r">K</kbd>
+                  <span class="rec-sub">(mantén = Hold)</span>
+                </div>
+                <select id="selRecTarget" class="mini-select rec-sel" title="En qué lado grabar tus flechas">
+                  <option value="bf" selected>Lado: BF</option>
+                  <option value="opp">Lado: Rival</option>
+                  <option value="duet">Lado: Dueto</option>
+                </select>
+                <label class="rec-chk" title="Borra notas anteriores por donde pasa el cursor al grabar"><input id="chkRecReplace" type="checkbox" /> Reemplazar</label>
+                <button id="btnEraseAtPlayhead" class="btn-mini btn-danger" title="Borra las flechas justo en el cursor (Tecla Backspace)">⌫ Borrar</button>
+              </div>
+              <div id="lyricBar" class="lyric-bar hidden"></div>
+              <div id="audioLoadingOverlay" class="audio-overlay hidden">
+                <div class="spinner"></div>
+                <span>Cargando pistas de audio...</span>
+              </div>
+            </div>
+
+            <!-- INTERACTIVE SECTION-COLORED SCRUBBER BAR -->
+            <div class="scrubber-wrap" title="Haz clic o arrastra para saltar a cualquier punto de la canción">
+              <canvas id="scrubberCanvas" height="22"></canvas>
+            </div>
+
+            <!-- TRANSPORT & AUDIO MIXER -->
+            <div class="transport-bar">
+              <div class="transport-left">
+                <button id="btnPrevSec" class="btn-mini" title="Sección anterior">⏮</button>
+                <button id="btnBack5" class="btn-mini" title="Retroceder 5s">-5s</button>
+                <button id="btnPlay" class="btn-play" title="Reproducir / Pausar (Espacio)">▶ Jugar Vista</button>
+                <button id="btnFwd5" class="btn-mini" title="Avanzar 5s">+5s</button>
+                <button id="btnNextSec" class="btn-mini" title="Siguiente sección">⏭</button>
+              </div>
+
+              <div class="transport-mid">
+                <div class="seg-group" id="mixGroup" title="Aísla la voz o el instrumental para auditar sincronía (Tecla M)">
+                  <button data-mix="full" class="active">Mezcla</button>
+                  <button data-mix="vocals">Solo Voz</button>
+                  <button data-mix="inst">Solo Inst</button>
+                </div>
+
+                <select id="selHitsound" class="mini-select" title="Sonido clic exacto en cada flecha">
+                  <option value="all">🔊 Clic: Todas</option>
+                  <option value="bf">🔊 Clic: BF</option>
+                  <option value="opp">🔊 Clic: Rival</option>
+                  <option value="off">🔇 Sin Clic</option>
+                </select>
+
+                <select id="selRate" class="mini-select" title="Velocidad de reproducción">
+                  <option value="0.5">0.5x</option>
+                  <option value="0.75">0.75x</option>
+                  <option value="1" selected>1.0x</option>
+                  <option value="1.25">1.25x</option>
+                </select>
+              </div>
+            </div>
+          </section>
+
+          <!-- TABBED SONG SETTINGS INSPECTOR -->
+          <section class="card settings-card">
+            <div class="card-head settings-head">
+              <div class="seg-group seg-full" id="settingsTabGroup">
+                <button data-cfgtab="ai" class="active">🎛️ Canción</button>
+                <button data-cfgtab="director">🧠 Director</button>
+                <button data-cfgtab="fx">⚡ Vel. y FX</button>
+              </div>
+            </div>
+
+            <!-- SETTINGS TAB 1: SONG & AI CORE -->
+            <div id="cfgPaneAi" class="settings-form">
+              <div class="field-2col">
+                <div class="field-row">
+                  <label>Título en FNF</label>
+                  <input id="inpTitle" type="text" placeholder="Nombre de la canción" />
+                </div>
+                <div class="field-row">
+                  <label>Artista</label>
+                  <input id="inpArtist" type="text" placeholder="Mi Música" />
+                </div>
+              </div>
+
+              <div class="field-2col">
+                <div class="field-row">
+                  <label>BPM <button id="btnTapBpm" class="btn-inline" type="button" title="Pulsa al ritmo para calcular BPM">Tap</button></label>
+                  <input id="inpBpm" type="number" step="0.5" min="40" max="260" />
+                </div>
+                <div class="field-row">
+                  <label>Escenario (Stage)</label>
+                  <select id="selStage"></select>
+                </div>
+              </div>
+
+              <div class="field-row">
+                <label>Fuente de notas (Motor IA v5)</label>
+                <select id="selChartSource">
+                  <option value="auto" selected>✨ Auto (Voz o Melodía Electrónica)</option>
+                  <option value="vocals">🎤 Solo Voz (Red Neuronal FNF + SOME)</option>
+                  <option value="melody">⚡ Melodía / Electrónica (Sin Voz)</option>
+                  <option value="hybrid">🎛️ Híbrido (Voz + Drops Melódicos)</option>
+                </select>
+              </div>
+
+              <div class="field-2col">
+                <div class="field-row">
+                  <label>Detección de voces</label>
+                  <select id="selVoiceMode">
+                    <option value="auto" selected>Auto (1 vs 2+ voces)</option>
+                    <option value="solo">Solo turnos (1 voz)</option>
+                    <option value="duet">Forzar 2+ voces</option>
+                  </select>
+                </div>
+                <div class="field-row">
+                  <label>Sensibilidad</label>
+                  <select id="selSensitivity">
+                    <option value="soft">Suave (acentos)</option>
+                    <option value="balanced" selected>Balanceada (sílabas)</option>
+                    <option value="detailed">Detallada (rap rápido)</option>
+                  </select>
+                </div>
+              </div>
+
+              <div class="sync-box">
+                <div class="sync-head">
+                  <label>Ajuste fino de sincronía</label>
+                  <div class="sync-val-wrap">
+                    <strong id="lblSyncOffset">0 ms</strong>
+                    <button id="btnResetOffset" type="button" class="btn-inline" title="Volver a 0 ms">0</button>
+                  </div>
+                </div>
+                <input id="rngSyncOffset" type="range" min="-150" max="150" step="5" value="0" />
+                <div class="sync-scale"><span>-150ms (antes)</span><span>0</span><span>+150ms (después)</span></div>
+              </div>
+
+              <div class="quick-hint-box">
+                <span>💡 Usa <strong>🧠 Director IA</strong> para dar órdenes específicas (duetos, rangos, dificultad) o <strong>● Grabar (DFJK)</strong> para crear flechas en vivo.</span>
+              </div>
+            </div>
+
+            <!-- SETTINGS TAB 2: AI DIRECTOR (PERSONALIZACIÓN PROFUNDA + ÓRDENES) -->
+            <div id="cfgPaneDirector" class="settings-form director-pane hidden">
+              <div class="field-2col">
+                <div class="field-row">
+                  <label>Control de Duetos</label>
+                  <select id="selDirDuet">
+                    <option value="auto" selected>Auto (Coros reales)</option>
+                    <option value="none">Sin duetos (turnos)</option>
+                    <option value="more">Más duetos (coros+)</option>
+                    <option value="all">Dueto casi total</option>
+                  </select>
+                </div>
+                <div class="field-row">
+                  <label>Quién canta</label>
+                  <select id="selDirLead">
+                    <option value="auto" selected>Auto (IA decide)</option>
+                    <option value="opp_first">Empieza Rival</option>
+                    <option value="bf_first">Empieza Boyfriend</option>
+                    <option value="bf_only">Solo Boyfriend (100%)</option>
+                    <option value="opp_only">Solo Rival</option>
+                  </select>
+                </div>
+              </div>
+
+              <div class="field-3col-dir">
+                <div class="field-row">
+                  <label>Acordes</label>
+                  <select id="selDirChords">
+                    <option value="none">0% (Sin)</option>
+                    <option value="normal" selected>Normal</option>
+                    <option value="high">Alto (Pro)</option>
+                    <option value="extreme">Extremo</option>
+                  </select>
+                </div>
+                <div class="field-row">
+                  <label>Holds</label>
+                  <select id="selDirHolds">
+                    <option value="auto" selected>Auto</option>
+                    <option value="long">Largos</option>
+                    <option value="short">Cortos</option>
+                    <option value="none">Sin holds</option>
+                  </select>
+                </div>
+                <div class="field-row">
+                  <label>Patrón 4K</label>
+                  <select id="selDirPattern">
+                    <option value="official" selected>FNF Oficial</option>
+                    <option value="stairs">Escaleras</option>
+                    <option value="mirror">Simétrico</option>
+                    <option value="jacks">Jacks</option>
+                  </select>
+                </div>
+              </div>
+
+              <div class="sync-box compact-box">
+                <div class="sync-head">
+                  <label>Densidad de flechas</label>
+                  <div class="sync-val-wrap">
+                    <strong id="lblDirDensity">1.00x</strong>
+                    <button id="btnResetDensity" type="button" class="btn-inline" title="Volver a 1.00x">1x</button>
+                  </div>
+                </div>
+                <input id="rngDirDensity" type="range" min="0.65" max="1.50" step="0.05" value="1.0" />
+              </div>
+
+              <div class="field-row">
+                <label>Órdenes específicas para la IA</label>
+                <textarea id="txtDirPrompt" rows="2" placeholder="Ej: Dueto de 1:10 a 1:45, sin notas en 0:50-1:05 con estrobo, más acordes..."></textarea>
+                <div class="prompt-chips" id="dirChips">
+                  <button type="button" data-chip="duet_here">+ Dueto</button>
+                  <button type="button" data-chip="disco_here">+ Drop</button>
+                  <button type="button" data-chip="boost_here">+ Difícil</button>
+                  <button type="button" data-chip="clear_prompt" class="chip-muted">✕ Limpiar</button>
+                </div>
+              </div>
+
+              <div id="appliedDirTags" class="applied-tags hidden"></div>
+
+              <button id="btnApplyDirectives" type="button" class="btn btn-ai btn-full">✨ Aplicar órdenes a la IA</button>
+            </div>
+
+            <!-- SETTINGS TAB 3: ALL 5 SPEEDS, FX & TRIM -->
+            <div id="cfgPaneFx" class="settings-form hidden">
+              <div class="section-sublabel">Velocidad de flechas (Scroll Speed)</div>
+              <div class="speeds-grid">
+                <div class="speed-pill sp-easy">
+                  <label>Easy</label>
+                  <input id="inpSpEasy" type="number" step="0.05" min="1.0" max="4.5" />
+                </div>
+                <div class="speed-pill sp-normal">
+                  <label>Normal</label>
+                  <input id="inpSpNormal" type="number" step="0.05" min="1.0" max="4.5" />
+                </div>
+                <div class="speed-pill sp-hard">
+                  <label>Hard</label>
+                  <input id="inpSpHard" type="number" step="0.05" min="1.0" max="4.5" />
+                </div>
+                <div class="speed-pill sp-erect">
+                  <label>Erect</label>
+                  <input id="inpSpErect" type="number" step="0.05" min="1.0" max="5.0" />
+                </div>
+                <div class="speed-pill sp-nightmare">
+                  <label>Nightmare</label>
+                  <input id="inpSpNightmare" type="number" step="0.05" min="1.0" max="5.0" />
+                </div>
+              </div>
+
+              <div class="section-sublabel">Efectos de juego y patrón</div>
+              <div class="toggles-grid">
+                <label class="toggle"><input id="chkBeatSnap" type="checkbox" checked /> Snap a compases</label>
+                <label class="toggle"><input id="chkDisco" type="checkbox" checked /> Luces Disco / Estrobo</label>
+                <label class="toggle"><input id="chkChords" type="checkbox" checked /> Acordes en Hard+</label>
+                <label class="toggle"><input id="chkCamera" type="checkbox" checked /> Cámara dinámica</label>
+                <label class="toggle"><input id="chkMirror" type="checkbox" checked /> Duetos en espejo</label>
+              </div>
+
+              <div class="section-sublabel">Recorte de audio (segundos)</div>
+              <div class="field-2col">
+                <div class="field-row">
+                  <label>Inicio (s)</label>
+                  <input id="inpTrimStart" type="number" step="0.1" min="0" />
+                </div>
+                <div class="field-row">
+                  <label>Fin (s)</label>
+                  <input id="inpTrimEnd" type="number" step="0.1" min="2" />
+                </div>
+              </div>
+            </div>
+          </section>
+        </div>
+
+        <!-- LOWER STUDIO CARD: SECTIONS TIMELINE <-> 8-LANE PIANO ROLL -->
+        <section class="card timeline-card">
+          <div class="card-head">
+            <div class="card-title">
+              <div class="seg-group" id="editorTabGroup">
+                <button data-tab="sections" class="active">🌊 Secciones y Onda</button>
+                <button data-tab="notes">🎹 Editor 8 Carriles</button>
+              </div>
+              <span class="legend" id="sectionsLegend">
+                <i class="dot dot-opp"></i>Rival
+                <i class="dot dot-bf"></i>BF
+                <i class="dot dot-duet"></i>Dueto
+                <i class="dot dot-melody"></i>Melodía
+                <i class="dot dot-disco"></i>Disco
+                <i class="dot dot-strobe"></i>Estrobo
+                <i class="dot dot-silence"></i>Silencio
+              </span>
+              <span id="noteEditingDiffTag" class="pill pill-pink hidden">Editando: HARD</span>
+            </div>
+
+            <div class="timeline-tools">
+              <div id="sectionTools" class="inline-tools">
+                <button id="btnSplitAtCursor" class="btn-mini" title="Divide la sección actual en el cursor (Tecla S)">✂ Dividir (S)</button>
+                <button id="btnCutIntroHere" class="btn-mini" title="Recorta el inicio hasta el cursor">⇥ Cortar intro</button>
+              </div>
+              <div id="noteTools" class="inline-tools hidden">
+                <div class="seg-group" id="noteToolGroup" title="Herramienta activa en el Editor 8 Carriles">
+                  <button data-ntool="brush" class="active" title="Clic = poner · Arrastrar = mover · Cola = Hold · Clic der. = borrar">✏️ Notas</button>
+                  <button data-ntool="erase" title="Arrastra sobre las flechas para borrarlas rápido">🧹 Borrar</button>
+                  <button data-ntool="range" title="Arrastra un rango de tiempo para aplicar duetos, acordes o limpiar">⬚ Rango</button>
+                </div>
+                <select id="selNoteSnap" class="mini-select" title="Cuantización al colocar o grabar notas">
+                  <option value="16" selected>1/16</option>
+                  <option value="8">1/8</option>
+                  <option value="4">1/4</option>
+                  <option value="12">1/12</option>
+                  <option value="0">Libre</option>
+                </select>
+                <button id="btnUndoNote" class="btn-mini" title="Deshacer (Ctrl+Z)">↶</button>
+                <button id="btnRedoNote" class="btn-mini" title="Rehacer (Ctrl+Y)">↷</button>
+                <button id="btnSaveCustomNotes" class="btn btn-primary btn-sm" title="Guarda tus notas manuales en las 5 dificultades">💾 Guardar notas</button>
+              </div>
+
+              <div class="seg-group" id="zoomGroup" title="Nivel de zoom horizontal">
+                <button data-zoom="1" class="active">1x</button>
+                <button data-zoom="2">2x</button>
+                <button data-zoom="4">4x</button>
+                <button data-zoom="8">8x</button>
+                <button data-zoom="16">16x</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- VIEW 1: SECTIONS & DUAL WAVEFORM -->
+          <div id="sectionsView">
+            <div id="timelineScroll" class="timeline-scroll">
+              <canvas id="timelineCanvas" height="190"></canvas>
+            </div>
+            <div id="sectionInspector" class="section-inspector">
+              <div class="insp-group">
+                <span class="insp-label">Bloque:</span>
+                <strong id="inspRange">Ninguno</strong>
+              </div>
+              <div class="insp-types" id="inspTypeBtns">
+                <button data-type="opp" class="t-opp">Rival</button>
+                <button data-type="bf" class="t-bf">Boyfriend</button>
+                <button data-type="duet" class="t-duet">Dueto (2)</button>
+                <button data-type="melody" class="t-melody">Melodía</button>
+                <button data-type="disco" class="t-disco">Drop Disco</button>
+                <button data-type="strobe" class="t-strobe">Estrobo</button>
+                <button data-type="silence" class="t-silence">Silencio</button>
+              </div>
+              <div class="insp-group">
+                <select id="inspIntensity" class="mini-select" title="Intensidad de cámara y luces">
+                  <option value="0">0 · Balada</option>
+                  <option value="1">1 · Verso</option>
+                  <option value="2">2 · Pre-coro</option>
+                  <option value="3">3 · Clímax</option>
+                </select>
+                <button id="btnMergeNext" class="btn-mini" title="Une este bloque con el siguiente">🔗 Unir</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- VIEW 2: 8-LANE PIANO ROLL NOTE EDITOR -->
+          <div id="notesView" class="hidden">
+            <div class="note-editor-bar">
+              <div class="neb-left">
+                <span id="rangeTargetLabel" class="range-tag">Objetivo: Sección actual</span>
+                <button id="btnActChords" class="btn-mini" title="Agrega saltos de 2 teclas ergonómicos para subir dificultad">✨ +Acordes</button>
+                <button id="btnActDuet" class="btn-mini" title="Refleja las notas en ambos jugadores (Dueto espejo)">👥 Dueto</button>
+                <button id="btnActCopySide" class="btn-mini" title="Copia las notas de Rival a BF (o viceversa)">🔁 Copiar Rival↔BF</button>
+                <button id="btnActStairs" class="btn-mini" title="Convierte notas seguidas en escaleras fluidas 4K">🪜 Escaleras</button>
+                <button id="btnActClearRange" class="btn-mini btn-danger" title="Borra todas las flechas del rango o sección actual">🗑 Limpiar</button>
+              </div>
+              <div class="neb-right">
+                <span class="neb-tip">Cola = Hold · Clic der.+arrastrar = Borrar rápido</span>
+                <span id="customDirtyBadge" class="pill pill-pink hidden">● Sin guardar</span>
+              </div>
+            </div>
+            <div id="noteGridScroll" class="timeline-scroll">
+              <canvas id="noteGridCanvas" height="256"></canvas>
+            </div>
+          </div>
+        </section>
+      </div>
+    </main>
+  </div>
+
+  <!-- ==================== IMPORT MODAL (MP3 / WAV OR YOUTUBE URL) ==================== -->
+  <div id="importModal" class="modal hidden">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3 id="modalImportTitle">🎵 Importar nueva canción</h3>
+        <span class="pill pill-gold">5 Dificultades IA</span>
+      </div>
+      <p id="modalFileLabel" class="modal-sub"></p>
+
+      <!-- URL INPUT & LIVE METADATA PREVIEW (only shown in URL mode) -->
+      <div id="modUrlBlock" class="mod-url-block hidden">
+        <div class="url-probe-row">
+          <input id="modInpUrl" type="url" placeholder="https://www.youtube.com/watch?v=..." />
+          <button id="btnProbeUrl" type="button" class="btn-mini">🔍 Detectar</button>
+        </div>
+        <div id="urlPreviewCard" class="url-preview hidden">
+          <img id="urlThumb" src="" alt="Miniatura" />
+          <div class="url-preview-meta">
+            <strong id="urlPrevTitle">Detectando...</strong>
+            <span id="urlPrevSub">YouTube</span>
+          </div>
+        </div>
+        <div id="urlProbeStatus" class="url-probe-status hidden"></div>
+      </div>
+
+      <div class="field-2col">
+        <div class="field-row">
+          <label>Título en FNF</label>
+          <input id="modInpTitle" type="text" placeholder="Auto-detectado o escribe uno" />
+        </div>
+        <div class="field-row">
+          <label>Artista</label>
+          <input id="modInpArtist" type="text" value="Mi Música" />
+        </div>
+      </div>
+      <div class="field-2col">
+        <div class="field-row">
+          <label>Tipo de canción</label>
+          <select id="modSelSource">
+            <option value="auto" selected>✨ Auto (Voz o Electrónica)</option>
+            <option value="vocals">🎤 Canción con Voz (Red FNF)</option>
+            <option value="melody">⚡ Electrónica / Melodía</option>
+            <option value="hybrid">🎛️ Híbrido (Voz + Drops)</option>
+          </select>
+        </div>
+        <div class="field-row">
+          <label>Detección de voces</label>
+          <select id="modSelVoice">
+            <option value="auto" selected>Auto (1 vs 2+ voces)</option>
+            <option value="solo">Solista (turnos)</option>
+            <option value="duet">Dueto (2+ voces)</option>
+          </select>
+        </div>
+      </div>
+      <div class="field-row">
+        <label>Escenario inicial</label>
+        <select id="modSelStage"></select>
+      </div>
+      <label class="toggle" style="margin-top:4px"><input id="modChkDisco" type="checkbox" checked /> Activar luces disco y estrobo en secciones de música pura</label>
+      <div class="modal-note">Se descargará el audio (si es URL) y se generarán automáticamente <strong>Easy, Normal, Hard, Erect y Nightmare</strong>.</div>
+      <div class="modal-actions">
+        <button id="btnCancelImport" class="btn btn-ghost">Cancelar</button>
+        <button id="btnConfirmImport" class="btn btn-primary">🚀 Procesar con IA v5</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== KEYBOARD SHORTCUTS MODAL ==================== -->
+  <div id="shortcutsModal" class="modal hidden">
+    <div class="modal-card modal-sm">
+      <div class="modal-head">
+        <h3>⌨ Atajos de teclado</h3>
+        <button id="btnCloseShortcuts" class="btn-icon" title="Cerrar">✕</button>
+      </div>
+      <div class="shortcuts-list">
+        <div class="sc-row"><kbd>Espacio</kbd><span>Reproducir / Pausar vista en vivo</span></div>
+        <div class="sc-row"><kbd>R</kbd><span>Activar / pausar Grabación en Vivo (DFJK)</span></div>
+        <div class="sc-row"><kbd>D</kbd> <kbd>F</kbd> <kbd>J</kbd> <kbd>K</kbd><span>Grabar flechas en vivo (mantener = Hold)</span></div>
+        <div class="sc-row"><kbd>⌫</kbd> / <kbd>Del</kbd><span>Borrar notas en el cursor en tiempo real</span></div>
+        <div class="sc-row"><kbd>1</kbd> – <kbd>5</kbd><span>Cambiar dificultad (Easy → Nightmare)</span></div>
+        <div class="sc-row"><kbd>←</kbd> / <kbd>→</kbd><span>Saltar ±2s (<kbd>Shift</kbd> = ±10s)</span></div>
+        <div class="sc-row"><kbd>M</kbd><span>Alternar Mezcla / Solo Voz / Solo Inst</span></div>
+        <div class="sc-row"><kbd>S</kbd><span>Dividir sección actual en el cursor</span></div>
+        <div class="sc-row"><kbd>Ctrl</kbd>+<kbd>Z</kbd> / <kbd>Y</kbd><span>Deshacer / Rehacer en Editor de Notas</span></div>
+        <div class="sc-row"><kbd>Ctrl</kbd> + <kbd>S</kbd><span>Guardar cambios directo a FNF</span></div>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast hidden"></div>
+
+  <script src="/app.js"></script>
+</body>
+</html>

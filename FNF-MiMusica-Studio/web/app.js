@@ -1,0 +1,2472 @@
+(() => {
+  const ALL_DIFFS = ["easy", "normal", "hard", "erect", "nightmare"];
+  const DIFF_LABELS = {
+    easy: "EASY",
+    normal: "NORMAL",
+    hard: "HARD",
+    erect: "ERECT",
+    nightmare: "NIGHTMARE",
+  };
+  const DEFAULT_SPEEDS = { easy: 1.9, normal: 2.4, hard: 3.15, erect: 3.45, nightmare: 3.75 };
+
+  const SEC_META = {
+    opp:     { label: "RIVAL",      color: "#ff5470", bg: "rgba(255, 84, 112, 0.24)" },
+    bf:      { label: "BOYFRIEND",  color: "#00f0ff", bg: "rgba(0, 240, 255, 0.20)" },
+    duet:    { label: "DUETO (2)",  color: "#ff2e93", bg: "rgba(255, 46, 147, 0.26)" },
+    melody:  { label: "MELODÍA",    color: "#12fa05", bg: "rgba(18, 250, 5, 0.20)" },
+    disco:   { label: "DROP DISCO", color: "#a855f7", bg: "rgba(168, 85, 247, 0.28)" },
+    strobe:  { label: "ESTROBO",    color: "#f9cf51", bg: "rgba(249, 207, 81, 0.26)" },
+    silence: { label: "SILENCIO",   color: "#64748b", bg: "rgba(100, 116, 139, 0.16)" },
+  };
+
+  // Authentic FNF 4-Arrow Colors: Left (Magenta), Down (Cyan), Up (Lime), Right (Red)
+  const LANE_COLORS = ["#ff2e93", "#00f0ff", "#12fa05", "#f9393f"];
+  const LANE_ANGLES = [Math.PI, Math.PI / 2, -Math.PI / 2, 0]; // L, D, U, R
+  const LANE_LABELS = [
+    { d: 3, text: "BF →", col: "#f9393f" },
+    { d: 2, text: "BF ↑", col: "#12fa05" },
+    { d: 1, text: "BF ↓", col: "#00f0ff" },
+    { d: 0, text: "BF ←", col: "#ff2e93" },
+    { d: 7, text: "OP →", col: "#f9393f" },
+    { d: 6, text: "OP ↑", col: "#12fa05" },
+    { d: 5, text: "OP ↓", col: "#00f0ff" },
+    { d: 4, text: "OP ←", col: "#ff2e93" },
+  ];
+
+  const state = {
+    stages: [],
+    miMusica: [],
+    modSongs: [],
+    sidebarTab: "mod",     // mod | files
+    sidebarQuery: "",
+    settingsTab: "ai",     // ai | director | fx
+    project: null,
+    diff: "hard",
+    activeTab: "sections", // sections | notes
+    noteTool: "brush",     // brush | erase | range
+    selectedSecIdx: 0,
+    zoom: 1,
+    noteSnap: 16,          // 16 | 8 | 4 | 12 | 0
+    mixMode: "full",
+    hitsoundMode: "all",
+    playbackRate: 1.0,
+    pendingImportFile: null,
+    pendingImportMode: "file", // file | url
+    activeJobId: null,
+    // Web Audio engine (sample-exact sync)
+    audioCtx: null,
+    vocBuf: null,
+    instBuf: null,
+    vocSrc: null,
+    instSrc: null,
+    vocGain: null,
+    instGain: null,
+    isPlaying: false,
+    playOffset: 0,
+    playStartCtxTime: 0,
+    lastScheduledMs: -1,
+    receptorFlash: new Float32Array(8),
+    // Live Real-Time DFJK Recording state
+    liveRec: false,
+    recTarget: "bf",       // bf | opp | duet
+    recReplace: false,
+    recActiveKeys: {},     // key -> { note, oppNote, startSec }
+    // Drag & Editor state
+    dragScrub: false,
+    dragDividerIdx: -1,
+    dragNote: null,        // { note, mode: 'move'|'hold' }
+    dragErase: false,
+    dragRange: null,       // { startSec, endSec }
+    selectedRange: null,   // { t0, t1 }
+    undoStack: [],
+    redoStack: [],
+    customDirty: false,
+    tapTimes: [],
+  };
+
+  const $ = (id) => document.getElementById(id);
+
+  function showToast(msg, isError = false) {
+    const el = $("toast");
+    el.textContent = msg;
+    el.className = "toast" + (isError ? " error" : "");
+    clearTimeout(showToast._t);
+    showToast._t = setTimeout(() => el.classList.add("hidden"), 4200);
+  }
+
+  function fmtTime(sec) {
+    const s = Math.max(0, Number(sec) || 0);
+    const m = Math.floor(s / 60);
+    const rem = s - m * 60;
+    return `${m}:${rem < 10 ? "0" : ""}${rem.toFixed(2)}`;
+  }
+
+  function fmtShort(sec) {
+    const s = Math.max(0, Number(sec) || 0);
+    const m = Math.floor(s / 60);
+    const r = Math.floor(s % 60);
+    return `${m}:${r < 10 ? "0" : ""}${r}`;
+  }
+
+  function escapeHtml(str) {
+    return String(str ?? "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  }
+
+  // =========================================================================
+  // WEB AUDIO ENGINE (Sample-exact dual-stem playback + zero-latency hitsounds)
+  // =========================================================================
+  function ensureAudioCtx() {
+    if (!state.audioCtx) {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      state.audioCtx = new AC();
+      state.vocGain = state.audioCtx.createGain();
+      state.instGain = state.audioCtx.createGain();
+      state.vocGain.connect(state.audioCtx.destination);
+      state.instGain.connect(state.audioCtx.destination);
+      applyMixGains();
+    }
+    if (state.audioCtx.state === "suspended") state.audioCtx.resume();
+  }
+
+  function applyMixGains() {
+    if (!state.vocGain || !state.instGain) return;
+    const v = state.mixMode === "inst" ? 0.0 : 1.0;
+    const i = state.mixMode === "vocals" ? 0.0 : 1.0;
+    state.vocGain.gain.setValueAtTime(v, state.audioCtx.currentTime);
+    state.instGain.gain.setValueAtTime(i, state.audioCtx.currentTime);
+  }
+
+  async function loadProjectAudio(songId) {
+    stopAudio(false);
+    state.vocBuf = null;
+    state.instBuf = null;
+    $("audioLoadingOverlay").classList.remove("hidden");
+    try {
+      ensureAudioCtx();
+      const bust = `?v=${Date.now()}`;
+      const [rVoc, rInst] = await Promise.all([
+        fetch(`/api/audio/${encodeURIComponent(songId)}/vocals${bust}`),
+        fetch(`/api/audio/${encodeURIComponent(songId)}/inst${bust}`),
+      ]);
+      if (!rVoc.ok || !rInst.ok) throw new Error("No se pudieron cargar las pistas OGG de vista previa.");
+      const [abVoc, abInst] = await Promise.all([rVoc.arrayBuffer(), rInst.arrayBuffer()]);
+      const [bVoc, bInst] = await Promise.all([
+        state.audioCtx.decodeAudioData(abVoc),
+        state.audioCtx.decodeAudioData(abInst),
+      ]);
+      state.vocBuf = bVoc;
+      state.instBuf = bInst;
+    } catch (err) {
+      showToast(err.message, true);
+    } finally {
+      $("audioLoadingOverlay").classList.add("hidden");
+    }
+  }
+
+  function getCurrentTime() {
+    if (!state.project) return 0;
+    const dur = state.project.duration || 1;
+    if (!state.isPlaying || !state.audioCtx) return Math.max(0, Math.min(dur, state.playOffset));
+    const t = state.playOffset + (state.audioCtx.currentTime - state.playStartCtxTime) * state.playbackRate;
+    if (t >= dur) {
+      stopAudio(true);
+      return dur;
+    }
+    return Math.max(0, t);
+  }
+
+  function stopAudio(resetBtn = true) {
+    if (state.isPlaying && state.audioCtx) {
+      state.playOffset = Math.max(0, state.playOffset + (state.audioCtx.currentTime - state.playStartCtxTime) * state.playbackRate);
+    }
+    try { if (state.vocSrc) state.vocSrc.stop(); } catch (_) {}
+    try { if (state.instSrc) state.instSrc.stop(); } catch (_) {}
+    state.vocSrc = null;
+    state.instSrc = null;
+    state.isPlaying = false;
+    state.lastScheduledMs = -1;
+    if (resetBtn) updatePlayBtn();
+  }
+
+  function startAudio(offsetSec = null) {
+    if (!state.project || !state.vocBuf || !state.instBuf) return;
+    ensureAudioCtx();
+    stopAudio(false);
+    const dur = Math.min(state.vocBuf.duration, state.instBuf.duration);
+    let off = offsetSec !== null ? offsetSec : state.playOffset;
+    if (off >= dur - 0.08) off = 0;
+    off = Math.max(0, Math.min(dur - 0.05, off));
+
+    const vs = state.audioCtx.createBufferSource();
+    const is = state.audioCtx.createBufferSource();
+    vs.buffer = state.vocBuf;
+    is.buffer = state.instBuf;
+    vs.playbackRate.value = state.playbackRate;
+    is.playbackRate.value = state.playbackRate;
+    vs.connect(state.vocGain);
+    is.connect(state.instGain);
+
+    const startAt = state.audioCtx.currentTime + 0.02;
+    vs.start(startAt, off);
+    is.start(startAt, off);
+
+    state.vocSrc = vs;
+    state.instSrc = is;
+    state.playOffset = off;
+    state.playStartCtxTime = startAt;
+    state.isPlaying = true;
+    state.lastScheduledMs = off * 1000.0 - 1;
+    applyMixGains();
+    updatePlayBtn();
+  }
+
+  function seekTo(sec) {
+    if (!state.project) return;
+    const clamped = Math.max(0, Math.min(state.project.duration || 0, sec));
+    if (state.isPlaying) startAudio(clamped);
+    else state.playOffset = clamped;
+    syncSelectionToTime(clamped);
+  }
+
+  function updatePlayBtn() {
+    const b = $("btnPlay");
+    if (state.isPlaying) {
+      b.textContent = "⏸ Pausar";
+      b.classList.add("playing");
+    } else {
+      b.textContent = "▶ Jugar Vista";
+      b.classList.remove("playing");
+    }
+  }
+
+  function playHitsound(atCtxTime, isBf, isDuet) {
+    if (!state.audioCtx) return;
+    const ctx = state.audioCtx;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = isDuet ? "triangle" : "sine";
+    osc.frequency.setValueAtTime(isDuet ? 1550 : (isBf ? 1950 : 920), atCtxTime);
+    osc.frequency.exponentialRampToValueAtTime(isBf ? 720 : 380, atCtxTime + 0.018);
+
+    gain.gain.setValueAtTime(0.001, atCtxTime);
+    gain.gain.linearRampToValueAtTime(isDuet ? 0.24 : 0.20, atCtxTime + 0.002);
+    gain.gain.exponentialRampToValueAtTime(0.0008, atCtxTime + 0.022);
+
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(atCtxTime);
+    osc.stop(atCtxTime + 0.026);
+  }
+
+  function getActiveNotes(diff = state.diff) {
+    const notesObj = state.project && state.project.chart && state.project.chart.notes;
+    if (!notesObj) return [];
+    return notesObj[diff] || [];
+  }
+
+  function scheduleUpcomingHitsounds(curSec) {
+    if (!state.isPlaying || !state.project || !state.project.chart) return;
+    const notes = getActiveNotes();
+    const curMs = curSec * 1000.0;
+    const lookAheadMs = 55 * state.playbackRate;
+    const winStart = Math.max(state.lastScheduledMs, curMs - 10);
+    const winEnd = curMs + lookAheadMs;
+
+    const grouped = new Map();
+    for (let i = 0; i < notes.length; i++) {
+      const n = notes[i];
+      if (n.t <= winStart) continue;
+      if (n.t > winEnd) break;
+      const k = Math.round(n.t);
+      let g = grouped.get(k);
+      if (!g) {
+        g = { t: n.t, hasBf: false, hasOpp: false };
+        grouped.set(k, g);
+      }
+      if (n.d < 4) g.hasBf = true;
+      else g.hasOpp = true;
+    }
+
+    for (const g of grouped.values()) {
+      const dtSec = (g.t / 1000.0 - curSec) / state.playbackRate;
+      const fireAt = Math.max(state.audioCtx.currentTime, state.audioCtx.currentTime + dtSec);
+      const isDuet = g.hasBf && g.hasOpp;
+      if (state.hitsoundMode === "all") playHitsound(fireAt, g.hasBf, isDuet);
+      else if (state.hitsoundMode === "bf" && g.hasBf) playHitsound(fireAt, true, false);
+      else if (state.hitsoundMode === "opp" && g.hasOpp) playHitsound(fireAt, false, false);
+    }
+    state.lastScheduledMs = winEnd;
+  }
+
+  // =========================================================================
+  // LIVE KARAOKE LYRICS BAR
+  // =========================================================================
+  function updateLiveLyrics(curSec) {
+    const bar = $("lyricBar");
+    const lyrics = (state.project && state.project.lyrics) || [];
+    if (!lyrics.length) {
+      bar.classList.add("hidden");
+      return;
+    }
+    let activeIdx = -1;
+    for (let i = 0; i < lyrics.length; i++) {
+      if (curSec >= lyrics[i].t - 0.08 && curSec <= lyrics[i].t1 + 0.15) {
+        activeIdx = i;
+        break;
+      }
+    }
+    if (activeIdx === -1) {
+      for (let i = 0; i < lyrics.length; i++) {
+        if (lyrics[i].t > curSec && lyrics[i].t - curSec <= 1.2) {
+          activeIdx = i;
+          break;
+        }
+      }
+    }
+    if (activeIdx === -1) {
+      bar.classList.add("hidden");
+      return;
+    }
+    const lo = Math.max(0, activeIdx - 3);
+    const hi = Math.min(lyrics.length - 1, activeIdx + 4);
+    let html = "";
+    for (let i = lo; i <= hi; i++) {
+      const cls = i === activeIdx ? "w-active" : "w-dim";
+      html += `<span class="${cls}">${escapeHtml(lyrics[i].w)}</span> `;
+    }
+    bar.innerHTML = html;
+    bar.classList.remove("hidden");
+  }
+
+  // =========================================================================
+  // INTERACTIVE SECTION-COLORED SCRUBBER BAR
+  // =========================================================================
+  function renderScrubber(curSec) {
+    if (!state.project) return;
+    const canvas = $("scrubberCanvas");
+    const dpr = window.devicePixelRatio || 1;
+    const w = canvas.clientWidth || 720;
+    const h = 22;
+    if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) {
+      canvas.width = Math.round(w * dpr);
+      canvas.height = Math.round(h * dpr);
+    }
+    const ctx = canvas.getContext("2d");
+    ctx.save();
+    ctx.scale(dpr, dpr);
+
+    ctx.fillStyle = "#090816";
+    ctx.fillRect(0, 0, w, h);
+
+    const dur = Math.max(0.1, state.project.duration || 1);
+    const secs = state.project.sections || [];
+    for (let i = 0; i < secs.length; i++) {
+      const s = secs[i];
+      const m = SEC_META[s.type] || SEC_META.silence;
+      const x0 = (s.t0 / dur) * w;
+      const bw = Math.max(1.5, ((s.t1 - s.t0) / dur) * w);
+      ctx.fillStyle = m.color;
+      ctx.globalAlpha = s.type === "silence" ? 0.25 : 0.42;
+      ctx.fillRect(x0, 5, bw - 0.5, h - 10);
+    }
+    ctx.globalAlpha = 1.0;
+
+    // Fast-burst gold markers on scrubber
+    const bursts = state.project.fastBursts || [];
+    ctx.fillStyle = "#f9cf51";
+    for (let i = 0; i < bursts.length; i++) {
+      const bx0 = (bursts[i].t0 / dur) * w;
+      const bw = Math.max(3, ((bursts[i].t1 - bursts[i].t0) / dur) * w);
+      ctx.fillRect(bx0, 1, bw, 3);
+    }
+
+    // Played fill
+    const px = Math.max(0, Math.min(w, (curSec / dur) * w));
+    ctx.fillStyle = "rgba(255, 255, 255, 0.14)";
+    ctx.fillRect(0, 5, px, h - 10);
+
+    // Playhead handle
+    ctx.fillStyle = "#f9cf51";
+    ctx.fillRect(px - 2, 0, 4, h);
+    ctx.strokeStyle = "#000";
+    ctx.lineWidth = 1;
+    ctx.strokeRect(px - 2, 0, 4, h);
+
+    ctx.restore();
+  }
+
+  // =========================================================================
+  // LIVE 60 FPS FNF NOTE HIGHWAY CANVAS
+  // =========================================================================
+  function drawArrow(ctx, x, y, size, laneIdx, fill, stroke, alpha = 1.0) {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(LANE_ANGLES[laneIdx]);
+    ctx.globalAlpha = alpha;
+    const r = size * 0.48;
+    ctx.beginPath();
+    ctx.moveTo(r, 0);
+    ctx.lineTo(-r * 0.14, -r * 0.94);
+    ctx.lineTo(-r * 0.14, -r * 0.37);
+    ctx.lineTo(-r * 0.96, -r * 0.37);
+    ctx.lineTo(-r * 0.96, r * 0.37);
+    ctx.lineTo(-r * 0.14, r * 0.37);
+    ctx.lineTo(-r * 0.14, r * 0.94);
+    ctx.closePath();
+    ctx.fillStyle = fill;
+    ctx.fill();
+    ctx.lineWidth = 2.4;
+    ctx.strokeStyle = stroke;
+    ctx.lineJoin = "round";
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  function findSectionAt(tSec) {
+    if (!state.project || !state.project.sections) return null;
+    const secs = state.project.sections;
+    for (let i = 0; i < secs.length; i++) {
+      if (tSec >= secs[i].t0 && tSec <= secs[i].t1) return { sec: secs[i], idx: i };
+    }
+    return secs.length ? { sec: secs[secs.length - 1], idx: secs.length - 1 } : null;
+  }
+
+  function isInFastBurst(tSec) {
+    const bursts = (state.project && state.project.fastBursts) || [];
+    for (let i = 0; i < bursts.length; i++) {
+      if (tSec >= bursts[i].t0 && tSec <= bursts[i].t1) return true;
+    }
+    return false;
+  }
+
+  function renderHighway(curSec) {
+    const canvas = $("highwayCanvas");
+    const dpr = window.devicePixelRatio || 1;
+    const w = canvas.clientWidth || 760;
+    const h = canvas.clientHeight || 292;
+    if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) {
+      canvas.width = Math.round(w * dpr);
+      canvas.height = Math.round(h * dpr);
+    }
+    const ctx = canvas.getContext("2d");
+    ctx.save();
+    ctx.scale(dpr, dpr);
+
+    // Stage background (tinted subtly for Erect & Nightmare!)
+    const bgGrad = ctx.createLinearGradient(0, 0, 0, h);
+    if (state.diff === "nightmare") {
+      bgGrad.addColorStop(0, "#14071d");
+      bgGrad.addColorStop(1, "#090410");
+    } else if (state.diff === "erect") {
+      bgGrad.addColorStop(0, "#150820");
+      bgGrad.addColorStop(1, "#080714");
+    } else {
+      bgGrad.addColorStop(0, "#0d0c1f");
+      bgGrad.addColorStop(1, "#070611");
+    }
+    ctx.fillStyle = bgGrad;
+    ctx.fillRect(0, 0, w, h);
+
+    const hit = findSectionAt(curSec);
+    const secType = hit ? hit.sec.type : "silence";
+    const bpm = (state.project && state.project.bpm) || 120;
+    const discoEnabled = state.project && state.project.settings ? state.project.settings.discoLights !== false : true;
+    const fastNow = isInFastBurst(curSec);
+
+    // Subtle arcade lane backing strips (shifts smoothly down when live ● REC HUD is open!)
+    const recOff = state.liveRec ? 30 : 0;
+    const receptorY = 60 + recOff;
+    const laneStep = Math.min(54, (w * 0.41) / 4);
+    const arrowSz = Math.min(40, laneStep * 0.78);
+    const laneX = (d) => (d >= 4 ? w * 0.25 : w * 0.75) + ((d % 4) - 1.5) * laneStep;
+
+    for (let side = 0; side < 2; side++) {
+      const cx = side === 0 ? w * 0.25 : w * 0.75;
+      const stripW = laneStep * 4.25;
+      ctx.fillStyle = "rgba(255, 255, 255, 0.025)";
+      ctx.fillRect(cx - stripW / 2, 26 + recOff, stripW, h - (26 + recOff));
+      ctx.strokeStyle = "rgba(255, 255, 255, 0.06)";
+      ctx.lineWidth = 1;
+      ctx.strokeRect(cx - stripW / 2, 26 + recOff, stripW, h - (26 + recOff));
+    }
+
+    // Disco / Strobe / Fast-burst stage lighting
+    if (discoEnabled && (secType === "disco" || secType === "strobe" || secType === "duet" || secType === "melody" || fastNow)) {
+      const beatLen = 60 / bpm;
+      const period = secType === "strobe" ? beatLen * 0.5 : beatLen;
+      const beatIdx = Math.floor(curSec / period);
+      const frac = (curSec % period) / period;
+      const decay = Math.pow(1 - frac, 2.0);
+      const palette = ["#ff2e93", "#00f0ff", "#a855f7", "#f9393f", "#12fa05", "#f9cf51"];
+      const c1 = palette[Math.abs(beatIdx) % palette.length];
+      const c2 = palette[(Math.abs(beatIdx) + 2) % palette.length];
+      const strength = secType === "strobe" ? 0.52 : (secType === "disco" ? 0.38 : (fastNow ? 0.20 : 0.14));
+
+      for (let b = 0; b < 4; b++) {
+        ctx.save();
+        const bx = (w / 5) * (b + 1);
+        ctx.translate(bx, h * 0.5);
+        const angle = Math.sin(curSec * (secType === "strobe" ? 5.5 : 2.8) + b * 1.3) * 0.42;
+        ctx.rotate(angle);
+        ctx.globalCompositeOperation = "lighter";
+        ctx.globalAlpha = decay * strength * ((b + beatIdx) % 2 === 0 ? 1.0 : 0.45);
+        ctx.fillStyle = b % 2 === 0 ? c1 : c2;
+        ctx.fillRect(-26, -h, 52, h * 2);
+        ctx.restore();
+      }
+      ctx.save();
+      ctx.globalCompositeOperation = "lighter";
+      ctx.globalAlpha = decay * strength * 0.7;
+      ctx.fillStyle = c1;
+      ctx.fillRect(0, 0, w, 8);
+      ctx.fillStyle = c2;
+      ctx.fillRect(0, h - 8, w, 8);
+      ctx.restore();
+    }
+
+    // Center divider
+    ctx.strokeStyle = "rgba(255,255,255,0.10)";
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(w / 2, 0);
+    ctx.lineTo(w / 2, h);
+    ctx.stroke();
+
+    // Side labels (RIVAL vs BOYFRIEND)
+    ctx.font = "700 11.5px Fredoka, Segoe UI, sans-serif";
+    ctx.textAlign = "center";
+    ctx.fillStyle = (secType === "opp" || secType === "duet") ? "#ff6b8b" : "rgba(152,160,199,0.52)";
+    ctx.fillText("RIVAL (DAD)", w * 0.25, 19 + recOff);
+    ctx.fillStyle = (secType === "bf" || secType === "duet" || secType === "melody") ? "#00f0ff" : "rgba(152,160,199,0.52)";
+    ctx.fillText("TÚ (BOYFRIEND)", w * 0.75, 19 + recOff);
+
+    for (let d = 0; d < 8; d++) state.receptorFlash[d] = Math.max(0, state.receptorFlash[d] - 0.11);
+
+    const notes = getActiveNotes();
+    const scrollSpd = (state.project && state.project.chart && state.project.chart.scrollSpeed && state.project.chart.scrollSpeed[state.diff]) || DEFAULT_SPEEDS[state.diff] || 2.4;
+    const pxPerMs = 0.21 * scrollSpd;
+    const curMs = curSec * 1000.0;
+    const visAheadMs = (h - receptorY + 80) / pxPerMs;
+
+    for (let i = 0; i < notes.length; i++) {
+      const n = notes[i];
+      const dt = n.t - curMs;
+      if (dt < -40) continue;
+      if (dt > 24) break;
+      if (state.isPlaying && dt <= 16 && dt >= -28) state.receptorFlash[n.d] = 1.0;
+    }
+
+    // Receptors
+    for (let d = 0; d < 8; d++) {
+      const x = laneX(d);
+      const fl = state.receptorFlash[d];
+      const c = LANE_COLORS[d % 4];
+      if (fl > 0.05) {
+        ctx.save();
+        ctx.globalAlpha = fl * 0.50;
+        ctx.fillStyle = c;
+        ctx.beginPath();
+        ctx.arc(x, receptorY, arrowSz * 0.75, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+      drawArrow(
+        ctx, x, receptorY,
+        arrowSz * (1 + fl * 0.14),
+        d % 4,
+        fl > 0.15 ? c : "rgba(28, 28, 56, 0.92)",
+        fl > 0.15 ? "#ffffff" : "rgba(155, 165, 210, 0.65)",
+        1.0
+      );
+    }
+
+    // Scrolling notes & holds
+    for (let i = 0; i < notes.length; i++) {
+      const n = notes[i];
+      const holdMs = n.l || 0;
+      if (n.t + holdMs < curMs - 140) continue;
+      if (n.t > curMs + visAheadMs) break;
+
+      const x = laneX(n.d);
+      const y = receptorY + (n.t - curMs) * pxPerMs;
+      const c = LANE_COLORS[n.d % 4];
+
+      if (holdMs > 0) {
+        const yEnd = receptorY + (n.t + holdMs - curMs) * pxPerMs;
+        const yTop = Math.max(receptorY, y);
+        if (yEnd > yTop) {
+          ctx.save();
+          ctx.strokeStyle = c;
+          ctx.globalAlpha = 0.62;
+          ctx.lineWidth = arrowSz * 0.30;
+          ctx.lineCap = "round";
+          ctx.beginPath();
+          ctx.moveTo(x, yTop);
+          ctx.lineTo(x, Math.min(h + 20, yEnd));
+          ctx.stroke();
+          ctx.restore();
+        }
+      }
+      if (y >= receptorY - 12 && y <= h + 30) drawArrow(ctx, x, y, arrowSz, n.d % 4, c, "#0a0914", 0.98);
+    }
+
+    // Banner overlays for Disco / Strobe / Fast-Burst
+    if (secType === "disco" || secType === "strobe") {
+      ctx.save();
+      ctx.font = "700 13.5px Fredoka, Segoe UI, sans-serif";
+      ctx.textAlign = "center";
+      ctx.fillStyle = secType === "strobe" ? "#f9cf51" : "#e9d5ff";
+      ctx.fillText(secType === "strobe" ? "⚡ ESTROBO — LUCES A DOBLE TIEMPO ⚡" : "🪩 DROP INSTRUMENTAL — LUCES DISCO ACTIVAS 🪩", w / 2, h * 0.58);
+      ctx.restore();
+    } else if (fastNow) {
+      ctx.save();
+      ctx.font = "700 12px Fredoka, Segoe UI, sans-serif";
+      ctx.textAlign = "center";
+      ctx.fillStyle = "#f9cf51";
+      ctx.fillText("⚡ RÁFAGA RÁPIDA · ZOOM ACTIVO ⚡", w / 2, 40);
+      ctx.restore();
+    }
+
+    // Missing erect prompt if old project hasn't been re-analyzed yet
+    if ((state.diff === "erect" || state.diff === "nightmare") && notes.length === 0) {
+      ctx.save();
+      ctx.fillStyle = "rgba(8, 7, 20, 0.78)";
+      ctx.fillRect(w * 0.14, h * 0.42, w * 0.72, 62);
+      ctx.strokeStyle = "#ff2e93";
+      ctx.lineWidth = 2;
+      ctx.strokeRect(w * 0.14, h * 0.42, w * 0.72, 62);
+      ctx.font = "700 13.5px Fredoka, Segoe UI, sans-serif";
+      ctx.textAlign = "center";
+      ctx.fillStyle = "#fff";
+      ctx.fillText(`Esta canción aún no tiene chart ${DIFF_LABELS[state.diff]}`, w / 2, h * 0.42 + 25);
+      ctx.font = "600 11.5px Inter, Segoe UI, sans-serif";
+      ctx.fillStyle = "#f9cf51";
+      ctx.fillText("Pulsa '✨ Re-analizar IA' o '⚡ Vista previa' para generar las 5 dificultades", w / 2, h * 0.42 + 46);
+      ctx.restore();
+    }
+
+    ctx.restore();
+  }
+
+  // =========================================================================
+  // VIEW 1: DUAL-WAVEFORM + BEAT GRID + LYRICS + SECTIONS TIMELINE
+  // =========================================================================
+  function getTimelineWidth(wrapId) {
+    const wrap = $(wrapId);
+    const base = Math.max(680, (wrap.clientWidth || 900) - 2);
+    return Math.round(base * state.zoom);
+  }
+
+  function renderTimeline(curSec) {
+    if (!state.project) return;
+    const canvas = $("timelineCanvas");
+    const dpr = window.devicePixelRatio || 1;
+    const w = getTimelineWidth("timelineScroll");
+    const h = 190;
+    if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) {
+      canvas.width = Math.round(w * dpr);
+      canvas.height = Math.round(h * dpr);
+      canvas.style.width = `${w}px`;
+      canvas.style.height = `${h}px`;
+    }
+    const ctx = canvas.getContext("2d");
+    ctx.save();
+    ctx.scale(dpr, dpr);
+
+    ctx.fillStyle = "#090814";
+    ctx.fillRect(0, 0, w, h);
+
+    const dur = Math.max(0.1, state.project.duration || 1);
+    const t2x = (t) => (t / dur) * w;
+
+    const headerH = 24;
+    const lyricH = 18;
+    const bodyTop = headerH + lyricH;
+
+    // 1. Section blocks
+    const secs = state.project.sections || [];
+    for (let i = 0; i < secs.length; i++) {
+      const s = secs[i];
+      const m = SEC_META[s.type] || SEC_META.silence;
+      const x0 = t2x(s.t0);
+      const x1 = t2x(s.t1);
+      const bw = Math.max(1, x1 - x0);
+
+      ctx.fillStyle = m.bg;
+      ctx.fillRect(x0, bodyTop, bw, h - bodyTop);
+
+      ctx.fillStyle = i === state.selectedSecIdx ? m.color : "rgba(255,255,255,0.08)";
+      ctx.fillRect(x0, 0, bw, headerH);
+
+      ctx.strokeStyle = i === state.selectedSecIdx ? "#ffffff" : "rgba(255,255,255,0.22)";
+      ctx.lineWidth = i === state.selectedSecIdx ? 2 : 1;
+      ctx.beginPath();
+      ctx.moveTo(x0, 0);
+      ctx.lineTo(x0, h);
+      ctx.stroke();
+
+      if (bw > 36) {
+        const darkText = i === state.selectedSecIdx && ["bf", "strobe", "melody"].includes(s.type);
+        ctx.fillStyle = darkText ? "#091018" : "#fff";
+        ctx.font = "700 10px Inter, Segoe UI, sans-serif";
+        ctx.textAlign = "left";
+        ctx.fillText(m.label, x0 + 5, 15);
+      }
+    }
+
+    // 2. Beat grid
+    const downbeats = state.project.downbeats || [];
+    const beats = state.project.beats || [];
+    if (state.zoom >= 4 && beats.length) {
+      ctx.strokeStyle = "rgba(255,255,255,0.06)";
+      ctx.lineWidth = 1;
+      for (let i = 0; i < beats.length; i++) {
+        const bx = t2x(beats[i]);
+        ctx.beginPath();
+        ctx.moveTo(bx, bodyTop);
+        ctx.lineTo(bx, h - 14);
+        ctx.stroke();
+      }
+    }
+    if (downbeats.length) {
+      ctx.strokeStyle = "rgba(249, 207, 81, 0.24)";
+      ctx.lineWidth = 1;
+      for (let i = 0; i < downbeats.length; i++) {
+        const dx = t2x(downbeats[i]);
+        ctx.beginPath();
+        ctx.moveTo(dx, bodyTop);
+        ctx.lineTo(dx, h - 14);
+        ctx.stroke();
+      }
+    }
+
+    // 3. Lyric strip (measured text width -> zero overlapping words!)
+    ctx.fillStyle = "rgba(12, 11, 28, 0.92)";
+    ctx.fillRect(0, headerH, w, lyricH);
+    const lyrics = state.project.lyrics || [];
+    if (lyrics.length) {
+      ctx.font = "600 10px Inter, Segoe UI, sans-serif";
+      ctx.fillStyle = "#9beeff";
+      ctx.textAlign = "left";
+      let lastRightX = -100;
+      for (let i = 0; i < lyrics.length; i++) {
+        const lx = t2x(lyrics[i].t);
+        if (lx >= lastRightX) {
+          const word = lyrics[i].w;
+          const tw = ctx.measureText(word).width;
+          if (lx + tw < w - 4) {
+            ctx.fillText(word, lx + 2, headerH + 13);
+            lastRightX = lx + tw + 9;
+          }
+        }
+      }
+    }
+
+    // 4. Dual Waveform
+    const midY = bodyTop + (h - bodyTop - 14) * 0.54;
+    const ampVoc = (h - bodyTop - 14) * 0.44;
+    const ampInst = (h - bodyTop - 14) * 0.36;
+    const peaks = state.project.peaks || { vocals: [], inst: [] };
+    const vp = peaks.vocals || [];
+    const ip = peaks.inst || [];
+
+    if (vp.length > 1) {
+      ctx.fillStyle = "rgba(255, 46, 147, 0.78)";
+      const sx = w / vp.length;
+      for (let i = 0; i < vp.length; i++) {
+        const bh = Math.max(1, vp[i] * ampVoc);
+        ctx.fillRect(i * sx, midY - bh, Math.max(1, sx - 0.3), bh);
+      }
+    }
+    if (ip.length > 1) {
+      ctx.fillStyle = "rgba(105, 130, 255, 0.40)";
+      const sx = w / ip.length;
+      for (let i = 0; i < ip.length; i++) {
+        const bh = Math.max(1, ip[i] * ampInst);
+        ctx.fillRect(i * sx, midY + 1, Math.max(1, sx - 0.3), bh);
+      }
+    }
+
+    // 5. Note ticks + holds
+    const notes = getActiveNotes();
+    for (let i = 0; i < notes.length; i++) {
+      const n = notes[i];
+      const nx = t2x(n.t / 1000.0);
+      const isBf = n.d < 4;
+      const ny = isBf ? midY - 7 : midY + 1;
+      if (n.l && n.l > 0) {
+        const nxEnd = t2x((n.t + n.l) / 1000.0);
+        ctx.fillStyle = isBf ? "rgba(0, 240, 255, 0.42)" : "rgba(255, 84, 112, 0.42)";
+        ctx.fillRect(nx, ny + 1, Math.max(2, nxEnd - nx), 4);
+      }
+      ctx.fillStyle = isBf ? "rgba(0, 240, 255, 0.95)" : "rgba(255, 84, 112, 0.90)";
+      ctx.fillRect(nx, ny, 1.8, 6);
+    }
+
+    // 6. Time ticks (never clips at right edge!)
+    const tickStep = state.zoom >= 8 ? 2 : (state.zoom >= 4 ? 5 : 10);
+    ctx.font = "10px JetBrains Mono, Consolas, monospace";
+    ctx.fillStyle = "rgba(220,230,255,0.65)";
+    ctx.textAlign = "left";
+    for (let t = 0; t <= dur; t += tickStep) {
+      const x = t2x(t);
+      ctx.fillRect(x, h - 13, 1, 13);
+      if (x < w - 34) ctx.fillText(fmtShort(t), x + 3, h - 3);
+    }
+
+    // 7. Playhead
+    const px = t2x(curSec);
+    ctx.strokeStyle = "#f9cf51";
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(px, 0);
+    ctx.lineTo(px, h);
+    ctx.stroke();
+    ctx.fillStyle = "#f9cf51";
+    ctx.beginPath();
+    ctx.moveTo(px - 6, 0);
+    ctx.lineTo(px + 6, 0);
+    ctx.lineTo(px, 9);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.restore();
+  }
+
+  // =========================================================================
+  // VIEW 2: INTERACTIVE 8-LANE PIANO-ROLL NOTE EDITOR
+  // =========================================================================
+  const GRID_LEFT_PAD = 48;
+  const GRID_TOP_PAD = 24;
+  const GRID_ROW_H = 29;
+
+  function renderNoteGrid(curSec) {
+    if (!state.project || state.activeTab !== "notes") return;
+    const canvas = $("noteGridCanvas");
+    const dpr = window.devicePixelRatio || 1;
+    const totalW = Math.max(getTimelineWidth("noteGridScroll"), 900 * Math.max(2, state.zoom));
+    const h = GRID_TOP_PAD + 8 * GRID_ROW_H;
+    if (canvas.width !== Math.round(totalW * dpr) || canvas.height !== Math.round(h * dpr)) {
+      canvas.width = Math.round(totalW * dpr);
+      canvas.height = Math.round(h * dpr);
+      canvas.style.width = `${totalW}px`;
+      canvas.style.height = `${h}px`;
+    }
+    const ctx = canvas.getContext("2d");
+    ctx.save();
+    ctx.scale(dpr, dpr);
+
+    ctx.fillStyle = "#090814";
+    ctx.fillRect(0, 0, totalW, h);
+
+    const dur = Math.max(0.1, state.project.duration || 1);
+    const drawW = totalW - GRID_LEFT_PAD;
+    const t2x = (t) => GRID_LEFT_PAD + (t / dur) * drawW;
+
+    for (let r = 0; r < 8; r++) {
+      const y = GRID_TOP_PAD + r * GRID_ROW_H;
+      ctx.fillStyle = r < 4 ? (r % 2 === 0 ? "#10142a" : "#0c1022") : (r % 2 === 0 ? "#1b1024" : "#150c1d");
+      ctx.fillRect(GRID_LEFT_PAD, y, drawW, GRID_ROW_H);
+      ctx.strokeStyle = r === 4 ? "rgba(249,207,81,0.45)" : "rgba(255,255,255,0.06)";
+      ctx.lineWidth = r === 4 ? 1.5 : 1;
+      ctx.beginPath();
+      ctx.moveTo(GRID_LEFT_PAD, y);
+      ctx.lineTo(totalW, y);
+      ctx.stroke();
+    }
+
+    const vp = (state.project.peaks && state.project.peaks.vocals) || [];
+    if (vp.length > 1) {
+      ctx.fillStyle = "rgba(255, 46, 147, 0.14)";
+      const sx = drawW / vp.length;
+      const mid = GRID_TOP_PAD + 4 * GRID_ROW_H;
+      for (let i = 0; i < vp.length; i++) {
+        const bh = vp[i] * (3.6 * GRID_ROW_H);
+        ctx.fillRect(GRID_LEFT_PAD + i * sx, mid - bh, Math.max(1, sx), bh * 2);
+      }
+    }
+
+    const beats = state.project.beats || [];
+    const downbeats = state.project.downbeats || [];
+    const dbSet = new Set(downbeats.map((d) => Math.round(d * 10)));
+    for (let i = 0; i < beats.length; i++) {
+      const bx = t2x(beats[i]);
+      const isDb = dbSet.has(Math.round(beats[i] * 10));
+      ctx.strokeStyle = isDb ? "rgba(249, 207, 81, 0.38)" : "rgba(255,255,255,0.11)";
+      ctx.lineWidth = isDb ? 1.4 : 1;
+      ctx.beginPath();
+      ctx.moveTo(bx, GRID_TOP_PAD);
+      ctx.lineTo(bx, h);
+      ctx.stroke();
+
+      if (state.zoom >= 4 && i + 1 < beats.length) {
+        const bNext = beats[i + 1];
+        const divs = state.noteSnap === 16 ? 4 : (state.noteSnap === 12 ? 3 : 2);
+        ctx.strokeStyle = "rgba(255,255,255,0.04)";
+        ctx.lineWidth = 1;
+        for (let k = 1; k < divs; k++) {
+          const sx = t2x(beats[i] + ((bNext - beats[i]) * k) / divs);
+          ctx.beginPath();
+          ctx.moveTo(sx, GRID_TOP_PAD);
+          ctx.lineTo(sx, h);
+          ctx.stroke();
+        }
+      }
+    }
+
+    ctx.fillStyle = "#12112a";
+    ctx.fillRect(0, 0, totalW, GRID_TOP_PAD);
+    const lyrics = state.project.lyrics || [];
+    ctx.font = "600 10.5px Inter, Segoe UI, sans-serif";
+    ctx.fillStyle = "#9beeff";
+    ctx.textAlign = "left";
+    let lastRightLx = -100;
+    for (let i = 0; i < lyrics.length; i++) {
+      const lx = t2x(lyrics[i].t);
+      if (lx >= lastRightLx) {
+        const word = lyrics[i].w;
+        const tw = ctx.measureText(word).width;
+        if (lx + tw < totalW - 4) {
+          ctx.fillText(word, lx + 2, 16);
+          lastRightLx = lx + tw + 9;
+        }
+      }
+    }
+
+    // 4.5 Highlight active selected range (golden overlay)
+    if (state.selectedRange) {
+      const rx0 = t2x(state.selectedRange.t0);
+      const rx1 = t2x(state.selectedRange.t1);
+      ctx.fillStyle = "rgba(249, 207, 81, 0.14)";
+      ctx.fillRect(rx0, GRID_TOP_PAD, Math.max(2, rx1 - rx0), 8 * GRID_ROW_H);
+      ctx.strokeStyle = "rgba(249, 207, 81, 0.85)";
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(rx0, GRID_TOP_PAD, Math.max(2, rx1 - rx0), 8 * GRID_ROW_H);
+    }
+
+    const notes = getActiveNotes();
+    const dToRow = new Map();
+    LANE_LABELS.forEach((l, r) => dToRow.set(l.d, r));
+
+    for (let i = 0; i < notes.length; i++) {
+      const n = notes[i];
+      const r = dToRow.get(n.d);
+      if (r === undefined) continue;
+      const x = t2x(n.t / 1000.0);
+      const y = GRID_TOP_PAD + r * GRID_ROW_H + 4;
+      const nh = GRID_ROW_H - 8;
+      const col = LANE_COLORS[n.d % 4];
+
+      let xTail = x + 7;
+      if (n.l && n.l > 0) {
+        const xEnd = t2x((n.t + n.l) / 1000.0);
+        xTail = Math.max(x + 9, xEnd);
+        ctx.fillStyle = col;
+        ctx.globalAlpha = 0.42;
+        ctx.fillRect(x, y + 4, Math.max(4, xEnd - x), nh - 8);
+        ctx.globalAlpha = 1.0;
+        // Draggable tail handle for intuitive Hold resizing!
+        ctx.fillStyle = "#f9cf51";
+        ctx.fillRect(xTail - 2, y + 3, 4, nh - 6);
+      }
+
+      ctx.fillStyle = col;
+      ctx.beginPath();
+      ctx.roundRect(x - 5, y, 11, nh, 4);
+      ctx.fill();
+      ctx.strokeStyle = "#080714";
+      ctx.lineWidth = 1.6;
+      ctx.stroke();
+    }
+
+    ctx.fillStyle = "#13122a";
+    ctx.fillRect(0, GRID_TOP_PAD, GRID_LEFT_PAD, 8 * GRID_ROW_H);
+    ctx.font = "700 11px Inter, Segoe UI, sans-serif";
+    ctx.textAlign = "center";
+    for (let r = 0; r < 8; r++) {
+      const y = GRID_TOP_PAD + r * GRID_ROW_H + 18;
+      ctx.fillStyle = LANE_LABELS[r].col;
+      ctx.fillText(LANE_LABELS[r].text, GRID_LEFT_PAD / 2, y);
+    }
+
+    const px = t2x(curSec);
+    ctx.strokeStyle = "#f9cf51";
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(px, 0);
+    ctx.lineTo(px, h);
+    ctx.stroke();
+
+    ctx.restore();
+  }
+
+  function snapTimeToNoteGrid(tSec) {
+    if (!state.noteSnap || !state.project) return Math.max(0, tSec);
+    const beats = state.project.beats || [];
+    const divPerBeat = state.noteSnap / 4;
+    if (beats.length >= 2) {
+      let idx = 0;
+      for (let i = 0; i < beats.length - 1; i++) {
+        if (tSec >= beats[i] && tSec <= beats[i + 1]) { idx = i; break; }
+        if (tSec > beats[i + 1]) idx = i + 1;
+      }
+      if (idx < beats.length - 1) {
+        const b0 = beats[idx], b1 = beats[idx + 1];
+        const step = (b1 - b0) / divPerBeat;
+        return Math.max(0, b0 + Math.round((tSec - b0) / step) * step);
+      }
+    }
+    const step = (60 / (state.project.bpm || 120)) / divPerBeat;
+    return Math.max(0, Math.round(tSec / step) * step);
+  }
+
+  function pushUndo() {
+    if (!state.project || !state.project.chart) return;
+    if (!state.project.chart.notes[state.diff]) state.project.chart.notes[state.diff] = [];
+    const snap = JSON.stringify(state.project.chart.notes[state.diff]);
+    state.undoStack.push({ diff: state.diff, snap });
+    if (state.undoStack.length > 50) state.undoStack.shift();
+    state.redoStack = [];
+  }
+
+  function markCustomDirty(val = true) {
+    state.customDirty = val;
+    $("customDirtyBadge").classList.toggle("hidden", !val);
+  }
+
+  function getActionTimeRange() {
+    if (state.selectedRange && state.selectedRange.t1 > state.selectedRange.t0 + 0.05) {
+      return { t0: state.selectedRange.t0, t1: state.selectedRange.t1, label: `Rango ${fmtShort(state.selectedRange.t0)}–${fmtShort(state.selectedRange.t1)}` };
+    }
+    const hit = findSectionAt(getCurrentTime());
+    if (hit) {
+      return { t0: hit.sec.t0, t1: hit.sec.t1, label: `Sección #${hit.idx + 1} (${fmtShort(hit.sec.t0)}–${fmtShort(hit.sec.t1)})` };
+    }
+    return { t0: 0, t1: (state.project && state.project.duration) || 10, label: "Toda la canción" };
+  }
+
+  function updateRangeTargetLabel() {
+    const el = $("rangeTargetLabel");
+    if (!el || !state.project) return;
+    const r = getActionTimeRange();
+    el.textContent = `Objetivo: ${r.label}`;
+  }
+
+  function dedupeSortNotes(arr) {
+    arr.sort((a, b) => (a.t - b.t) || (a.d - b.d));
+    const seen = new Set();
+    const out = [];
+    for (const n of arr) {
+      const k = `${Math.round(n.t)}_${n.d}`;
+      if (!seen.has(k)) { seen.add(k); out.push(n); }
+    }
+    return out;
+  }
+
+  // 1-Click Pro Pattern & Difficulty Boosters for the 8-Lane Editor!
+  function applyQuickChartAction(action) {
+    if (!state.project || !state.project.chart) return;
+    const r = getActionTimeRange();
+    const t0Ms = r.t0 * 1000.0;
+    const t1Ms = r.t1 * 1000.0;
+    pushUndo();
+    const notes = state.project.chart.notes[state.diff] || [];
+    const inRange = notes.filter((n) => n.t >= t0Ms && n.t <= t1Ms);
+
+    if (action === "clear") {
+      state.project.chart.notes[state.diff] = notes.filter((n) => n.t < t0Ms || n.t > t1Ms);
+      markCustomDirty(true);
+      updateDifficultyPills();
+      showToast(`🗑 Borradas ${inRange.length} flechas en ${r.label}.`);
+      return;
+    }
+
+    if (!inRange.length) {
+      showToast(`No hay flechas en ${r.label} para transformar.`, true);
+      return;
+    }
+
+    if (action === "chords") {
+      const cmap = { 0: 3, 3: 0, 1: 2, 2: 1 };
+      let added = 0;
+      let lastT = -9999;
+      for (const n of inRange) {
+        if (n.l && n.l > 0) continue;
+        if (n.t - lastT < 260) continue;
+        const base = n.d < 4 ? 0 : 4;
+        const pairD = base + cmap[n.d % 4];
+        notes.push({ t: n.t, d: pairD });
+        lastT = n.t;
+        added++;
+      }
+      state.project.chart.notes[state.diff] = dedupeSortNotes(notes);
+      markCustomDirty(true);
+      updateDifficultyPills();
+      showToast(`✨ +${added} acordes añadidos en ${r.label}.`);
+    } else if (action === "duet") {
+      let added = 0;
+      for (const n of inRange) {
+        const oppD = n.d < 4 ? (4 + (3 - (n.d % 4))) : (3 - (n.d % 4));
+        const clone = { t: n.t, d: oppD };
+        if (n.l && n.l > 0) clone.l = n.l;
+        notes.push(clone);
+        added++;
+      }
+      state.project.chart.notes[state.diff] = dedupeSortNotes(notes);
+      markCustomDirty(true);
+      updateDifficultyPills();
+      showToast(`👥 Dueto espejo aplicado en ${r.label} (+${added} flechas).`);
+    } else if (action === "copySide") {
+      const oppIn = inRange.filter((n) => n.d >= 4);
+      const bfIn = inRange.filter((n) => n.d < 4);
+      const src = oppIn.length >= bfIn.length ? oppIn : bfIn;
+      const toBf = src === oppIn;
+      for (const n of src) {
+        const clone = { t: n.t, d: toBf ? (n.d % 4) : (4 + (n.d % 4)) };
+        if (n.l && n.l > 0) clone.l = n.l;
+        notes.push(clone);
+      }
+      state.project.chart.notes[state.diff] = dedupeSortNotes(notes);
+      markCustomDirty(true);
+      updateDifficultyPills();
+      showToast(`🔁 Copiadas ${src.length} flechas de ${toBf ? "Rival → BF" : "BF → Rival"} en ${r.label}.`);
+    } else if (action === "stairs") {
+      const bySide = [inRange.filter((n) => n.d < 4), inRange.filter((n) => n.d >= 4)];
+      for (let s = 0; s < 2; s++) {
+        const base = s === 0 ? 0 : 4;
+        let lane = 0;
+        let dir = 1;
+        let prevT = -9999;
+        for (const n of bySide[s]) {
+          if (Math.abs(n.t - prevT) < 15) continue; // keep chords intact
+          n.d = base + lane;
+          lane += dir;
+          if (lane >= 3) { lane = 3; dir = -1; }
+          else if (lane <= 0) { lane = 0; dir = 1; }
+          prevT = n.t;
+        }
+      }
+      state.project.chart.notes[state.diff] = dedupeSortNotes(notes);
+      markCustomDirty(true);
+      updateDifficultyPills();
+      showToast(`🪜 Escaleras 4K fluidas aplicadas en ${r.label}.`);
+    }
+  }
+
+  // Real-time Playhead Eraser (works live during playback OR paused!)
+  function eraseNotesAtPlayhead(winMs = 95) {
+    if (!state.project || !state.project.chart) return;
+    const curMs = getCurrentTime() * 1000.0;
+    const notes = state.project.chart.notes[state.diff] || [];
+    const kept = notes.filter((n) => Math.abs(n.t - curMs) > winMs);
+    const removed = notes.length - kept.length;
+    if (removed > 0) {
+      pushUndo();
+      state.project.chart.notes[state.diff] = kept;
+      markCustomDirty(true);
+      updateDifficultyPills();
+      showToast(`⌫ Borradas ${removed} flecha(s) en ${fmtTime(curMs / 1000.0)}.`);
+    }
+  }
+
+  // Live DFJK / Arrow-Key Tap-to-Chart Recording!
+  function toggleLiveRec(forceVal = null) {
+    state.liveRec = forceVal !== null ? Boolean(forceVal) : !state.liveRec;
+    $("btnLiveRec").classList.toggle("recording", state.liveRec);
+    $("btnLiveRec").textContent = state.liveRec ? "■ Detener REC" : "● Grabar (DFJK)";
+    $("liveRecHud").classList.toggle("hidden", !state.liveRec);
+    state.recActiveKeys = {};
+    if (state.liveRec) {
+      showToast("🔴 Grabación en vivo activa: pulsa D F J K (o flechas) al ritmo. Mantén pulsado para Hold.");
+    }
+  }
+
+  function handleLiveRecKeyDown(e) {
+    if (!state.liveRec || !state.project || !state.project.chart || e.repeat) return false;
+    const keyMap = {
+      d: 0, f: 1, j: 2, k: 3,
+      arrowleft: 0, arrowdown: 1, arrowup: 2, arrowright: 3,
+    };
+    const k = e.key.toLowerCase();
+    if (!(k in keyMap)) return false;
+    e.preventDefault();
+
+    const lane4 = keyMap[k];
+    const nowSec = getCurrentTime();
+    const snappedSec = snapTimeToNoteGrid(nowSec);
+    const tMs = Math.round(snappedSec * 100000) / 100;
+    const notes = state.project.chart.notes[state.diff] || (state.project.chart.notes[state.diff] = []);
+
+    pushUndo();
+    // Optional overwrite: erase nearby notes on target side(s)
+    if (state.recReplace) {
+      const wipeBf = state.recTarget === "bf" || state.recTarget === "duet";
+      const wipeOpp = state.recTarget === "opp" || state.recTarget === "duet";
+      state.project.chart.notes[state.diff] = notes.filter((n) => {
+        if (Math.abs(n.t - tMs) > 90) return true;
+        if (wipeBf && n.d < 4) return false;
+        if (wipeOpp && n.d >= 4) return false;
+        return true;
+      });
+    }
+
+    const arr = state.project.chart.notes[state.diff];
+    let bfNote = null;
+    let oppNote = null;
+    if (state.recTarget === "bf" || state.recTarget === "duet") {
+      bfNote = { t: tMs, d: lane4 };
+      arr.push(bfNote);
+      state.receptorFlash[lane4] = 1.0;
+    }
+    if (state.recTarget === "opp" || state.recTarget === "duet") {
+      const oppLane = state.recTarget === "duet" ? (4 + (3 - lane4)) : (4 + lane4);
+      oppNote = { t: tMs, d: oppLane };
+      arr.push(oppNote);
+      state.receptorFlash[oppLane] = 1.0;
+    }
+    state.project.chart.notes[state.diff] = dedupeSortNotes(arr);
+    // Re-locate inserted references for live hold extension on keyup
+    const savedBf = bfNote ? state.project.chart.notes[state.diff].find((n) => n.t === bfNote.t && n.d === bfNote.d) : null;
+    const savedOpp = oppNote ? state.project.chart.notes[state.diff].find((n) => n.t === oppNote.t && n.d === oppNote.d) : null;
+    state.recActiveKeys[k] = { bfNote: savedBf, oppNote: savedOpp, startSec: nowSec };
+
+    ensureAudioCtx();
+    playHitsound(state.audioCtx.currentTime, state.recTarget !== "opp", state.recTarget === "duet");
+    markCustomDirty(true);
+    updateDifficultyPills();
+    return true;
+  }
+
+  function handleLiveRecKeyUp(e) {
+    const k = e.key.toLowerCase();
+    const rec = state.recActiveKeys[k];
+    if (!rec) return;
+    delete state.recActiveKeys[k];
+    const heldMs = Math.round((getCurrentTime() - rec.startSec) * 1000.0);
+    if (heldMs >= 180) {
+      const cleanL = Math.min(3500, Math.round(heldMs / 10) * 10);
+      if (rec.bfNote) rec.bfNote.l = cleanL;
+      if (rec.oppNote) rec.oppNote.l = cleanL;
+      markCustomDirty(true);
+      updateDifficultyPills();
+    }
+  }
+
+  function setupNoteGridEvents() {
+    const canvas = $("noteGridCanvas");
+
+    function coordsToTimeLane(e) {
+      const rect = canvas.getBoundingClientRect();
+      const x = e.clientX - rect.left;
+      const y = e.clientY - rect.top;
+      const drawW = rect.width - GRID_LEFT_PAD;
+      const dur = state.project.duration || 1;
+      const tSec = Math.max(0, Math.min(dur, ((x - GRID_LEFT_PAD) / drawW) * dur));
+      const row = Math.floor((y - GRID_TOP_PAD) / GRID_ROW_H);
+      const d = (row >= 0 && row < 8) ? LANE_LABELS[row].d : -1;
+      return { x, y, tSec, d, drawW, dur };
+    }
+
+    function findNoteHit(x, d, drawW, dur) {
+      const notes = getActiveNotes();
+      for (let i = 0; i < notes.length; i++) {
+        if (notes[i].d !== d) continue;
+        const nx = GRID_LEFT_PAD + (notes[i].t / 1000.0 / dur) * drawW;
+        const xEnd = notes[i].l ? (GRID_LEFT_PAD + ((notes[i].t + notes[i].l) / 1000.0 / dur) * drawW) : nx;
+        if (notes[i].l && Math.abs(x - xEnd) <= 8) return { idx: i, note: notes[i], part: "hold" };
+        if (Math.abs(x - nx) <= 9) return { idx: i, note: notes[i], part: (x > nx + 4 ? "hold" : "head") };
+        if (notes[i].l && x > nx && x < xEnd) return { idx: i, note: notes[i], part: "hold" };
+      }
+      return null;
+    }
+
+    function eraseAtPointer(e) {
+      const { x, d, drawW, dur } = coordsToTimeLane(e);
+      if (d < 0) return;
+      const hit = findNoteHit(x, d, drawW, dur);
+      if (hit) {
+        state.project.chart.notes[state.diff].splice(hit.idx, 1);
+        markCustomDirty(true);
+        updateDifficultyPills();
+      }
+    }
+
+    canvas.addEventListener("contextmenu", (e) => {
+      e.preventDefault();
+    });
+
+    canvas.addEventListener("mousedown", (e) => {
+      if (!state.project) return;
+      const { x, y, tSec, d, drawW, dur } = coordsToTimeLane(e);
+
+      // Right-click (or Eraser brush): fast sweep delete!
+      if (e.button === 2 || state.noteTool === "erase") {
+        if (x < GRID_LEFT_PAD || y < GRID_TOP_PAD) return;
+        pushUndo();
+        state.dragErase = true;
+        eraseAtPointer(e);
+        return;
+      }
+
+      if (y < GRID_TOP_PAD) { seekTo(tSec); return; }
+      if (x < GRID_LEFT_PAD || d < 0) return;
+
+      // Range selection tool
+      if (state.noteTool === "range") {
+        state.dragRange = { startSec: tSec, endSec: tSec };
+        state.selectedRange = { t0: tSec, t1: tSec };
+        updateRangeTargetLabel();
+        return;
+      }
+
+      // Brush / Note tool
+      const hit = findNoteHit(x, d, drawW, dur);
+      if (hit && e.altKey) {
+        pushUndo();
+        state.project.chart.notes[state.diff].splice(hit.idx, 1);
+        markCustomDirty(true);
+        updateDifficultyPills();
+        return;
+      }
+      if (hit) {
+        pushUndo();
+        state.dragNote = { note: hit.note, mode: (hit.part === "hold" || e.shiftKey) ? "hold" : "move" };
+        return;
+      }
+
+      // Click empty slot -> Add new note snapped to beat grid!
+      pushUndo();
+      const snappedT = snapTimeToNoteGrid(tSec);
+      const newNote = { t: Math.round(snappedT * 100000) / 100, d };
+      if (!state.project.chart.notes[state.diff]) state.project.chart.notes[state.diff] = [];
+      const arr = state.project.chart.notes[state.diff];
+      arr.push(newNote);
+      state.project.chart.notes[state.diff] = dedupeSortNotes(arr);
+      const inserted = state.project.chart.notes[state.diff].find((n) => n.t === newNote.t && n.d === newNote.d);
+      if (inserted) state.dragNote = { note: inserted, mode: "hold" }; // Drag right immediately to draw a Hold!
+      markCustomDirty(true);
+      updateDifficultyPills();
+    });
+
+    canvas.addEventListener("mousemove", (e) => {
+      if (!state.project) return;
+      if (state.dragErase) {
+        eraseAtPointer(e);
+        return;
+      }
+      if (state.dragRange) {
+        const { tSec } = coordsToTimeLane(e);
+        state.dragRange.endSec = tSec;
+        state.selectedRange = {
+          t0: Math.min(state.dragRange.startSec, tSec),
+          t1: Math.max(state.dragRange.startSec, tSec),
+        };
+        updateRangeTargetLabel();
+        return;
+      }
+      if (state.dragNote) {
+        const { tSec, d } = coordsToTimeLane(e);
+        if (state.dragNote.mode === "hold") {
+          const snapped = snapTimeToNoteGrid(tSec);
+          const lenMs = Math.round((snapped * 1000.0 - state.dragNote.note.t) * 100) / 100;
+          if (lenMs >= 110) state.dragNote.note.l = Math.min(4000, lenMs);
+          else delete state.dragNote.note.l;
+        } else {
+          if (d >= 0) state.dragNote.note.d = d;
+          const snapped = snapTimeToNoteGrid(tSec);
+          state.dragNote.note.t = Math.round(snapped * 100000) / 100;
+        }
+        markCustomDirty(true);
+        return;
+      }
+      // Friendly hover cursor feedback
+      const { x, y, d, drawW, dur } = coordsToTimeLane(e);
+      if (state.noteTool === "erase") { canvas.style.cursor = "not-allowed"; return; }
+      if (state.noteTool === "range") { canvas.style.cursor = "col-resize"; return; }
+      if (y >= GRID_TOP_PAD && x >= GRID_LEFT_PAD && d >= 0) {
+        const hit = findNoteHit(x, d, drawW, dur);
+        canvas.style.cursor = hit ? (hit.part === "hold" ? "ew-resize" : "grab") : "crosshair";
+      } else {
+        canvas.style.cursor = "pointer";
+      }
+    });
+
+    window.addEventListener("mouseup", () => {
+      if (state.dragNote && state.project) {
+        state.project.chart.notes[state.diff] = dedupeSortNotes(state.project.chart.notes[state.diff]);
+        state.dragNote = null;
+        updateDifficultyPills();
+      }
+      if (state.dragRange) {
+        if (state.selectedRange && (state.selectedRange.t1 - state.selectedRange.t0) < 0.12) {
+          state.selectedRange = null;
+        }
+        state.dragRange = null;
+        updateRangeTargetLabel();
+      }
+      state.dragErase = false;
+      state.dragScrub = false;
+    });
+
+    canvas.addEventListener("wheel", (e) => {
+      if (!e.shiftKey || !state.project) return;
+      const { x, d, drawW, dur } = coordsToTimeLane(e);
+      if (d < 0) return;
+      const hit = findNoteHit(x, d, drawW, dur);
+      if (!hit) return;
+      e.preventDefault();
+      pushUndo();
+      const curL = hit.note.l || 0;
+      const nextL = Math.max(0, Math.min(3500, curL + (e.deltaY < 0 ? 100 : -100)));
+      if (nextL < 80) delete hit.note.l;
+      else hit.note.l = nextL;
+      markCustomDirty(true);
+    }, { passive: false });
+  }
+
+  // =========================================================================
+  // MAIN ANIMATION LOOP
+  // =========================================================================
+  function animLoop() {
+    if (state.project) {
+      const cur = getCurrentTime();
+      scheduleUpcomingHitsounds(cur);
+      $("timeNow").textContent = fmtTime(cur);
+      updateLiveLyrics(cur);
+
+      const hit = findSectionAt(cur);
+      const badge = $("liveSectionBadge");
+      if (hit) {
+        const m = SEC_META[hit.sec.type] || SEC_META.silence;
+        badge.textContent = m.label;
+        badge.className = `sec-badge sec-${hit.sec.type}`;
+      }
+
+      renderHighway(cur);
+      renderScrubber(cur);
+      if (state.activeTab === "sections") {
+        renderTimeline(cur);
+        if (state.isPlaying && state.zoom > 1) autoScrollWrap("timelineScroll", cur, getTimelineWidth("timelineScroll"), 0);
+      } else {
+        renderNoteGrid(cur);
+        if (state.isPlaying) {
+          const totalW = Math.max(getTimelineWidth("noteGridScroll"), 900 * Math.max(2, state.zoom));
+          autoScrollWrap("noteGridScroll", cur, totalW - GRID_LEFT_PAD, GRID_LEFT_PAD);
+        }
+      }
+    }
+    requestAnimationFrame(animLoop);
+  }
+
+  function autoScrollWrap(wrapId, curSec, drawW, padL) {
+    const sc = $(wrapId);
+    const dur = Math.max(0.1, state.project.duration || 1);
+    const px = padL + (curSec / dur) * drawW;
+    if (px > sc.scrollLeft + sc.clientWidth * 0.84 || px < sc.scrollLeft + 24) {
+      sc.scrollLeft = Math.max(0, px - sc.clientWidth * 0.22);
+    }
+  }
+
+  // =========================================================================
+  // API & UI MANAGEMENT
+  // =========================================================================
+  async function refreshStatus() {
+    const res = await fetch("/api/status");
+    const data = await res.json();
+    if (!data.ok) return;
+    state.stages = data.stages || [];
+    state.miMusica = data.miMusica || [];
+    state.modSongs = data.modSongs || [];
+
+    populateStagesSelect($("selStage"));
+    populateStagesSelect($("modSelStage"));
+    renderMiMusica();
+    renderModSongs();
+
+    if (data.activeJobs && data.activeJobs.length > 0 && !state.activeJobId) {
+      pollJob(data.activeJobs[0].id);
+    }
+  }
+
+  function populateStagesSelect(sel) {
+    const prev = sel.value;
+    sel.innerHTML = "";
+    for (const st of state.stages) {
+      const opt = document.createElement("option");
+      opt.value = st.id;
+      opt.textContent = st.label;
+      sel.appendChild(opt);
+    }
+    if (prev) sel.value = prev;
+  }
+
+  function renderMiMusica() {
+    const box = $("miMusicaList");
+    $("filesCountBadge").textContent = state.miMusica.length;
+    const q = state.sidebarQuery.trim().toLowerCase();
+    const list = q ? state.miMusica.filter((f) => f.filename.toLowerCase().includes(q)) : state.miMusica;
+
+    if (!list.length) {
+      box.innerHTML = `<div class="empty-hint">${q ? "Sin resultados en Mi Musica/." : "Pega tus canciones en <code>Mi Musica/</code> o arrástralas arriba."}</div>`;
+      return;
+    }
+    box.innerHTML = "";
+    for (const f of list) {
+      const row = document.createElement("div");
+      row.className = "file-item";
+      row.innerHTML = `<span class="file-name" title="${escapeHtml(f.filename)}">${escapeHtml(f.filename)}</span><button class="btn-mini">Importar</button>`;
+      row.querySelector("button").onclick = () => openImportModal(f.filename);
+      box.appendChild(row);
+    }
+  }
+
+  function renderModSongs() {
+    const box = $("modSongList");
+    $("modCountBadge").textContent = state.modSongs.length;
+    const q = state.sidebarQuery.trim().toLowerCase();
+    const list = q
+      ? state.modSongs.filter((s) => (s.title || "").toLowerCase().includes(q) || (s.artist || "").toLowerCase().includes(q))
+      : state.modSongs;
+
+    if (!list.length) {
+      box.innerHTML = `<div class="empty-hint">${q ? "Sin coincidencias." : "Todavía no hay canciones instaladas."}</div>`;
+      return;
+    }
+    box.innerHTML = "";
+    list.forEach((s) => {
+      const realIdx = state.modSongs.findIndex((x) => x.id === s.id);
+      const card = document.createElement("div");
+      card.className = "song-item" + (state.project && state.project.id === s.id ? " active" : "");
+      const diffBadge = s.hasErect
+        ? `<span class="mini-tag tag-5diff">5 DIFFS</span>`
+        : `<span class="mini-tag tag-3diff">3 DIFFS</span>`;
+      card.innerHTML = `
+        <div class="song-top">
+          <span class="song-name" title="${escapeHtml(s.title)}">${escapeHtml(s.title)}</span>
+          <div class="song-actions">
+            <button class="btn-mini" data-act="up" title="Subir en la Week">↑</button>
+            <button class="btn-mini" data-act="down" title="Bajar en la Week">↓</button>
+            <button class="btn-mini btn-danger" data-act="del" title="Quitar del mod">✕</button>
+          </div>
+        </div>
+        <div class="song-meta">
+          <span>${Math.round(s.bpm)} BPM · ${s.hardNotes}n</span>
+          <div class="song-badges">${diffBadge}</div>
+        </div>
+      `;
+      card.onclick = (e) => {
+        const btn = e.target.closest("button");
+        if (btn) {
+          e.stopPropagation();
+          const act = btn.dataset.act;
+          if (act === "up" && realIdx > 0) reorderSongs(realIdx, realIdx - 1);
+          if (act === "down" && realIdx < state.modSongs.length - 1) reorderSongs(realIdx, realIdx + 1);
+          if (act === "del") confirmDeleteSong(s);
+          return;
+        }
+        openProject(s.id);
+      };
+      box.appendChild(card);
+    });
+  }
+
+  async function reorderSongs(fromIdx, toIdx) {
+    const ids = state.modSongs.map((s) => s.id);
+    const [moved] = ids.splice(fromIdx, 1);
+    ids.splice(toIdx, 0, moved);
+    const res = await fetch("/api/mod/reorder", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ songs: ids }),
+    });
+    const d = await res.json();
+    if (d.ok) { state.modSongs = d.modSongs; renderModSongs(); showToast("Orden de la Week actualizado."); }
+  }
+
+  async function confirmDeleteSong(song) {
+    if (!confirm(`¿Quitar "${song.title}" del mod de Friday Night Funkin'?`)) return;
+    const res = await fetch(`/api/mod/songs/${encodeURIComponent(song.id)}`, { method: "DELETE" });
+    const d = await res.json();
+    if (d.ok) {
+      if (state.project && state.project.id === song.id) {
+        stopAudio();
+        state.project = null;
+        $("editorBody").classList.add("hidden");
+        $("emptyState").classList.remove("hidden");
+      }
+      state.modSongs = d.modSongs;
+      renderModSongs();
+      showToast(`"${song.title}" quitada del mod.`);
+    }
+  }
+
+  async function openProject(songId) {
+    stopAudio();
+    try {
+      const res = await fetch(`/api/projects/${encodeURIComponent(songId)}`);
+      const d = await res.json();
+      if (!d.ok) throw new Error(d.error || "Error cargando proyecto");
+      state.project = d.project;
+      state.playOffset = 0;
+      state.selectedSecIdx = 0;
+      state.undoStack = [];
+      markCustomDirty(false);
+      applyProjectToUI();
+      renderModSongs();
+      await loadProjectAudio(songId);
+    } catch (err) {
+      showToast(err.message, true);
+    }
+  }
+
+  function setDifficulty(diff) {
+    if (!ALL_DIFFS.includes(diff)) return;
+    state.diff = diff;
+    document.querySelectorAll("#diffTabs button").forEach((b) => {
+      b.classList.toggle("active", b.dataset.diff === diff);
+    });
+    updateDifficultyPills();
+  }
+
+  function applyProjectToUI() {
+    const p = state.project;
+    if (!p) return;
+    $("emptyState").classList.add("hidden");
+    $("editorBody").classList.remove("hidden");
+
+    $("activeSongTitle").textContent = p.title;
+    $("pillBpm").textContent = `${p.bpm} BPM`;
+    $("pillDur").textContent = fmtShort(p.duration);
+    $("timeTotal").textContent = fmtTime(p.duration);
+
+    const has5 = Boolean(p.chart && p.chart.notes && p.chart.notes.erect && p.chart.notes.nightmare);
+    $("pillEngine").textContent = has5
+      ? (p.effectiveSource === "melody" ? "IA v5 · Electrónica" : "IA v5 · 5 Dificultades")
+      : "IA anterior · Pulsa Re-analizar";
+
+    const ai = p.analysisInfo || {};
+    const vCnt = ai.detectedVoices ?? (p.effectiveSource === "melody" ? 0 : 1);
+    $("pillVoices").textContent = p.effectiveSource === "melody"
+      ? `⚡ Electrónica (${Math.round((ai.electronicScore || 0.7) * 100)}%)`
+      : (vCnt >= 2 ? `👥 ${vCnt} voces` : "🎤 1 voz");
+    const dropCnt = (p.sections || []).filter((s) => s.type === "disco" || s.type === "strobe").length;
+    $("pillDrops").textContent = `🪩 ${dropCnt} drops`;
+    const burstCnt = (p.fastBursts || []).length;
+    $("pillBursts").textContent = `⚡ ${burstCnt} ráfagas`;
+
+    const canEdit = Boolean(p.editableStems);
+    $("btnUpgradeAI").disabled = !canEdit;
+    $("btnQuickPreview").disabled = !canEdit;
+    $("btnSaveMod").disabled = !canEdit;
+
+    const cfg = p.settings || {};
+    $("inpTitle").value = p.title || "";
+    $("inpArtist").value = p.artist || "";
+    $("inpBpm").value = p.bpm || 120;
+    $("selChartSource").value = cfg.chartSource || "auto";
+    $("selStage").value = cfg.stage || "mainStageErect";
+    $("selSensitivity").value = cfg.sensitivity || "balanced";
+    $("selVoiceMode").value = cfg.voiceMode || "auto";
+
+    const offMs = Number(cfg.syncOffsetMs || 0);
+    $("rngSyncOffset").value = offMs;
+    $("lblSyncOffset").textContent = `${offMs >= 0 ? "+" : ""}${offMs} ms`;
+
+    const sp = Object.assign({}, DEFAULT_SPEEDS, cfg.scrollSpeed || {}, (p.chart && p.chart.scrollSpeed) || {});
+    $("inpSpEasy").value = sp.easy;
+    $("inpSpNormal").value = sp.normal;
+    $("inpSpHard").value = sp.hard;
+    $("inpSpErect").value = sp.erect;
+    $("inpSpNightmare").value = sp.nightmare;
+
+    $("chkBeatSnap").checked = cfg.beatSnap !== false;
+    $("chkDisco").checked = cfg.discoLights !== false;
+    $("chkCamera").checked = cfg.cameraDynamics !== false;
+    $("chkChords").checked = cfg.hardChords !== false;
+    $("chkMirror").checked = cfg.duetMirror !== false;
+    $("inpTrimStart").value = p.trimStart ?? 0;
+    $("inpTrimEnd").value = p.trimEnd ?? p.duration;
+
+    // Populate AI Director controls
+    const dir = cfg.aiDirectives || {};
+    $("selDirDuet").value = dir.duetFrequency || "auto";
+    $("selDirLead").value = dir.leadSinger || "auto";
+    $("selDirChords").value = dir.chordDensity || "normal";
+    $("selDirHolds").value = dir.holdStyle || "auto";
+    $("selDirPattern").value = dir.patternStyle || "official";
+    const dens = Number(dir.noteDensity || 1.0);
+    $("rngDirDensity").value = dens;
+    $("lblDirDensity").textContent = `${dens.toFixed(2)}x`;
+    $("txtDirPrompt").value = dir.prompt || "";
+    renderAppliedDirectives(p.appliedDirectives || []);
+
+    state.selectedRange = null;
+    updateDifficultyPills();
+    updateSectionInspector();
+    updateRangeTargetLabel();
+  }
+
+  function renderAppliedDirectives(list) {
+    const box = $("appliedDirTags");
+    if (!box) return;
+    if (!list || !list.length) {
+      box.innerHTML = "";
+      box.classList.add("hidden");
+      return;
+    }
+    box.innerHTML = list.map((txt) => `<span class="applied-tag">✓ ${escapeHtml(txt)}</span>`).join("");
+    box.classList.remove("hidden");
+  }
+
+  function updateDifficultyPills() {
+    if (!state.project || !state.project.chart) return;
+    const notesMap = state.project.chart.notes || {};
+
+    // Update note counts inside ALL 5 difficulty tabs
+    for (const d of ALL_DIFFS) {
+      const el = document.querySelector(`[data-cnt="${d}"]`);
+      if (el) el.textContent = (notesMap[d] || []).length;
+    }
+
+    const notes = notesMap[state.diff] || [];
+    const bfSet = new Set();
+    const opSet = new Set();
+    let bfTotal = 0;
+    let holds = 0;
+    for (const n of notes) {
+      if (n.l && n.l > 0) holds++;
+      if (n.d < 4) { bfSet.add(Math.round(n.t)); bfTotal++; }
+      else opSet.add(Math.round(n.t));
+    }
+    let duets = 0;
+    for (const t of bfSet) if (opSet.has(t)) duets++;
+    const chords = Math.max(0, bfTotal - bfSet.size);
+
+    const sp = (state.project.chart.scrollSpeed && state.project.chart.scrollSpeed[state.diff]) || DEFAULT_SPEEDS[state.diff];
+
+    $("pillNotes").textContent = `${notes.length} notas`;
+    $("pillHolds").textContent = `${holds} holds`;
+    $("pillDuets").textContent = `${duets} duetos`;
+    $("pillChords").textContent = `${chords} acordes`;
+    $("pillSpeed").textContent = `${Number(sp).toFixed(2)}x`;
+
+    const liveDiff = $("liveDiffBadge");
+    liveDiff.textContent = DIFF_LABELS[state.diff] || state.diff.toUpperCase();
+    liveDiff.className = `live-diff-pill diff-${state.diff}`;
+    $("noteEditingDiffTag").textContent = `Editando: ${DIFF_LABELS[state.diff]}`;
+  }
+
+  function syncSelectionToTime(tSec) {
+    const hit = findSectionAt(tSec);
+    if (hit) {
+      state.selectedSecIdx = hit.idx;
+      updateSectionInspector();
+      updateRangeTargetLabel();
+    }
+  }
+
+  function updateSectionInspector() {
+    if (!state.project || !state.project.sections || !state.project.sections.length) return;
+    state.selectedSecIdx = Math.max(0, Math.min(state.project.sections.length - 1, state.selectedSecIdx));
+    const sec = state.project.sections[state.selectedSecIdx];
+    $("inspRange").textContent = `#${state.selectedSecIdx + 1} · ${fmtTime(sec.t0)} → ${fmtTime(sec.t1)} (${(sec.t1 - sec.t0).toFixed(1)}s)`;
+    $("inspIntensity").value = String(sec.intensity ?? 1);
+    document.querySelectorAll("#inspTypeBtns button").forEach((b) => {
+      b.classList.toggle("active", b.dataset.type === sec.type);
+    });
+  }
+
+  function collectSettingsPayload(extra = {}) {
+    const p = state.project;
+    return {
+      title: $("inpTitle").value.trim() || p.title,
+      artist: $("inpArtist").value.trim() || "Mi Música",
+      bpm: parseFloat($("inpBpm").value) || p.bpm,
+      trimStart: parseFloat($("inpTrimStart").value) || 0,
+      trimEnd: parseFloat($("inpTrimEnd").value) || p.totalDuration || p.duration,
+      sections: p.sections,
+      settings: {
+        stage: $("selStage").value,
+        chartSource: $("selChartSource").value,
+        sensitivity: $("selSensitivity").value,
+        voiceMode: $("selVoiceMode").value,
+        syncOffsetMs: parseInt($("rngSyncOffset").value, 10) || 0,
+        beatSnap: $("chkBeatSnap").checked,
+        hardChords: $("chkChords").checked,
+        duetMirror: $("chkMirror").checked,
+        discoLights: $("chkDisco").checked,
+        cameraDynamics: $("chkCamera").checked,
+        scrollSpeed: {
+          easy: parseFloat($("inpSpEasy").value) || 1.9,
+          normal: parseFloat($("inpSpNormal").value) || 2.4,
+          hard: parseFloat($("inpSpHard").value) || 3.15,
+          erect: parseFloat($("inpSpErect").value) || 3.45,
+          nightmare: parseFloat($("inpSpNightmare").value) || 3.75,
+        },
+        aiDirectives: {
+          prompt: $("txtDirPrompt").value.trim(),
+          duetFrequency: $("selDirDuet").value,
+          leadSinger: $("selDirLead").value,
+          noteDensity: parseFloat($("rngDirDensity").value) || 1.0,
+          chordDensity: $("selDirChords").value,
+          holdStyle: $("selDirHolds").value,
+          patternStyle: $("selDirPattern").value,
+        },
+      },
+      ...extra,
+    };
+  }
+
+  async function runRebuild(chartOnly, extra = {}) {
+    if (!state.project) return;
+    const prevTime = getCurrentTime();
+    const wasPlaying = state.isPlaying;
+    stopAudio();
+
+    $("btnQuickPreview").disabled = true;
+    $("btnSaveMod").disabled = true;
+    $("btnUpgradeAI").disabled = true;
+    showToast(
+      extra.saveCustomNotesOnly
+        ? "Guardando tus notas manuales en FNF..."
+        : (chartOnly ? "Recalculando las 5 dificultades (Easy → Nightmare)..." : "Exportando 5 dificultades, OGG y luces disco al mod...")
+    );
+
+    try {
+      const payload = collectSettingsPayload({ chartOnly, ...extra });
+      const res = await fetch(`/api/projects/${encodeURIComponent(state.project.id)}/rebuild`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const d = await res.json();
+      if (!d.ok) throw new Error(d.error || "Error al regenerar");
+      state.project = d.project;
+      markCustomDirty(false);
+      applyProjectToUI();
+      if (d.project.audioReloaded) await loadProjectAudio(state.project.id);
+      state.playOffset = Math.min(prevTime, Math.max(0, state.project.duration - 0.1));
+      if (wasPlaying) startAudio(state.playOffset);
+      if (!chartOnly || extra.saveCustomNotesOnly) {
+        await refreshStatus();
+        showToast("✅ Guardado (Easy → Nightmare) en mods/MiMusica. Pulsa F5 en FNF.");
+      } else {
+        showToast("⚡ Vista previa de las 5 dificultades lista. Pulsa '💾 Guardar en FNF'.");
+      }
+    } catch (err) {
+      showToast(err.message, true);
+    } finally {
+      const can = Boolean(state.project && state.project.editableStems);
+      $("btnQuickPreview").disabled = !can;
+      $("btnSaveMod").disabled = !can;
+      $("btnUpgradeAI").disabled = !can;
+    }
+  }
+
+  async function runReanalyzeAI() {
+    if (!state.project || !state.project.editableStems) return;
+    stopAudio();
+    const payload = collectSettingsPayload({ songId: state.project.id });
+    const res = await fetch("/api/jobs/reanalyze", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    const d = await res.json();
+    if (!d.ok) { showToast(d.error || "Error iniciando IA v5", true); return; }
+    pollJob(d.jobId);
+  }
+
+  // =========================================================================
+  // IMPORT & UPLOAD (LOCAL FILE OR YOUTUBE / MEDIA URL)
+  // =========================================================================
+  function openImportModal(filename) {
+    state.pendingImportMode = "file";
+    state.pendingImportFile = filename;
+    $("modalImportTitle").textContent = "🎵 Importar canción local";
+    $("modalFileLabel").textContent = `Archivo: ${filename}`;
+    $("modalFileLabel").classList.remove("hidden");
+    $("modUrlBlock").classList.add("hidden");
+    $("modInpTitle").value = filename.replace(/\.[^.]+$/, "");
+    $("modInpArtist").value = "Mi Música";
+    $("btnConfirmImport").textContent = "🚀 Procesar con IA v5";
+    $("importModal").classList.remove("hidden");
+  }
+
+  function openUrlImportModal(initialUrl = "") {
+    state.pendingImportMode = "url";
+    state.pendingImportFile = null;
+    $("modalImportTitle").textContent = "🔗 Importar desde YouTube / URL";
+    $("modalFileLabel").classList.add("hidden");
+    $("modUrlBlock").classList.remove("hidden");
+    $("urlPreviewCard").classList.add("hidden");
+    $("urlProbeStatus").classList.add("hidden");
+    $("modInpUrl").value = (initialUrl || "").trim();
+    $("modInpTitle").value = "";
+    $("modInpArtist").value = "";
+    $("btnConfirmImport").textContent = "🚀 Descargar e integrar con IA v5";
+    $("importModal").classList.remove("hidden");
+    if ($("modInpUrl").value) {
+      probeUrlInModal($("modInpUrl").value);
+    } else {
+      setTimeout(() => $("modInpUrl").focus(), 40);
+    }
+  }
+
+  async function probeUrlInModal(rawUrl) {
+    const u = (rawUrl || $("modInpUrl").value || "").trim();
+    if (!u) return;
+    const st = $("urlProbeStatus");
+    st.textContent = "⏳ Detectando título, artista y duración...";
+    st.className = "url-probe-status";
+    st.classList.remove("hidden");
+    $("urlPreviewCard").classList.add("hidden");
+    $("btnProbeUrl").disabled = true;
+    try {
+      const res = await fetch("/api/url/probe", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ url: u }),
+      });
+      const d = await res.json();
+      if (!d.ok) throw new Error(d.error || "No se pudo detectar el enlace");
+      const info = d.info;
+      $("modInpUrl").value = info.url || u;
+      $("modInpTitle").value = info.title || "";
+      $("modInpArtist").value = info.artist || "Mi Música";
+      $("urlPrevTitle").textContent = info.title || "Audio detectado";
+      $("urlPrevSub").textContent = `${info.extractor || "Web"} · ${fmtShort(info.duration || 0)} · ${info.artist || ""}`;
+      if (info.thumbnail) {
+        $("urlThumb").src = info.thumbnail;
+        $("urlThumb").classList.remove("hidden");
+      } else {
+        $("urlThumb").classList.add("hidden");
+      }
+      $("urlPreviewCard").classList.remove("hidden");
+      st.classList.add("hidden");
+    } catch (err) {
+      st.textContent = `⚠ ${err.message}`;
+      st.className = "url-probe-status error";
+    } finally {
+      $("btnProbeUrl").disabled = false;
+    }
+  }
+
+  async function uploadFile(file) {
+    showToast(`Subiendo ${file.name} a Mi Musica/...`);
+    const res = await fetch("/api/upload", {
+      method: "POST",
+      headers: { "X-Filename": encodeURIComponent(file.name) },
+      body: file,
+    });
+    const d = await res.json();
+    if (!d.ok) { showToast(d.error || "Error al subir", true); return; }
+    await refreshStatus();
+    openImportModal(d.filename);
+  }
+
+  async function confirmImport() {
+    const commonSettings = {
+      chartSource: $("modSelSource").value,
+      voiceMode: $("modSelVoice").value,
+      stage: $("modSelStage").value,
+      discoLights: $("modChkDisco").checked,
+    };
+
+    if (state.pendingImportMode === "url") {
+      const url = $("modInpUrl").value.trim();
+      if (!url) { showToast("Pega una URL de YouTube válida primero.", true); return; }
+      $("importModal").classList.add("hidden");
+      $("inpUrlQuick").value = "";
+      const res = await fetch("/api/jobs/process-url", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          url,
+          title: $("modInpTitle").value.trim(),
+          artist: $("modInpArtist").value.trim(),
+          settings: commonSettings,
+        }),
+      });
+      const d = await res.json();
+      if (!d.ok) { showToast(d.error || "No se pudo iniciar la descarga", true); return; }
+      showToast("⬇ Descargando audio de YouTube e integrando con IA v5...");
+      pollJob(d.jobId);
+      return;
+    }
+
+    if (!state.pendingImportFile) return;
+    $("importModal").classList.add("hidden");
+    const res = await fetch("/api/jobs/process", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        filename: state.pendingImportFile,
+        title: $("modInpTitle").value.trim(),
+        artist: $("modInpArtist").value.trim() || "Mi Música",
+        settings: commonSettings,
+      }),
+    });
+    const d = await res.json();
+    if (!d.ok) { showToast(d.error || "No se pudo iniciar", true); return; }
+    pollJob(d.jobId);
+  }
+
+  function pollJob(jobId) {
+    state.activeJobId = jobId;
+    $("jobBanner").classList.remove("hidden");
+    const tick = async () => {
+      try {
+        const res = await fetch(`/api/jobs/${jobId}`);
+        const d = await res.json();
+        if (!d.ok) return;
+        const job = d.job;
+        $("jobStage").textContent = job.stage || "Procesando...";
+        $("jobPct").textContent = `${job.percent || 0}%`;
+        $("jobBar").style.width = `${job.percent || 0}%`;
+
+        if (job.status === "done") {
+          state.activeJobId = null;
+          setTimeout(() => $("jobBanner").classList.add("hidden"), 2500);
+          await refreshStatus();
+          showToast("✅ ¡Listo con IA v5 (Easy → Nightmare)! Pulsa F5 en FNF.");
+          if (job.songId) openProject(job.songId);
+          return;
+        }
+        if (job.status === "error") {
+          state.activeJobId = null;
+          showToast(`Error: ${job.error}`, true);
+          setTimeout(() => $("jobBanner").classList.add("hidden"), 5000);
+          return;
+        }
+      } catch (_) {}
+      setTimeout(tick, 800);
+    };
+    tick();
+  }
+
+  // =========================================================================
+  // SCRUBBER & TIMELINE INTERACTION
+  // =========================================================================
+  function setupScrubberEvents() {
+    const canvas = $("scrubberCanvas");
+    const jump = (clientX) => {
+      if (!state.project) return;
+      const rect = canvas.getBoundingClientRect();
+      const frac = Math.max(0, Math.min(1, (clientX - rect.left) / Math.max(1, rect.width)));
+      seekTo(frac * (state.project.duration || 1));
+    };
+    canvas.addEventListener("mousedown", (e) => {
+      state.dragScrub = true;
+      jump(e.clientX);
+    });
+    window.addEventListener("mousemove", (e) => {
+      if (state.dragScrub) jump(e.clientX);
+    });
+  }
+
+  function setupTimelineEvents() {
+    const canvas = $("timelineCanvas");
+    const xToSec = (clientX) => {
+      const rect = canvas.getBoundingClientRect();
+      return Math.max(0, Math.min(rect.width, clientX - rect.left)) / rect.width * (state.project.duration || 1);
+    };
+    const findDividerNear = (clientX) => {
+      const rect = canvas.getBoundingClientRect();
+      const x = clientX - rect.left;
+      const secs = (state.project && state.project.sections) || [];
+      const dur = (state.project && state.project.duration) || 1;
+      for (let i = 1; i < secs.length; i++) {
+        if (Math.abs(x - (secs[i].t0 / dur) * rect.width) <= 7) return i;
+      }
+      return -1;
+    };
+
+    canvas.addEventListener("mousemove", (e) => {
+      if (!state.project) return;
+      if (state.dragDividerIdx > 0) {
+        const t = Math.round(xToSec(e.clientX) * 20) / 20;
+        const secs = state.project.sections;
+        const prev = secs[state.dragDividerIdx - 1];
+        const cur = secs[state.dragDividerIdx];
+        const clamped = Math.max(prev.t0 + 0.5, Math.min(cur.t1 - 0.5, t));
+        prev.t1 = clamped;
+        cur.t0 = clamped;
+        updateSectionInspector();
+        return;
+      }
+      canvas.style.cursor = findDividerNear(e.clientX) > 0 ? "ew-resize" : "crosshair";
+    });
+
+    canvas.addEventListener("mousedown", (e) => {
+      if (!state.project) return;
+      const div = findDividerNear(e.clientX);
+      if (div > 0) {
+        state.dragDividerIdx = div;
+        state.selectedSecIdx = div;
+        updateSectionInspector();
+        return;
+      }
+      seekTo(xToSec(e.clientX));
+    });
+
+    window.addEventListener("mouseup", () => { state.dragDividerIdx = -1; });
+  }
+
+  function splitSectionAtCursor() {
+    if (!state.project) return;
+    const t = Math.round(getCurrentTime() * 20) / 20;
+    const hit = findSectionAt(t);
+    if (!hit) return;
+    const s = hit.sec;
+    if (t - s.t0 < 0.6 || s.t1 - t < 0.6) {
+      showToast("Coloca el cursor al menos 0.6s dentro de la sección.", true);
+      return;
+    }
+    const nextType = s.type === "opp" ? "bf" : (s.type === "bf" ? "opp" : s.type);
+    const newSec = { id: `sec_${Date.now()}`, t0: t, t1: s.t1, type: nextType, intensity: s.intensity };
+    s.t1 = t;
+    state.project.sections.splice(hit.idx + 1, 0, newSec);
+    state.selectedSecIdx = hit.idx + 1;
+    updateSectionInspector();
+    showToast("Sección dividida. Pulsa '⚡ Vista previa' o '💾 Guardar en FNF'.");
+  }
+
+  function mergeWithNext() {
+    if (!state.project) return;
+    const secs = state.project.sections;
+    const i = state.selectedSecIdx;
+    if (i < 0 || i >= secs.length - 1) { showToast("No hay sección siguiente.", true); return; }
+    secs[i].t1 = secs[i + 1].t1;
+    secs.splice(i + 1, 1);
+    updateSectionInspector();
+  }
+
+  // =========================================================================
+  // BIND EVENTS & KEYBOARD SHORTCUTS
+  // =========================================================================
+  function bindEvents() {
+    $("btnRefreshFiles").onclick = refreshStatus;
+
+    // Sidebar library tabs + search
+    $("sidebarTabGroup").onclick = (e) => {
+      const btn = e.target.closest("button");
+      if (!btn) return;
+      state.sidebarTab = btn.dataset.stab;
+      document.querySelectorAll("#sidebarTabGroup button").forEach((b) => b.classList.toggle("active", b === btn));
+      $("sidebarModPane").classList.toggle("hidden", state.sidebarTab !== "mod");
+      $("sidebarFilesPane").classList.toggle("hidden", state.sidebarTab !== "files");
+    };
+    $("inpSidebarSearch").oninput = (e) => {
+      state.sidebarQuery = e.target.value || "";
+      renderModSongs();
+      renderMiMusica();
+    };
+
+    // Settings panel tabs (3 tabs: Canción | Director IA | Vel. y FX)
+    $("settingsTabGroup").onclick = (e) => {
+      const btn = e.target.closest("button");
+      if (!btn) return;
+      state.settingsTab = btn.dataset.cfgtab;
+      document.querySelectorAll("#settingsTabGroup button").forEach((b) => b.classList.toggle("active", b === btn));
+      $("cfgPaneAi").classList.toggle("hidden", state.settingsTab !== "ai");
+      $("cfgPaneDirector").classList.toggle("hidden", state.settingsTab !== "director");
+      $("cfgPaneFx").classList.toggle("hidden", state.settingsTab !== "fx");
+    };
+
+    // AI Director controls & quick order chips
+    $("rngDirDensity").oninput = (e) => {
+      $("lblDirDensity").textContent = `${(parseFloat(e.target.value) || 1.0).toFixed(2)}x`;
+    };
+    $("btnResetDensity").onclick = () => {
+      $("rngDirDensity").value = 1.0;
+      $("lblDirDensity").textContent = "1.00x";
+    };
+    $("dirChips").onclick = (e) => {
+      const btn = e.target.closest("button");
+      if (!btn) return;
+      const chip = btn.dataset.chip;
+      const box = $("txtDirPrompt");
+      if (chip === "clear_prompt") { box.value = ""; return; }
+      const r = getActionTimeRange();
+      const span = `${fmtShort(r.t0)} a ${fmtShort(r.t1)}`;
+      let phrase = "";
+      if (chip === "duet_here") phrase = `Dueto de ${span}`;
+      else if (chip === "disco_here") phrase = `Drop disco sin notas de ${span}`;
+      else if (chip === "boost_here") phrase = `Más difícil de ${span}`;
+      if (phrase) {
+        box.value = box.value.trim() ? `${box.value.trim()}, ${phrase}` : phrase;
+        box.focus();
+      }
+    };
+    $("btnApplyDirectives").onclick = () => {
+      runRebuild(true, { applyDirectives: true });
+    };
+
+    // Live DFJK Recording & Real-Time Eraser controls
+    $("btnLiveRec").onclick = () => toggleLiveRec();
+    $("selRecTarget").onchange = (e) => { state.recTarget = e.target.value; };
+    $("chkRecReplace").onchange = (e) => { state.recReplace = e.target.checked; };
+    $("btnEraseAtPlayhead").onclick = () => eraseNotesAtPlayhead(95);
+
+    // 8-Lane Editor Tool Palette & 1-Click Pattern Boosters
+    $("noteToolGroup").onclick = (e) => {
+      const btn = e.target.closest("button");
+      if (!btn) return;
+      state.noteTool = btn.dataset.ntool;
+      document.querySelectorAll("#noteToolGroup button").forEach((b) => b.classList.toggle("active", b === btn));
+    };
+    $("btnActChords").onclick = () => applyQuickChartAction("chords");
+    $("btnActDuet").onclick = () => applyQuickChartAction("duet");
+    $("btnActCopySide").onclick = () => applyQuickChartAction("copySide");
+    $("btnActStairs").onclick = () => applyQuickChartAction("stairs");
+    $("btnActClearRange").onclick = () => applyQuickChartAction("clear");
+
+    // Upload, Dropzone & YouTube URL Quick Importer
+    const dz = $("dropZone");
+    dz.onclick = () => $("fileInput").click();
+    $("btnEmptyUpload").onclick = () => $("fileInput").click();
+    $("btnEmptyUrl").onclick = () => openUrlImportModal("");
+    $("btnUrlQuick").onclick = () => openUrlImportModal($("inpUrlQuick").value);
+    $("inpUrlQuick").onkeydown = (e) => {
+      if (e.key === "Enter") { e.preventDefault(); openUrlImportModal($("inpUrlQuick").value); }
+    };
+    $("btnProbeUrl").onclick = () => probeUrlInModal($("modInpUrl").value);
+    $("modInpUrl").onkeydown = (e) => {
+      if (e.key === "Enter") { e.preventDefault(); probeUrlInModal($("modInpUrl").value); }
+    };
+    $("fileInput").onchange = (e) => { if (e.target.files && e.target.files[0]) uploadFile(e.target.files[0]); e.target.value = ""; };
+    dz.ondragover = (e) => { e.preventDefault(); dz.classList.add("dragover"); };
+    dz.ondragleave = () => dz.classList.remove("dragover");
+    dz.ondrop = (e) => { e.preventDefault(); dz.classList.remove("dragover"); if (e.dataTransfer.files && e.dataTransfer.files[0]) uploadFile(e.dataTransfer.files[0]); };
+
+    $("btnCancelImport").onclick = () => $("importModal").classList.add("hidden");
+    $("btnConfirmImport").onclick = confirmImport;
+
+    // Shortcuts modal
+    $("btnShortcuts").onclick = () => $("shortcutsModal").classList.toggle("hidden");
+    $("btnCloseShortcuts").onclick = () => $("shortcutsModal").classList.add("hidden");
+    $("shortcutsModal").onclick = (e) => { if (e.target === $("shortcutsModal")) $("shortcutsModal").classList.add("hidden"); };
+    $("importModal").onclick = (e) => { if (e.target === $("importModal")) $("importModal").classList.add("hidden"); };
+
+    // 5-Difficulty Bar
+    $("diffTabs").onclick = (e) => {
+      const btn = e.target.closest("button");
+      if (!btn) return;
+      setDifficulty(btn.dataset.diff);
+    };
+
+    // Lower Editor Tabs (Sections vs 8-Lane Piano Roll)
+    $("editorTabGroup").onclick = (e) => {
+      const btn = e.target.closest("button");
+      if (!btn) return;
+      state.activeTab = btn.dataset.tab;
+      document.querySelectorAll("#editorTabGroup button").forEach((b) => b.classList.toggle("active", b === btn));
+      const isNotes = state.activeTab === "notes";
+      $("sectionsView").classList.toggle("hidden", isNotes);
+      $("notesView").classList.toggle("hidden", !isNotes);
+      $("sectionTools").classList.toggle("hidden", isNotes);
+      $("noteTools").classList.toggle("hidden", !isNotes);
+      $("sectionsLegend").classList.toggle("hidden", isNotes);
+      $("noteEditingDiffTag").classList.toggle("hidden", !isNotes);
+      if (isNotes && state.zoom < 4) {
+        state.zoom = 4;
+        document.querySelectorAll("#zoomGroup button").forEach((b) => b.classList.toggle("active", b.dataset.zoom === "4"));
+      }
+    };
+
+    $("selNoteSnap").onchange = (e) => { state.noteSnap = parseInt(e.target.value, 10) || 0; };
+    $("btnUndoNote").onclick = () => {
+      if (!state.undoStack.length || !state.project) return;
+      const last = state.undoStack.pop();
+      const curSnap = JSON.stringify(state.project.chart.notes[last.diff] || []);
+      state.redoStack.push({ diff: last.diff, snap: curSnap });
+      state.project.chart.notes[last.diff] = JSON.parse(last.snap);
+      markCustomDirty(true);
+      updateDifficultyPills();
+      showToast("↶ Cambio deshecho.");
+    };
+    $("btnRedoNote").onclick = () => {
+      if (!state.redoStack.length || !state.project) return;
+      const nxt = state.redoStack.pop();
+      const curSnap = JSON.stringify(state.project.chart.notes[nxt.diff] || []);
+      state.undoStack.push({ diff: nxt.diff, snap: curSnap });
+      state.project.chart.notes[nxt.diff] = JSON.parse(nxt.snap);
+      markCustomDirty(true);
+      updateDifficultyPills();
+      showToast("↷ Cambio rehecho.");
+    };
+    $("btnSaveCustomNotes").onclick = () => {
+      if (!state.project || !state.project.chart) return;
+      runRebuild(false, { saveCustomNotesOnly: true, customNotes: state.project.chart.notes });
+    };
+
+    $("rngSyncOffset").oninput = (e) => {
+      const v = parseInt(e.target.value, 10) || 0;
+      $("lblSyncOffset").textContent = `${v >= 0 ? "+" : ""}${v} ms`;
+    };
+    $("btnResetOffset").onclick = () => {
+      $("rngSyncOffset").value = 0;
+      $("lblSyncOffset").textContent = "0 ms";
+    };
+
+    $("btnTapBpm").onclick = () => {
+      const now = performance.now();
+      if (state.tapTimes.length && now - state.tapTimes[state.tapTimes.length - 1] > 2000) state.tapTimes = [];
+      state.tapTimes.push(now);
+      if (state.tapTimes.length > 8) state.tapTimes.shift();
+      if (state.tapTimes.length >= 3) {
+        const diffs = [];
+        for (let i = 1; i < state.tapTimes.length; i++) diffs.push(state.tapTimes[i] - state.tapTimes[i - 1]);
+        const avg = diffs.reduce((a, b) => a + b, 0) / diffs.length;
+        const bpm = Math.round((60000 / avg) * 2) / 2;
+        if (bpm >= 50 && bpm <= 240) $("inpBpm").value = bpm;
+      }
+    };
+
+    // Transport
+    $("btnPlay").onclick = () => (state.isPlaying ? stopAudio() : startAudio());
+    $("btnBack5").onclick = () => seekTo(getCurrentTime() - 5);
+    $("btnFwd5").onclick = () => seekTo(getCurrentTime() + 5);
+    $("btnPrevSec").onclick = () => {
+      if (!state.project) return;
+      const cur = getCurrentTime();
+      const secs = state.project.sections;
+      for (let i = secs.length - 1; i >= 0; i--) if (secs[i].t0 < cur - 0.5) { seekTo(secs[i].t0); return; }
+      seekTo(0);
+    };
+    $("btnNextSec").onclick = () => {
+      if (!state.project) return;
+      const cur = getCurrentTime();
+      const secs = state.project.sections;
+      for (let i = 0; i < secs.length; i++) if (secs[i].t0 > cur + 0.15) { seekTo(secs[i].t0); return; }
+    };
+
+    $("mixGroup").onclick = (e) => {
+      const btn = e.target.closest("button");
+      if (!btn) return;
+      setMixMode(btn.dataset.mix);
+    };
+    $("selHitsound").onchange = (e) => { state.hitsoundMode = e.target.value; };
+    $("selRate").onchange = (e) => {
+      const was = state.isPlaying;
+      const t = getCurrentTime();
+      state.playbackRate = parseFloat(e.target.value) || 1.0;
+      if (was) startAudio(t);
+    };
+    $("zoomGroup").onclick = (e) => {
+      const btn = e.target.closest("button");
+      if (!btn) return;
+      state.zoom = parseInt(btn.dataset.zoom, 10) || 1;
+      document.querySelectorAll("#zoomGroup button").forEach((b) => b.classList.toggle("active", b === btn));
+    };
+
+    $("inspTypeBtns").onclick = (e) => {
+      const btn = e.target.closest("button");
+      if (!btn || !state.project) return;
+      const sec = state.project.sections[state.selectedSecIdx];
+      if (!sec) return;
+      sec.type = btn.dataset.type;
+      if (["duet", "disco", "strobe", "melody"].includes(sec.type)) sec.intensity = 3;
+      if (sec.type === "silence") sec.intensity = 0;
+      updateSectionInspector();
+    };
+    $("inspIntensity").onchange = (e) => {
+      const sec = state.project && state.project.sections[state.selectedSecIdx];
+      if (sec) sec.intensity = parseInt(e.target.value, 10);
+    };
+    $("btnSplitAtCursor").onclick = splitSectionAtCursor;
+    $("btnMergeNext").onclick = mergeWithNext;
+    $("btnCutIntroHere").onclick = () => {
+      if (!state.project || !state.project.editableStems) { showToast("Solo disponible en canciones con stems en caché.", true); return; }
+      const absStart = Math.round(((state.project.trimStart || 0) + getCurrentTime()) * 100) / 100;
+      $("inpTrimStart").value = absStart;
+      showToast(`Recorte inicio fijado en ${absStart}s. Pulsa '💾 Guardar en FNF'.`);
+    };
+
+    $("btnUpgradeAI").onclick = runReanalyzeAI;
+    $("btnQuickPreview").onclick = () => runRebuild(true);
+    $("btnSaveMod").onclick = () => runRebuild(false);
+
+    // Keyboard shortcuts + Live DFJK Tap-to-Chart Recording!
+    window.addEventListener("keydown", (e) => {
+      if (["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement && document.activeElement.tagName)) return;
+      if (e.key === "?" || (e.shiftKey && e.key === "/")) {
+        e.preventDefault();
+        $("shortcutsModal").classList.toggle("hidden");
+        return;
+      }
+      if (e.key === "Escape") {
+        $("shortcutsModal").classList.add("hidden");
+        $("importModal").classList.add("hidden");
+        if (state.liveRec) toggleLiveRec(false);
+        return;
+      }
+      if (!state.project) return;
+
+      // Priority 1: Live DFJK / Arrow Recording Keys
+      if (state.liveRec && !e.ctrlKey && !e.metaKey && !e.altKey && handleLiveRecKeyDown(e)) return;
+
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") {
+        e.preventDefault();
+        if (state.customDirty) $("btnSaveCustomNotes").click();
+        else if (!$("btnSaveMod").disabled) $("btnSaveMod").click();
+      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") {
+        e.preventDefault();
+        $("btnUndoNote").click();
+      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "y") {
+        e.preventDefault();
+        $("btnRedoNote").click();
+      } else if (e.code === "Space") {
+        e.preventDefault();
+        state.isPlaying ? stopAudio() : startAudio();
+      } else if (e.key.toLowerCase() === "r" && !e.ctrlKey && !e.metaKey) {
+        e.preventDefault();
+        toggleLiveRec();
+      } else if (e.key === "Backspace" || e.key === "Delete") {
+        e.preventDefault();
+        eraseNotesAtPlayhead(95);
+      } else if (["1", "2", "3", "4", "5"].includes(e.key) && !e.ctrlKey && !e.altKey) {
+        e.preventDefault();
+        setDifficulty(ALL_DIFFS[parseInt(e.key, 10) - 1]);
+      } else if (e.key.toLowerCase() === "m") {
+        e.preventDefault();
+        const order = ["full", "vocals", "inst"];
+        setMixMode(order[(order.indexOf(state.mixMode) + 1) % order.length]);
+      } else if (e.key.toLowerCase() === "s" && state.activeTab === "sections") {
+        e.preventDefault();
+        splitSectionAtCursor();
+      } else if (e.code === "ArrowLeft") {
+        e.preventDefault();
+        seekTo(getCurrentTime() - (e.shiftKey ? 10 : 2));
+      } else if (e.code === "ArrowRight") {
+        e.preventDefault();
+        seekTo(getCurrentTime() + (e.shiftKey ? 10 : 2));
+      }
+    });
+
+    window.addEventListener("keyup", (e) => {
+      if (state.liveRec) handleLiveRecKeyUp(e);
+    });
+
+    setupScrubberEvents();
+    setupTimelineEvents();
+    setupNoteGridEvents();
+  }
+
+  function setMixMode(mode) {
+    state.mixMode = mode;
+    document.querySelectorAll("#mixGroup button").forEach((b) => b.classList.toggle("active", b.dataset.mix === mode));
+    applyMixGains();
+  }
+
+  bindEvents();
+  refreshStatus().then(() => {
+    if (state.modSongs.length > 0) openProject(state.modSongs[0].id);
+  });
+  requestAnimationFrame(animLoop);
+})();
