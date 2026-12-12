@@ -2,6 +2,11 @@
 
 All notable changes to **FNF MiMusica Studio** are documented here.
 
+## [v7.0.1] — Hotfix: Freeplay Playlist Menu (`[P]`) Freeze Fix
+### Fixed
+- **Freeplay Playlist Modal Freeze (`[P]`):** Replaced plain `flixel.FlxSubState` with `funkin.ui.MusicBeatSubState` in `MiMusicaPlaylistModule.hxc` so FNF V-Slice `v0.8.6` continues dispatching `UpdateScriptEvent` to modules every frame while the Playlist modal is open (previously `onUpdate` stopped firing and froze Freeplay input).
+- **Freeplay Camera & Vibrant Accents:** Mounted the Playlist modal, `[P] PLAYLISTS / [Q] +COLA` badge, and toasts directly on `FreeplayState.funnyCam`, and switched tinted solid-color bars to white base graphics so custom playlist colors render vibrantly.
+
 ## [v7.0.0] — Pro Vertical Chart Editor, Spotify-Style Playlists & 4K Choreographer
 ### Added
 - **Dedicated Pro Vertical 8-Column FNF Chart Editor (`Editor Pro`):** Full-screen workspace modeled after the official FNF V-Slice / Psych Engine Chart Editor with vertical Rival (`←↓↑→`) + Boyfriend (`←↓↑→`) checkerboard columns, vertical vocal/instrumental waveform overlay behind the lanes, synced lyrics gutter, `1/4`–`1/32` & Free snap grid, draggable Hold tails (`Q`/`E`), marquee box selection, `Ctrl+C/X/V`, `1–8` playhead quick-charting, metronome, difficulty copy, 1-click 4K pattern stamps, Precision ms Note Inspector, and side-by-side Live Mini-Highway preview.

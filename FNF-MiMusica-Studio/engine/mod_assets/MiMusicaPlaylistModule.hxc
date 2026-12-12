@@ -3,7 +3,6 @@ import Reflect;
 import Std;
 import StringTools;
 import flixel.FlxG;
-import flixel.FlxSubState;
 import flixel.text.FlxText;
 import flixel.text.FlxTextBorderStyle;
 import flixel.tweens.FlxEase;
@@ -16,6 +15,7 @@ import funkin.modding.module.Module;
 import funkin.play.PauseSubState;
 import funkin.play.PlayState;
 import funkin.play.PlayStatePlaylist;
+import funkin.ui.MusicBeatSubState;
 import funkin.ui.freeplay.FreeplayState;
 import funkin.ui.mainmenu.MainMenuState;
 import funkin.ui.transition.LoadingState;
@@ -48,9 +48,13 @@ class MiMusicaPlaylistModule extends Module
   var fpToastTimer:Float = 0.0;
   var lastFp:FreeplayState = null;
 
-  // Freeplay Playlist Modal SubState
-  var plSub:FlxSubState = null;
+  // Freeplay Playlist Modal SubState (MUST be MusicBeatSubState so onUpdate keeps firing!)
+  var plSub:Dynamic = null;
   var modalOpen:Bool = false;
+  var modalOpenGuardFrames:Int = 0;
+  var modalCloseCooldown:Float = 0.0;
+  var savedFpPersistUpd:Bool = false;
+  var savedFpPersistDraw:Bool = true;
   var modalFocus:Int = 0; // 0 = left playlists, 1 = right tracks/picker
   var selPlIdx:Int = 0;
   var selTrackIdx:Int = 0;
@@ -106,6 +110,22 @@ class MiMusicaPlaylistModule extends Module
     if (FlxG.state != null && Std.isOfType(FlxG.state, FreeplayState))
       return cast FlxG.state;
     return null;
+  }
+
+  function getFreeplayCam(fp:FreeplayState):Dynamic
+  {
+    if (fp != null)
+    {
+      try { if (fp.funnyCam != null) return fp.funnyCam; } catch (e:Dynamic) {}
+      try { if (fp.cameras != null && fp.cameras.length > 0) return fp.cameras[fp.cameras.length - 1]; } catch (e:Dynamic) {}
+    }
+    try
+    {
+      if (FlxG.cameras != null && FlxG.cameras.list != null && FlxG.cameras.list.length > 0)
+        return FlxG.cameras.list[FlxG.cameras.list.length - 1];
+    }
+    catch (e:Dynamic) {}
+    return FlxG.camera;
   }
 
   function songDisplayTitle(sid:String, fallbackMap:Dynamic = null):String
@@ -242,37 +262,42 @@ class MiMusicaPlaylistModule extends Module
     }
     try
     {
-      var bw:Int = 352;
+      var fpCam:Dynamic = getFreeplayCam(fp);
+      var bw:Int = 376;
       var bx:Float = FlxG.width - bw - 18;
       var by:Float = FlxG.height - 42;
 
       fpHintBg = new FunkinSprite(bx, by);
       fpHintBg.makeSolidColor(bw, 30, 0xFF0A0F1A);
-      fpHintBg.alpha = 0.84;
+      fpHintBg.alpha = 0.86;
       fpHintBg.scrollFactor.set(0, 0);
-      fpHintBg.zIndex = 995;
+      if (fpCam != null) fpHintBg.cameras = [fpCam];
+      fpHintBg.zIndex = 9990;
       fp.add(fpHintBg);
 
       fpHintTxt = new FlxText(bx + 8, by + 6, bw - 16, '', 13);
       fpHintTxt.setFormat(Paths.font('vcr.ttf'), 13, 0xFF22C55E, 'center', FlxTextBorderStyle.OUTLINE, 0xFF000000);
       fpHintTxt.borderSize = 1.4;
       fpHintTxt.scrollFactor.set(0, 0);
-      fpHintTxt.zIndex = 996;
+      if (fpCam != null) fpHintTxt.cameras = [fpCam];
+      fpHintTxt.zIndex = 9991;
       fp.add(fpHintTxt);
 
-      fpToastBg = new FunkinSprite((FlxG.width - 560) * 0.5, 52);
-      fpToastBg.makeSolidColor(560, 34, 0xFF0B1320);
+      fpToastBg = new FunkinSprite((FlxG.width - 580) * 0.5, 52);
+      fpToastBg.makeSolidColor(580, 34, 0xFF0B1320);
       fpToastBg.alpha = 0.0;
       fpToastBg.scrollFactor.set(0, 0);
-      fpToastBg.zIndex = 998;
+      if (fpCam != null) fpToastBg.cameras = [fpCam];
+      fpToastBg.zIndex = 9992;
       fp.add(fpToastBg);
 
-      fpToastTxt = new FlxText((FlxG.width - 544) * 0.5, 59, 544, '', 14);
+      fpToastTxt = new FlxText((FlxG.width - 564) * 0.5, 59, 564, '', 14);
       fpToastTxt.setFormat(Paths.font('vcr.ttf'), 14, 0xFFFFFFFF, 'center', FlxTextBorderStyle.OUTLINE, 0xFF000000);
       fpToastTxt.borderSize = 1.5;
       fpToastTxt.alpha = 0.0;
       fpToastTxt.scrollFactor.set(0, 0);
-      fpToastTxt.zIndex = 999;
+      if (fpCam != null) fpToastTxt.cameras = [fpCam];
+      fpToastTxt.zIndex = 9993;
       fp.add(fpToastTxt);
 
       fp.refresh();
@@ -353,26 +378,43 @@ class MiMusicaPlaylistModule extends Module
 
     try
     {
-      plSub = new FlxSubState(0xCC060912);
-      if (fp.cameras != null && fp.cameras.length > 0)
+      // CRITICAL: Use MusicBeatSubState (NOT plain FlxSubState!) so FNF V-Slice
+      // keeps dispatching UpdateScriptEvent -> ModuleHandler.onUpdate() every frame!
+      plSub = new MusicBeatSubState(0x00000000);
+      var modalCam:Dynamic = getFreeplayCam(fp);
+      if (modalCam != null)
       {
-        plSub.cameras = [fp.cameras[fp.cameras.length - 1]];
+        plSub.cameras = [modalCam];
       }
+
+      savedFpPersistUpd = fp.persistentUpdate;
+      savedFpPersistDraw = fp.persistentDraw;
+      fp.persistentUpdate = false;
+      fp.persistentDraw = true;
+
       modalOpen = true;
+      modalOpenGuardFrames = 2;
       buildModalUI(plSub);
-      if (plSub.cameras != null)
+      if (modalCam != null && plSub.members != null)
       {
         for (m in plSub.members)
         {
-          if (m != null) m.cameras = plSub.cameras;
+          if (m != null) m.cameras = [modalCam];
         }
       }
       fp.openSubState(plSub);
       refreshModalUI();
+      trace('[MiMusicaPlaylist] Opened MusicBeatSubState modal (entries=' + modalEntries.length + ', cam=' + (modalCam != null ? modalCam.name : 'default') + ')');
     }
     catch (e:Dynamic)
     {
       trace('[MiMusicaPlaylist] Error opening modal: ' + e);
+      try
+      {
+        fp.persistentUpdate = savedFpPersistUpd;
+        fp.persistentDraw = savedFpPersistDraw;
+      }
+      catch (e2:Dynamic) {}
       modalOpen = false;
       plSub = null;
     }
@@ -382,6 +424,16 @@ class MiMusicaPlaylistModule extends Module
   {
     if (!modalOpen) return;
     modalOpen = false;
+    modalCloseCooldown = 0.18;
+    try
+    {
+      if (lastFp != null)
+      {
+        lastFp.persistentUpdate = savedFpPersistUpd;
+        lastFp.persistentDraw = savedFpPersistDraw;
+      }
+    }
+    catch (e:Dynamic) {}
     try
     {
       if (plSub != null) plSub.close();
@@ -399,6 +451,7 @@ class MiMusicaPlaylistModule extends Module
     uiFooterTxt = null;
     uiEmptyHint = null;
     updateFreeplayHintText();
+    trace('[MiMusicaPlaylist] Closed modal cleanly');
   }
 
   function syncModalOptionsFromSelection():Void
@@ -412,8 +465,15 @@ class MiMusicaPlaylistModule extends Module
     modalLoop = (cur.loop == true);
   }
 
-  function buildModalUI(sub:FlxSubState):Void
+  function buildModalUI(sub:Dynamic):Void
   {
+    // Full-screen dim backdrop rendered explicitly on funnyCam
+    var dimBg = new FunkinSprite(0, 0);
+    dimBg.makeSolidColor(FlxG.width, FlxG.height, 0xFF050811);
+    dimBg.alpha = 0.84;
+    dimBg.scrollFactor.set(0, 0);
+    sub.add(dimBg);
+
     var cw:Int = 1080;
     var ch:Int = 584;
     var cx:Float = (FlxG.width - cw) * 0.5;
@@ -425,7 +485,8 @@ class MiMusicaPlaylistModule extends Module
     sub.add(cardBg);
 
     var borderTop = new FunkinSprite(cx, cy);
-    borderTop.makeSolidColor(cw, 4, 0xFF1DB954);
+    borderTop.makeSolidColor(cw, 4, 0xFFFFFFFF);
+    borderTop.color = 0xFF1DB954;
     borderTop.scrollFactor.set(0, 0);
     uiAccentStrip = borderTop;
     sub.add(borderTop);
@@ -468,7 +529,8 @@ class MiMusicaPlaylistModule extends Module
     {
       var ry:Float = ly + 24 + i * 41;
       var rbg = new FunkinSprite(lx, ry);
-      rbg.makeSolidColor(lw, 36, 0xFF1A2236);
+      rbg.makeSolidColor(lw, 36, 0xFFFFFFFF);
+      rbg.color = 0xFF1A2236;
       rbg.alpha = 0.0;
       rbg.scrollFactor.set(0, 0);
       sub.add(rbg);
@@ -502,7 +564,8 @@ class MiMusicaPlaylistModule extends Module
     {
       var ry2:Float = ly + 24 + j * 34;
       var rbg2 = new FunkinSprite(rx, ry2);
-      rbg2.makeSolidColor(rw, 30, 0xFF1A2236);
+      rbg2.makeSolidColor(rw, 30, 0xFFFFFFFF);
+      rbg2.color = 0xFF1A2236;
       rbg2.alpha = 0.0;
       rbg2.scrollFactor.set(0, 0);
       sub.add(rbg2);
@@ -646,12 +709,17 @@ class MiMusicaPlaylistModule extends Module
       }
     }
 
-    uiFooterTxt.text = '[ENTER] REPRODUCIR PLAYLIST   |   [TAB] Cambiar panel   |   [LEFT/RIGHT] Dificultad   |   [S] Shuffle   |   [L] Loop   |   [ESC] Cerrar';
+    uiFooterTxt.text = '[ENTER] Jugar  |  [TAB] Panel  |  [UP/DOWN] Mover  |  [LEFT/RIGHT] Diff  |  [S] Shuffle  |  [L] Loop  |  [ESC] Cerrar';
   }
 
   function handleModalInput():Void
   {
     if (!modalOpen) return;
+    if (modalOpenGuardFrames > 0)
+    {
+      modalOpenGuardFrames--;
+      return;
+    }
 
     if (FlxG.keys.justPressed.ESCAPE || FlxG.keys.justPressed.P || FlxG.keys.justPressed.BACKSPACE)
     {
@@ -964,7 +1032,8 @@ class MiMusicaPlaylistModule extends Module
       PlayState.instance.add(hudBg);
 
       hudBar = new FunkinSprite(bx, by);
-      hudBar.makeSolidColor(4, bh, sessionColor);
+      hudBar.makeSolidColor(4, bh, 0xFFFFFFFF);
+      hudBar.color = sessionColor;
       hudBar.alpha = 0.96;
       hudBar.scrollFactor.set(0, 0);
       hudBar.cameras = [PlayState.instance.camHUD];
@@ -1032,6 +1101,14 @@ class MiMusicaPlaylistModule extends Module
       sessionActive = false;
       transitioning = false;
     }
+  }
+
+  public override function onStateChangeBegin(event:StateChangeScriptEvent):Void
+  {
+    super.onStateChangeBegin(event);
+    modalOpen = false;
+    plSub = null;
+    lastFp = null;
   }
 
   public override function onStateChangeEnd(event:StateChangeScriptEvent):Void
@@ -1108,8 +1185,18 @@ class MiMusicaPlaylistModule extends Module
     // 1) Handle Spotify Playlist Modal inside Freeplay
     if (modalOpen)
     {
+      if (plSub == null || !plSub.exists)
+      {
+        closePlaylistModal();
+        return;
+      }
       handleModalInput();
       return;
+    }
+
+    if (modalCloseCooldown > 0)
+    {
+      modalCloseCooldown -= event.elapsed;
     }
 
     // 2) Freeplay Shortcuts: [P] Open Playlists, [Q] Add/Remove hovered song to Quick Queue
@@ -1131,6 +1218,14 @@ class MiMusicaPlaylistModule extends Module
           fpToastTxt.alpha = 0.0;
         }
       }
+
+      // Only accept shortcuts when Freeplay is interactive and no other substate (e.g. stickers) is open
+      var canUse:Bool = (fp.subState == null && modalCloseCooldown <= 0);
+      if (canUse)
+      {
+        try { if (fp.uiStateMachine != null && !fp.uiStateMachine.canInteract()) canUse = false; } catch (e:Dynamic) {}
+      }
+      if (!canUse) return;
 
       if (FlxG.keys.justPressed.P)
       {
