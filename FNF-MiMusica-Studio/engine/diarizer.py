@@ -3,15 +3,18 @@ Multi-Voice Neural Diarizer (CAM++ 3D-Speaker ONNX), Polyphonic Duet Detector,
 Electronic Sparse-Vocal Classifier, and Pure-Instrumental Drop/Strobe Detector
 for FNF MiMusica Studio v3.5.
 """
+import re
+import unicodedata
+from difflib import SequenceMatcher
 import numpy as np
 import librosa
-from scipy.signal import butter, sosfiltfilt
+from scipy.signal import butter, sosfiltfilt, find_peaks
 from scipy.ndimage import gaussian_filter1d, binary_closing, binary_opening
 from sklearn.cluster import AgglomerativeClustering
 from sklearn.metrics import silhouette_score
 
-from .config import SR, ANA_SR
-from .speaker_id import extract_block_embeddings
+from .config import SR, ANA_SR, is_rap_battle_title
+from .speaker_id import extract_block_embeddings, extract_sliding_embeddings
 
 
 def _nearest_downbeat(t: float, downbeats: list, max_dist: float = 0.70) -> float:
@@ -114,20 +117,950 @@ def compute_electronic_profile(inst_m: np.ndarray, voc_active: np.ndarray, beats
     }
 
 
-def _diarize_neural_voices(voc_st: np.ndarray, voc_blocks: list, v_p85: float, some_voc: list, voice_mode: str, precomputed_embs: dict = None):
+def _build_acoustic_char_vectors(voc_blocks: list, mfcc_grid: np.ndarray, cent_grid: np.ndarray, some_voc: list):
     """
-    True Biometric Multi-Voice Diarization using CAM++ 3D-Speaker ONNX (192-dim voiceprints):
-    1. Extracts voiceprints for EVERY vocal block (or reuses precomputed embeddings).
-    2. Selects clean SOLO anchor blocks (excluding quiet intro/outro & heavy polyphonic choruses)
-       so simultaneous duet choruses NEVER blur the two solo singers' voiceprints!
-    3. Evaluates k=2, k=3, k=4 distinct voices using spherical Ward clustering & cosine metrics.
-    4. Returns speaker centroids (muA, muB), per-block similarity (simA, simB, mix_score),
-       detected voice count (1, 2, 3, 4), and clean Rival/BF solo assignments!
+    Build L2-normalized acoustic voice-character vectors (pitch register + spectral brightness + formants)
+    for every vocal block, PLUS normalization stats (mu, sd, w) so Stage-2 fine-grained refinement
+    projects 0.50s sliding windows into the exact same standardized acoustic space!
+    """
+    raw = {}
+    for idx, b in enumerate(voc_blocks):
+        ka, kb = b["ka"], b["kb"]
+        if kb <= ka:
+            continue
+        mf_mean = np.mean(mfcc_grid[ka:kb, 1:11], axis=0)  # 10 formant MFCCs
+        c_mean = float(np.mean(cent_grid[ka:kb]))
+        c_std = float(np.std(cent_grid[ka:kb]))
+        ns = [float(n["midi"]) for n in some_voc if b["t0"] <= n["t0"] < b["t1"]]
+        p_med = float(np.median(ns)) if ns else 60.0
+        p_iqr = float(np.percentile(ns, 75) - np.percentile(ns, 25)) if len(ns) >= 4 else 4.0
+        raw[idx] = np.concatenate([[p_med, p_iqr, c_mean / 500.0, c_std / 500.0], mf_mean]).astype(np.float32)
+
+    if len(raw) < 2:
+        return {}, None
+    keys = sorted(raw.keys())
+    M = np.stack([raw[k] for k in keys], axis=0)
+    mu = np.mean(M, axis=0)
+    sd = np.std(M, axis=0) + 1e-5
+    # Emphasize pitch register & brightness (dimensions 0..3) alongside vocal tract formants (4..13)
+    w = np.array([1.7, 0.7, 1.3, 0.5, 1.1, 1.1, 1.0, 0.9, 0.9, 0.8, 0.8, 0.7, 0.7, 0.6], dtype=np.float32)
+    Z = ((M - mu) / sd) * w
+    out = {}
+    for k, row in zip(keys, Z):
+        nrm = float(np.linalg.norm(row)) + 1e-8
+        out[k] = (row / nrm).astype(np.float32)
+    return out, (mu.astype(np.float32), sd.astype(np.float32), w)
+
+
+def _compute_window_char_vec(
+    t0: float,
+    t1: float,
+    step_s: float,
+    mfcc_grid: np.ndarray,
+    cent_grid: np.ndarray,
+    some_voc: list,
+    norm_stats,
+):
+    """Project an arbitrary [t0, t1] vocal window into the exact standardized 14-dim acoustic character space."""
+    if norm_stats is None or len(mfcc_grid) == 0:
+        return None
+    mu, sd, w = norm_stats
+    n_grid = len(mfcc_grid)
+    ka = max(0, min(n_grid - 1, int(t0 / step_s)))
+    kb = max(ka + 1, min(n_grid, int(np.ceil(t1 / step_s))))
+    mf_mean = np.mean(mfcc_grid[ka:kb, 1:11], axis=0)
+    c_mean = float(np.mean(cent_grid[ka:kb]))
+    c_std = float(np.std(cent_grid[ka:kb]))
+    ns = [float(n["midi"]) for n in some_voc if t0 <= n["t0"] < t1]
+    p_med = float(np.median(ns)) if ns else float(mu[0])
+    p_iqr = float(np.percentile(ns, 75) - np.percentile(ns, 25)) if len(ns) >= 3 else float(mu[1])
+    raw = np.concatenate([[p_med, p_iqr, c_mean / 500.0, c_std / 500.0], mf_mean]).astype(np.float32)
+    z = ((raw - mu) / sd) * w
+    nrm = float(np.linalg.norm(z)) + 1e-8
+    return (z / nrm).astype(np.float32)
+
+
+_TITLE_STOPWORDS = {
+    "rap", "battle", "batalla", "de", "del", "la", "el", "los", "las", "the", "a", "an",
+    "official", "oficial", "video", "song", "cancion", "ft", "feat", "featuring", "by",
+    "kronno", "zomber", "zarcort", "keyblade", "cyclon", "fnf", "mod", "sub", "espanol",
+    "español", "lyrics", "letra", "hd", "4k", "remastered", "cover", "vi", "epica",
+}
+
+
+def _norm_ascii(s: str) -> str:
+    s = unicodedata.normalize("NFKD", str(s or "")).encode("ascii", "ignore").decode("ascii")
+    return re.sub(r"\s+", " ", re.sub(r"[^a-z0-9\s]", " ", s.lower())).strip()
+
+
+def _parse_title_fighters(song_title: str):
+    """Extract (fighter_a_tokens, fighter_b_tokens) from any '<A> vs <B>' rap battle title."""
+    raw = str(song_title or "")
+    m = re.search(r"(.+?)\s+(?:vs\.?|versus|contra)\s+(.+)", raw, re.IGNORECASE)
+    if not m:
+        return [], []
+    left_n = _norm_ascii(m.group(1))
+    right_n = _norm_ascii(m.group(2))
+    toks_a = [t for t in left_n.split() if len(t) >= 3 and t not in _TITLE_STOPWORDS][:3]
+    toks_b = [t for t in right_n.split() if len(t) >= 3 and t not in _TITLE_STOPWORDS][:3]
+    return toks_a, toks_b
+
+
+def _fuzzy_has_token(words_in_line: list, targets: list) -> list:
+    """Return indices of words matching any fighter name token (exact or >=0.78 fuzzy, e.g. 'royes'~'rogers')."""
+    hits = []
+    for idx, w in enumerate(words_in_line):
+        if len(w) < 3:
+            continue
+        for tg in targets:
+            if w == tg or (len(tg) >= 4 and (tg in w or w in tg)):
+                hits.append(idx)
+                break
+            if abs(len(w) - len(tg)) <= 2 and SequenceMatcher(None, w, tg).ratio() >= 0.78:
+                hits.append(idx)
+                break
+    return hits
+
+
+def _score_linguistic_fighter_cues(utts: list, song_title: str):
+    """
+    Detect self-identification vs direct-address cues in rap battle lyrics for ANY '<A> vs <B>' song!
+    Crucial when ONE voice actor performs both characters (e.g. Shaggy Rogers vs Goku by Kronno):
+      - "yo soy Shaggy" / "llamarme Shaggy" -> Fighter A (+1)
+      - "escucha Shaggy" / "mira Shaggy" / "como Goku" -> Fighter B (-1)
+    Returns array of length len(utts): >0 favors Fighter A, <0 favors Fighter B, 0 = neutral.
+    """
+    toks_a, toks_b = _parse_title_fighters(song_title)
+    cues = np.zeros(len(utts), dtype=np.float32)
+    if not toks_a or not toks_b:
+        return cues
+
+    self_pre = {"soy", "llamo", "llamarme", "llamame", "llaman", "como", "llego", "llega", "nombre", "am", "im", "name"}
+    diss_pre = {"escucha", "mira", "oye", "ey", "hey", "pobre", "hola", "vamos", "dime", "callate", "cierra", "contra", "matar", "vencer", "decepciones", "puedes", "versus", "vs"}
+
+    for i, u in enumerate(utts):
+        nt = _norm_ascii(u.get("text", ""))
+        ws = nt.split()
+        if not ws:
+            continue
+        # Skip intro announcer line mentioning BOTH fighters together ("Goku vs Shaggy")
+        ha = _fuzzy_has_token(ws, toks_a)
+        hb = _fuzzy_has_token(ws, toks_b)
+        if ha and hb and any(k in ws for k in ("vs", "versus", "combate", "bienvenidos", "batalla", "welcome")):
+            continue
+
+        sc = 0.0
+        for side_sign, hits in ((+1.0, ha), (-1.0, hb)):
+            for pos in hits:
+                prev2 = ws[max(0, pos - 3) : pos]
+                nxt2 = ws[pos + 1 : min(len(ws), pos + 3)]
+                # Full-name self-continuation (e.g. "Shaggy Rogers, no quiero verte" after "llamarme Shaggy pero")
+                is_full_name_start = (
+                    pos == 0
+                    and len(hits) >= 2
+                    and (pos + 1) in hits
+                    and not any(n in ("tu", "eres", "you", "your") for n in ws[pos + 2 : min(len(ws), pos + 4)])
+                )
+                if any(p in self_pre for p in prev2) or is_full_name_start:
+                    sc += side_sign * 4.5
+                elif any(p in diss_pre for p in prev2) or any(n in ("tu", "eres", "te", "you", "your") for n in nxt2):
+                    sc -= side_sign * 4.2
+                elif pos <= 2 and len(ws) >= 4 and (pos + 1) not in hits:
+                    # Sentence starting with opponent's single name ("Shaggy, ...") usually addresses opponent
+                    sc -= side_sign * 2.2
+        cues[i] = float(np.clip(sc, -8.0, 8.0))
+    return cues
+
+
+def _refine_rap_battle_by_lines(
+    blocks: list,
+    voc_st: np.ndarray,
+    synced_lyrics: list,
+    voc_mfcc: np.ndarray,
+    voc_cent: np.ndarray,
+    some_voc: list,
+    v_rms: np.ndarray,
+    i_rms: np.ndarray,
+    v_p85: float,
+    i_p85: float,
+    step_s: float,
+    dur_s: float,
+    song_title: str = "",
+):
+    """
+    Precision Line-by-Line Hybrid CAM++ + Acoustic + Linguistic 1v1 Rap Battle Diarizer (v7):
+    - Priority 1: Explicit `[Character]` / `Character:` headers in pasted lyrics -> 100% deterministic turns!
+    - Priority 2: Direct line-level CAM++ + acoustic clustering (ZERO sliding-window bleed across cuts!).
+    - Same-Actor 1v1 Rescue (`cam_sim_1v1 > 0.78`, e.g. Kronno voicing both Shaggy & Goku!):
+      Fuses linguistic self-vs-addressee cues ("yo soy Shaggy" vs "escucha Shaggy" / "como Goku")
+      with acoustic/CAM++ Viterbi so even identical-voice 1v1 battles separate cleanly!
+    - Player-First Guest Rule: 100% of 3rd/4th/5th+ guest characters & outros -> 'bf' (Player!).
+    - Preserves all silence / disco / strobe / duet (chorus) spans untouched!
+    Returns refined `blocks` or `None` if synced lyrics do not cover enough vocal lines.
+    """
+    if not synced_lyrics or len(synced_lyrics) < 12:
+        return None
+
+    # Collect valid non-empty lyric lines inside vocal opp/bf regions (never touching silence/disco/duet!)
+    opp_bf_spans = []
+    i_b = 0
+    while i_b < len(blocks):
+        if blocks[i_b]["type"] in ("opp", "bf"):
+            j_b = i_b
+            while j_b < len(blocks) and blocks[j_b]["type"] in ("opp", "bf"):
+                j_b += 1
+            opp_bf_spans.append((float(blocks[i_b]["t0"]), float(blocks[j_b - 1]["t1"])))
+            i_b = j_b
+        else:
+            i_b += 1
+
+    if not opp_bf_spans:
+        return None
+
+    def in_opp_bf(t_mid: float) -> bool:
+        for a, b in opp_bf_spans:
+            if a - 0.15 <= t_mid <= b + 0.15:
+                return True
+        return False
+
+    utts = []
+    for l in synced_lyrics:
+        a = max(0.0, float(l.get("t0", 0.0)))
+        b = min(dur_s, float(l.get("t1", 0.0)))
+        txt = str(l.get("text") or l.get("txt") or "").strip()
+        if b > a + 0.15 and in_opp_bf(0.5 * (a + b)):
+            utts.append({"t0": a, "t1": b, "text": txt, "speaker": str(l.get("speaker") or "").strip()})
+
+    if len(utts) < 12:
+        return None
+
+    N = len(utts)
+    line_sides = None
+
+    # PRIORITY 1: Explicit user/imported [Character] speaker tags (100% deterministic for same-voice 1v1!)
+    tagged_n = sum(1 for u in utts if u["speaker"] and not u["speaker"].startswith("__"))
+    if tagged_n >= max(6, int(N * 0.30)):
+        sp_durs = {}
+        for u in utts:
+            sp = u["speaker"]
+            if sp and not sp.startswith("__"):
+                sp_durs[sp] = sp_durs.get(sp, 0.0) + (u["t1"] - u["t0"])
+        if len(sp_durs) >= 2:
+            ranked_sp = sorted(sp_durs.keys(), key=lambda k: sp_durs[k], reverse=True)
+            # Longest/main fighter -> BF (Player!), 2nd main fighter -> Rival (opp), ALL 3rd+ guests -> BF (Player!)
+            bf_sp = ranked_sp[0]
+            opp_sp = ranked_sp[1]
+            # Respect explicit 'boyfriend'/'bf' or 'rival'/'dad' names if user typed them
+            for sp in ranked_sp:
+                if sp in ("bf", "boyfriend", "jugador", "player"):
+                    bf_sp = sp
+                elif sp in ("opp", "rival", "dad", "enemigo"):
+                    opp_sp = sp
+            if bf_sp == opp_sp:
+                opp_sp = ranked_sp[1] if ranked_sp[0] == bf_sp else ranked_sp[0]
+            line_sides = []
+            for u in utts:
+                sp = u["speaker"]
+                if sp == "__chorus__":
+                    line_sides.append("duet")
+                elif sp == "__intro__":
+                    line_sides.append("opp")
+                elif sp == "__outro__":
+                    line_sides.append("bf")
+                elif sp == opp_sp:
+                    line_sides.append("opp")
+                else:
+                    line_sides.append("bf")
+
+    if line_sides is None:
+        # Pad ultra-short lines (<1.05s) to 1.1s centered ONLY for CAM++ embedding extraction
+        pad_blks = []
+        for u in utts:
+            d = u["t1"] - u["t0"]
+            if d < 1.05:
+                mid = 0.5 * (u["t0"] + u["t1"])
+                pad_blks.append({"t0": max(0.0, mid - 0.55), "t1": min(dur_s, mid + 0.55)})
+            else:
+                pad_blks.append({"t0": u["t0"], "t1": u["t1"]})
+
+        embs = extract_block_embeddings(voc_st, pad_blks, sr=SR)
+        if len(embs) < 10:
+            return None
+
+        fps = ANA_SR / 512.0
+        n_fr = voc_mfcc.shape[1]
+        raw_ac = {}
+        for idx, u in enumerate(utts):
+            fa = max(0, min(n_fr - 1, int(u["t0"] * fps)))
+            fb = min(n_fr, max(fa + 1, int(u["t1"] * fps)))
+            mf = np.mean(voc_mfcc[1:11, fa:fb], axis=1)
+            cm = float(np.mean(voc_cent[fa:fb]))
+            cs = float(np.std(voc_cent[fa:fb]))
+            ns = [float(n["midi"]) for n in some_voc if u["t0"] <= n["t0"] < u["t1"]]
+            pm = float(np.median(ns)) if ns else 58.0
+            pi = float(np.percentile(ns, 75) - np.percentile(ns, 25)) if len(ns) >= 3 else 4.0
+            raw_ac[idx] = np.concatenate([[pm, pi, cm / 500.0, cs / 500.0], mf]).astype(np.float32)
+
+        M_ac = np.stack([raw_ac[i] for i in range(N)], axis=0)
+        mu_ac = np.mean(M_ac, axis=0)
+        sd_ac = np.std(M_ac, axis=0) + 1e-5
+        w_ac = np.array([1.7, 0.7, 1.3, 0.5, 1.1, 1.1, 1.0, 0.9, 0.9, 0.8, 0.8, 0.7, 0.7, 0.6], dtype=np.float32)
+
+        H_list = []
+        valid_idxs = []
+        for i in range(N):
+            ce = embs.get(i)
+            z = ((raw_ac[i] - mu_ac) / sd_ac) * w_ac
+            cv = (z / (np.linalg.norm(z) + 1e-8)).astype(np.float32)
+            if ce is not None:
+                hv = np.concatenate([ce * 0.74, cv * 0.67]).astype(np.float32)
+                hv /= (np.linalg.norm(hv) + 1e-8)
+                H_list.append(hv)
+                valid_idxs.append(i)
+            else:
+                H_list.append(None)
+
+        anc_idxs = [i for i in valid_idxs if (utts[i]["t1"] - utts[i]["t0"]) >= 1.6]
+        if len(anc_idxs) < 8:
+            anc_idxs = valid_idxs
+        if len(anc_idxs) < 6:
+            return None
+
+        E_anc = np.stack([H_list[i] for i in anc_idxs], axis=0)
+        best_k, best_sil, best_lbl = 2, -1.0, None
+        for k_try in (2, 3, 4, 5):
+            if len(anc_idxs) < k_try * 4:
+                break
+            try:
+                wk = AgglomerativeClustering(n_clusters=k_try, linkage="ward").fit(E_anc)
+                lk = wk.labels_
+                if min(int(np.sum(lk == c)) for c in range(k_try)) < 4:
+                    continue
+                sil = float(silhouette_score(E_anc, lk, metric="cosine"))
+                if sil > best_sil + (0.005 if k_try > 2 else -9.0):
+                    best_k, best_sil, best_lbl = k_try, sil, lk
+            except Exception:
+                break
+
+        if best_lbl is None:
+            return None
+
+        mus = []
+        for c in range(best_k):
+            m = np.mean(E_anc[best_lbl == c], axis=0)
+            m /= (np.linalg.norm(m) + 1e-8)
+            mus.append(m)
+        M_mu = np.stack(mus, axis=0)
+
+        sims = np.zeros((N, best_k), dtype=np.float32)
+        for i in range(N):
+            if H_list[i] is not None:
+                sims[i] = M_mu @ H_list[i]
+
+        scaled = (sims - np.max(sims, axis=1, keepdims=True)) * 13.0
+        ex = np.exp(np.clip(scaled, -30.0, 0.0))
+        probs = ex / (np.sum(ex, axis=1, keepdims=True) + 1e-12)
+        probs = np.clip(probs, 0.01, 0.99)
+        probs /= np.sum(probs, axis=1, keepdims=True)
+        log_em = np.log(probs)
+
+        def _run_viterbi(same_actor: bool) -> list:
+            dp = np.zeros((N, best_k), dtype=np.float64)
+            back = np.zeros((N, best_k), dtype=np.int32)
+            dp[0] = log_em[0]
+            for i in range(1, N):
+                ti = utts[i]["text"]
+                tp = utts[i - 1]["text"]
+                is_d = ti.startswith("—") or ti.startswith("- ") or tp.startswith("—")
+                gi = utts[i]["t0"] - utts[i - 1]["t1"]
+                if same_actor:
+                    pen = 0.60 if is_d else (1.50 if gi >= 1.2 else 3.80)
+                else:
+                    pen = 0.25 if (is_d or gi >= 0.85) else 1.65
+                for s in range(best_k):
+                    sc = dp[i - 1] - pen
+                    sc[s] = dp[i - 1, s]
+                    bp = int(np.argmax(sc))
+                    dp[i, s] = sc[bp] + log_em[i, s]
+                    back[i, s] = bp
+            p = [0] * N
+            p[-1] = int(np.argmax(dp[-1]))
+            for i in range(N - 2, -1, -1):
+                p[i] = int(back[i + 1, p[i + 1]])
+            return p
+
+        path = _run_viterbi(same_actor=False)
+
+        # Identify top-2 main opponent clusters in main battle body (8%..80% of vocal span)
+        t_span = max(1.0, utts[-1]["t1"] - utts[0]["t0"])
+        b_lo = utts[0]["t0"] + 0.08 * t_span
+        b_hi = utts[0]["t0"] + 0.80 * t_span
+        cl_body = {c: 0.0 for c in range(best_k)}
+        cl_max_run = {c: 0.0 for c in range(best_k)}
+        rc, rt0, rt1 = path[0], utts[0]["t0"], utts[0]["t1"]
+        for i in range(1, N):
+            if path[i] == rc:
+                rt1 = utts[i]["t1"]
+            else:
+                cl_max_run[rc] = max(cl_max_run[rc], rt1 - rt0)
+                rc, rt0, rt1 = path[i], utts[i]["t0"], utts[i]["t1"]
+        cl_max_run[rc] = max(cl_max_run[rc], rt1 - rt0)
+        for i in range(N):
+            cl_body[path[i]] += max(0.0, min(utts[i]["t1"], b_hi) - max(utts[i]["t0"], b_lo))
+
+        ranked = sorted(range(best_k), key=lambda c: cl_body[c], reverse=True)
+        if len(ranked) < 2 or cl_body[ranked[1]] < 4.0:
+            return None
+        c_a, c_b = ranked[0], ranked[1]
+        p_a = float(np.median([raw_ac[i][0] for i in range(N) if path[i] == c_a])) if any(path[i] == c_a for i in range(N)) else 60.0
+        p_b = float(np.median([raw_ac[i][0] for i in range(N) if path[i] == c_b])) if any(path[i] == c_b for i in range(N)) else 60.0
+        opp_cl = c_a if p_a <= p_b else c_b
+        bf_cl = c_b if opp_cl == c_a else c_a
+
+        # Check pure CAM++ similarity between main opp & bf!
+        cam_o = mus[opp_cl][:192]
+        cam_b = mus[bf_cl][:192]
+        cam_sim_1v1 = float(np.dot(cam_o / (np.linalg.norm(cam_o) + 1e-8), cam_b / (np.linalg.norm(cam_b) + 1e-8)))
+
+        # SAME-ACTOR 1v1 LINGUISTIC RESCUE (e.g. Shaggy Rogers vs Goku voiced by Kronno!):
+        # When CAM++ says same human voice actor (>0.78), fuse title fighter cues ("yo soy Shaggy" vs
+        # "escucha Shaggy" / "como Goku") to lock EVERY single fighter switch cleanly!
+        ling_cues = _score_linguistic_fighter_cues(utts, song_title) if (cam_sim_1v1 > 0.78 and song_title) else np.zeros(N, dtype=np.float32)
+        has_pos_cue = bool(np.any(ling_cues >= 2.5))
+        has_neg_cue = bool(np.any(ling_cues <= -2.5))
+
+        if cam_sim_1v1 > 0.78 and has_pos_cue and has_neg_cue:
+            # 2-state Fighter-A (0) vs Fighter-B (1) Viterbi driven primarily by linguistic cues
+            # (for same-actor 1v1 battles like Shaggy vs Goku where CAM++ cos > 0.90, beat/reverb
+            # acoustic drift must NEVER override a confirmed fighter verse mid-way!).
+            dp2 = np.zeros((N, 2), dtype=np.float64)
+            bk2 = np.zeros((N, 2), dtype=np.int32)
+            corr_c0 = float(np.sum(ling_cues * (sims[:, opp_cl] - sims[:, bf_cl])))
+            ac_sign = 1.0 if corr_c0 >= 0 else -1.0
+            for i in range(N):
+                ac_bias = ac_sign * float(sims[i, opp_cl] - sims[i, bf_cl]) * 0.15
+                em_a = float(ling_cues[i]) + ac_bias
+                em_b = -float(ling_cues[i]) - ac_bias
+                if i == 0:
+                    dp2[0, 0], dp2[0, 1] = em_a, em_b
+                else:
+                    gi = utts[i]["t0"] - utts[i - 1]["t1"]
+                    pen2 = 0.80 if abs(ling_cues[i]) >= 2.5 else (3.5 if gi >= 1.5 else 8.0)
+                    for s, em_s in ((0, em_a), (1, em_b)):
+                        c_stay = dp2[i - 1, s]
+                        c_sw = dp2[i - 1, 1 - s] - pen2
+                        if c_stay >= c_sw:
+                            dp2[i, s] = c_stay + em_s
+                            bk2[i, s] = s
+                        else:
+                            dp2[i, s] = c_sw + em_s
+                            bk2[i, s] = 1 - s
+            p2 = [0] * N
+            p2[-1] = 0 if dp2[-1, 0] >= dp2[-1, 1] else 1
+            for i in range(N - 2, -1, -1):
+                p2[i] = int(bk2[i + 1, p2[i + 1]])
+
+            # Assign whichever fighter has MORE total singing time -> BF (Player!), other -> Rival (opp),
+            # and trailing outro (>88% of song after a pause) -> 100% BF (Player!)
+            dur_0 = sum(utts[i]["t1"] - utts[i]["t0"] for i in range(N) if p2[i] == 0 and utts[i]["t0"] < dur_s * 0.88)
+            dur_1 = sum(utts[i]["t1"] - utts[i]["t0"] for i in range(N) if p2[i] == 1 and utts[i]["t0"] < dur_s * 0.88)
+            bf_fighter = 1 if dur_1 >= dur_0 else 0
+            line_sides = []
+            for i in range(N):
+                if utts[i]["t0"] >= dur_s * 0.89 and (i == 0 or utts[i]["t0"] - utts[i - 1]["t1"] >= 2.0 or (line_sides and line_sides[-1] == "bf")):
+                    line_sides.append("bf")
+                else:
+                    line_sides.append("bf" if p2[i] == bf_fighter else "opp")
+        else:
+            if cam_sim_1v1 > 0.80:
+                path = _run_viterbi(same_actor=True)
+            mu_opp = mus[opp_cl]
+            mu_bf = mus[bf_cl]
+            line_sides = []
+            for i in range(N):
+                c = path[i]
+                txt = utts[i]["text"]
+                is_dial_line = txt.startswith("—") or txt.startswith("- ")
+                is_short_dial_cl = (c not in (opp_cl, bf_cl)) and (cl_max_run[c] < 13.0) and (utts[i]["t0"] < utts[0]["t0"] + 0.82 * t_span)
+                if (is_dial_line or is_short_dial_cl) and H_list[i] is not None:
+                    so = float(np.dot(H_list[i], mu_opp))
+                    sb = float(np.dot(H_list[i], mu_bf))
+                    line_sides.append("opp" if so > sb else "bf")
+                elif c == opp_cl:
+                    line_sides.append("opp")
+                else:
+                    # Main Player (bf_cl) + 100% of 3rd/4th/5th+ Guest Voices & Outros -> 'bf' (Player)!
+                    line_sides.append("bf")
+
+    def span_intensity(t0_s: float, t1_s: float, fallback_i: int) -> int:
+        n_g = len(v_rms)
+        ka = max(0, min(n_g - 1, int(t0_s / step_s)))
+        kb = max(ka + 1, min(n_g, int(np.ceil(t1_s / step_s))))
+        ev = float(np.mean(v_rms[ka:kb])) / (v_p85 + 1e-5)
+        ei = float(np.mean(i_rms[ka:kb])) / (i_p85 + 1e-5)
+        sc = 0.55 * ev + 0.45 * ei
+        if sc >= 0.92 and ei >= 0.52:
+            return 3
+        if sc >= 0.72:
+            return 2
+        if sc >= 0.45:
+            return 1
+        return fallback_i
+
+    # Rebuild blocks: preserve silence/disco/strobe/duet untouched; replace opp/bf spans using exact line turns!
+    out_blocks = []
+    i_b = 0
+    while i_b < len(blocks):
+        if blocks[i_b]["type"] not in ("opp", "bf"):
+            out_blocks.append(blocks[i_b])
+            i_b += 1
+            continue
+        j_b = i_b
+        while j_b < len(blocks) and blocks[j_b]["type"] in ("opp", "bf"):
+            j_b += 1
+
+        span_t0 = float(blocks[i_b]["t0"])
+        span_t1 = float(blocks[j_b - 1]["t1"])
+        fb_i = int(blocks[i_b].get("intensity", 2))
+
+        in_lines = [
+            (utts[idx]["t0"], utts[idx]["t1"], line_sides[idx])
+            for idx in range(N)
+            if span_t0 - 0.15 <= 0.5 * (utts[idx]["t0"] + utts[idx]["t1"]) <= span_t1 + 0.15
+        ]
+        if not in_lines:
+            out_blocks.extend(blocks[i_b:j_b])
+            i_b = j_b
+            continue
+
+        # Preserve any large uncovered leading region (e.g. intro speech before LRCLIB starts)
+        first_lt0 = in_lines[0][0]
+        if first_lt0 - span_t0 >= 4.0:
+            for orig_b in blocks[i_b:j_b]:
+                if float(orig_b["t0"]) < first_lt0 - 0.2:
+                    out_blocks.append({
+                        "t0": round(float(orig_b["t0"]), 2),
+                        "t1": round(min(float(orig_b["t1"]), first_lt0), 2),
+                        "type": orig_b["type"],
+                        "intensity": int(orig_b.get("intensity", fb_i)),
+                    })
+            cur_span_start = first_lt0
+        else:
+            cur_span_start = span_t0
+
+        # Merge consecutive same-side lines cleanly at the exact inter-line midpoint!
+        turns = []
+        for idx_l, (lt0, lt1, sd) in enumerate(in_lines):
+            seg_t0 = cur_span_start if idx_l == 0 else 0.5 * (in_lines[idx_l - 1][1] + lt0)
+            seg_t1 = span_t1 if idx_l == len(in_lines) - 1 else 0.5 * (lt1 + in_lines[idx_l + 1][0])
+            seg_t0 = max(cur_span_start, min(span_t1, seg_t0))
+            seg_t1 = max(seg_t0, min(span_t1, seg_t1))
+            if turns and turns[-1]["side"] == sd:
+                turns[-1]["t1"] = seg_t1
+            else:
+                turns.append({"t0": seg_t0, "t1": seg_t1, "side": sd})
+
+        for tr in turns:
+            t0_r, t1_r = round(tr["t0"], 2), round(tr["t1"], 2)
+            if t1_r > t0_r + 0.12:
+                out_blocks.append({
+                    "t0": t0_r,
+                    "t1": t1_r,
+                    "type": tr["side"],
+                    "intensity": span_intensity(t0_r, t1_r, fb_i),
+                })
+
+        i_b = j_b
+
+    return out_blocks
+
+
+def _refine_rap_battle_turns(
+    blocks: list,
+    sl_times: np.ndarray,
+    sl_embs: np.ndarray,
+    stage1_models: dict,
+    norm_stats,
+    mfcc_grid: np.ndarray,
+    cent_grid: np.ndarray,
+    some_voc: list,
+    words: list,
+    v_rms: np.ndarray,
+    i_rms: np.ndarray,
+    v_p85: float,
+    i_p85: float,
+    step_s: float,
+    win_s: float = 1.8,
+):
+    """
+    Stage-2 Fine-Grained 1v1 Rap Battle Turn Refiner (0.50s Hybrid CAM++ + Acoustic Viterbi):
+    Using Stage-1's clean macro speaker prototypes (206-dim CAM++ + acoustic voice character),
+    re-scores every 0.50s sliding window inside opp/bf vocal spans so rapid 1.8s-2.5s back-and-forth
+    dialogue exchanges and 4s-7s rap ping-pong verses switch on the EXACT syllable between speakers!
+    Preserves all silence/disco/strobe/duet spans untouched, and locks 3rd/4th guest voices cleanly.
+    """
+    if not stage1_models or not stage1_models.get("canMicroRefine"):
+        return blocks
+    if len(sl_times) < 6 or len(sl_embs) != len(sl_times):
+        return blocks
+
+    mus = stage1_models.get("mus") or []
+    cl_sides = stage1_models.get("clSides") or []
+    cl_max_runs = stage1_models.get("clMaxRuns") or [30.0] * len(mus)
+    cl_body_durs = stage1_models.get("clBodyDurs") or [30.0] * len(mus)
+    if len(mus) < 2 or len(mus) != len(cl_sides):
+        return blocks
+
+    # Filter to active opp/bf speaker prototypes; when K>=3, exclude minor spoken-skit / outro clusters
+    # (low main-battle body duration compared to the primary rapper on the same side) so short 2-second
+    # spoken dialogues score directly against Main Opp vs Main BF instead of a mixed dialogue cluster!
+    all_opp_bf = [
+        (m, sd, mr, bd)
+        for m, sd, mr, bd in zip(mus, cl_sides, cl_max_runs, cl_body_durs)
+        if sd in ("opp", "bf")
+    ]
+    max_bd_by_side = {
+        "opp": max((bd for _, sd, _, bd in all_opp_bf if sd == "opp"), default=0.0),
+        "bf": max((bd for _, sd, _, bd in all_opp_bf if sd == "bf"), default=0.0),
+    }
+    kept = []
+    for m, sd, mr, bd in all_opp_bf:
+        side_max = max_bd_by_side[sd]
+        is_minor_skit = (
+            len(all_opp_bf) >= 3
+            and side_max >= 24.0
+            and (bd < side_max * 0.28 or (mr < 16.0 and bd < 18.0))
+        )
+        if not is_minor_skit:
+            kept.append((m, sd))
+    if any(sd == "opp" for _, sd in kept) and any(sd == "bf" for _, sd in kept):
+        act_mus = [m for m, _ in kept]
+        act_sides = [sd for _, sd in kept]
+    else:
+        act_mus = [m for m, _, _, _ in all_opp_bf]
+        act_sides = [sd for _, sd, _, _ in all_opp_bf]
+    if len(act_mus) < 2 or ("opp" not in act_sides) or ("bf" not in act_sides):
+        return blocks
+
+    M_mu = np.stack(act_mus, axis=0)  # (K_act, D)
+    K_act = M_mu.shape[0]
+    D_proto = M_mu.shape[1]
+    use_hybrid = (D_proto > 192 and norm_stats is not None)
+
+    # Build fine word-pause / punctuation boundary candidates for razor-sharp speaker cut snapping
+    snap_cands = []
+    for i in range(len(words) - 1):
+        g = float(words[i + 1]["t0"] - words[i]["t1"])
+        wt = str(words[i].get("word", "")).strip()
+        punc = 1.0 if (wt.endswith(".") or wt.endswith("?") or wt.endswith("!")) else (0.35 if wt.endswith(",") else 0.0)
+        if g >= 0.05 or punc > 0.0:
+            mid = 0.5 * (float(words[i]["t1"]) + float(words[i + 1]["t0"]))
+            snap_cands.append((mid, min(1.5, g) * 3.2 + punc * 0.85))
+    if not snap_cands and some_voc:
+        for i in range(len(some_voc) - 1):
+            g = float(some_voc[i + 1]["t0"] - some_voc[i]["t1"])
+            if g >= 0.08:
+                mid = 0.5 * (float(some_voc[i]["t1"]) + float(some_voc[i + 1]["t0"]))
+                snap_cands.append((mid, min(1.5, g) * 2.5))
+
+    def snap_exact_cut(t_raw: float, lo_b: float, hi_b: float) -> float:
+        w_lo = max(lo_b, t_raw - 0.85)
+        w_hi = min(hi_b, t_raw + 0.85)
+        loc = [c for c in snap_cands if w_lo <= c[0] <= w_hi]
+        if loc:
+            return max(loc, key=lambda x: x[1] - abs(x[0] - t_raw) * 1.15)[0]
+        return float(np.clip(t_raw, lo_b, hi_b))
+
+    def span_intensity(t0_s: float, t1_s: float, fallback_i: int) -> int:
+        n_g = len(v_rms)
+        ka = max(0, min(n_g - 1, int(t0_s / step_s)))
+        kb = max(ka + 1, min(n_g, int(np.ceil(t1_s / step_s))))
+        ev = float(np.mean(v_rms[ka:kb])) / (v_p85 + 1e-5)
+        ei = float(np.mean(i_rms[ka:kb])) / (i_p85 + 1e-5)
+        c = 0.55 * ev + 0.45 * ei
+        if c >= 0.92 and ei >= 0.52:
+            return 3
+        if c >= 0.72:
+            return 2
+        if c >= 0.45:
+            return 1
+        return fallback_i
+
+    # Group consecutive opp/bf blocks into contiguous battle spans (never crossing silence/disco/duet!)
+    out_blocks = []
+    i_b = 0
+    half_w = win_s * 0.5
+    while i_b < len(blocks):
+        if blocks[i_b]["type"] not in ("opp", "bf"):
+            out_blocks.append(blocks[i_b])
+            i_b += 1
+            continue
+        j_b = i_b
+        while j_b < len(blocks) and blocks[j_b]["type"] in ("opp", "bf"):
+            j_b += 1
+
+        span_t0 = float(blocks[i_b]["t0"])
+        span_t1 = float(blocks[j_b - 1]["t1"])
+        span_fallback_i = int(blocks[i_b].get("intensity", 2))
+
+        if span_t1 - span_t0 < 3.6:
+            out_blocks.extend(blocks[i_b:j_b])
+            i_b = j_b
+            continue
+
+        idxs = np.where((sl_times >= span_t0 + 0.20) & (sl_times <= span_t1 - 0.20))[0]
+        if len(idxs) < 4:
+            out_blocks.extend(blocks[i_b:j_b])
+            i_b = j_b
+            continue
+
+        # Project each 0.50s sliding window into Stage-1's exact 206-dim hybrid feature space!
+        H_rows = []
+        valid_t = []
+        for idx_s in idxs:
+            ts = float(sl_times[idx_s])
+            ce = sl_embs[idx_s]
+            if use_hybrid:
+                cv = _compute_window_char_vec(
+                    max(span_t0, ts - half_w), min(span_t1, ts + half_w),
+                    step_s, mfcc_grid, cent_grid, some_voc, norm_stats,
+                )
+                if cv is not None:
+                    hv = np.concatenate([ce * 0.72, cv * 0.69]).astype(np.float32)
+                    hv /= (np.linalg.norm(hv) + 1e-8)
+                else:
+                    hv = np.concatenate([ce * 0.72, np.zeros(D_proto - 192, dtype=np.float32)]).astype(np.float32)
+                    hv /= (np.linalg.norm(hv) + 1e-8)
+            else:
+                hv = ce
+            H_rows.append(hv)
+            valid_t.append(ts)
+
+        H = np.stack(H_rows, axis=0)  # (N_f, D_proto)
+        N_f = H.shape[0]
+        sims = H @ M_mu.T  # (N_f, K_act)
+
+        # Calibrated softmax emissions + CONSTANT-penalty K-state Viterbi (independent of K!)
+        scaled = (sims - np.max(sims, axis=1, keepdims=True)) * 13.5
+        ex = np.exp(np.clip(scaled, -30.0, 0.0))
+        probs = ex / (np.sum(ex, axis=1, keepdims=True) + 1e-12)
+        probs = np.clip(probs, 0.015, 0.985)
+        probs /= np.sum(probs, axis=1, keepdims=True)
+        log_em = np.log(probs)
+
+        # Measure pure CAM++ biometric separation between main opp & bf prototypes:
+        # - Distinct voices (cam_pair_sim <= 0.80, e.g. Slender vs Jeff): tight 1.75 penalty catches 2s dialogues!
+        # - Same voice actor doing both roles (cam_pair_sim > 0.80, e.g. Jeff vs Jason = 0.92): higher penalty
+        #   prevents mid-verse pitch dips from causing false flips while still snapping exact verse boundaries!
+        opp_cam_v = np.mean([m[:192] for m, sd in zip(act_mus, act_sides) if sd == "opp"], axis=0)
+        bf_cam_v = np.mean([m[:192] for m, sd in zip(act_mus, act_sides) if sd == "bf"], axis=0)
+        cam_pair_sim = float(
+            np.dot(
+                opp_cam_v / (np.linalg.norm(opp_cam_v) + 1e-8),
+                bf_cam_v / (np.linalg.norm(bf_cam_v) + 1e-8),
+            )
+        )
+        same_actor_voice = (cam_pair_sim > 0.80)
+        sw_pen = 4.20 if same_actor_voice else 1.75
+        min_hard_dur = 5.50 if same_actor_voice else 1.40
+        min_soft_dur = 8.00 if same_actor_voice else 2.15
+
+        dp = np.zeros((N_f, K_act), dtype=np.float64)
+        back = np.zeros((N_f, K_act), dtype=np.int32)
+        dp[0] = log_em[0]
+        for k_f in range(1, N_f):
+            dt_f = valid_t[k_f] - valid_t[k_f - 1]
+            pen = (0.75 if same_actor_voice else 0.35) if dt_f >= 1.25 else sw_pen
+            for s in range(K_act):
+                sc = dp[k_f - 1] - pen
+                sc[s] = dp[k_f - 1, s]
+                bp = int(np.argmax(sc))
+                dp[k_f, s] = sc[bp] + log_em[k_f, s]
+                back[k_f, s] = bp
+
+        path = [0] * N_f
+        path[-1] = int(np.argmax(dp[-1]))
+        for k_f in range(N_f - 2, -1, -1):
+            path[k_f] = int(back[k_f + 1, path[k_f + 1]])
+
+        # Group contiguous frames by FNF side ('opp' vs 'bf')
+        opp_cls = [c for c, sd in enumerate(act_sides) if sd == "opp"]
+        bf_cls = [c for c, sd in enumerate(act_sides) if sd == "bf"]
+        frame_sides = [act_sides[c] for c in path]
+        frame_margin = []
+        for k_f in range(N_f):
+            s_o = float(np.max(sims[k_f, opp_cls]))
+            s_b = float(np.max(sims[k_f, bf_cls]))
+            frame_margin.append(abs(s_o - s_b))
+
+        turns = []
+        for k_f in range(N_f):
+            sd = frame_sides[k_f]
+            if turns and turns[-1]["side"] == sd:
+                turns[-1]["k1"] = k_f
+                turns[-1]["margins"].append(frame_margin[k_f])
+            else:
+                turns.append({"k0": k_f, "k1": k_f, "side": sd, "margins": [frame_margin[k_f]]})
+
+        # Compute tentative snapped cut timestamps
+        for idx_t in range(len(turns)):
+            turns[idx_t]["t0"] = span_t0 if idx_t == 0 else 0.5 * (valid_t[turns[idx_t - 1]["k1"]] + valid_t[turns[idx_t]["k0"]])
+            turns[idx_t]["t1"] = span_t1 if idx_t == len(turns) - 1 else 0.5 * (valid_t[turns[idx_t]["k1"]] + valid_t[turns[idx_t + 1]["k0"]])
+
+        # Absorb ultra-brief or low-confidence mid-verse dips;
+        # preserve every genuine >=1.7s back-and-forth dialogue turn when voices are biometrically distinct!
+        changed = True
+        while changed and len(turns) >= 2:
+            changed = False
+            for idx_t, tr in enumerate(turns):
+                dur_tr = tr["t1"] - tr["t0"]
+                mean_m = float(np.mean(tr["margins"])) if tr["margins"] else 0.0
+                if dur_tr < min_hard_dur or (dur_tr < min_soft_dur and mean_m < 0.18):
+                    if idx_t == 0:
+                        turns[1]["t0"] = tr["t0"]
+                        turns[1]["k0"] = tr["k0"]
+                    elif idx_t == len(turns) - 1:
+                        turns[-2]["t1"] = tr["t1"]
+                        turns[-2]["k1"] = tr["k1"]
+                    else:
+                        turns[idx_t - 1]["t1"] = tr["t1"]
+                        turns[idx_t - 1]["k1"] = tr["k1"]
+                    turns.pop(idx_t)
+                    # Re-merge adjacent same-side turns after removal
+                    merged_t = []
+                    for mt in turns:
+                        if merged_t and merged_t[-1]["side"] == mt["side"]:
+                            merged_t[-1]["t1"] = mt["t1"]
+                            merged_t[-1]["k1"] = mt["k1"]
+                            merged_t[-1]["margins"].extend(mt["margins"])
+                        else:
+                            merged_t.append(mt)
+                    turns = merged_t
+                    changed = True
+                    break
+
+        # Snap every remaining speaker transition to the exact natural word/pause boundary!
+        for idx_t in range(len(turns) - 1):
+            raw_cut = turns[idx_t]["t1"]
+            lo_b = turns[idx_t]["t0"] + 0.90
+            hi_b = turns[idx_t + 1]["t1"] - 0.90
+            if hi_b > lo_b:
+                cut = round(snap_exact_cut(raw_cut, lo_b, hi_b), 2)
+                turns[idx_t]["t1"] = cut
+                turns[idx_t + 1]["t0"] = cut
+
+        for tr in turns:
+            t0_r = round(float(tr["t0"]), 2)
+            t1_r = round(float(tr["t1"]), 2)
+            if t1_r <= t0_r + 0.15:
+                continue
+            out_blocks.append({
+                "t0": t0_r,
+                "t1": t1_r,
+                "type": tr["side"],
+                "intensity": span_intensity(t0_r, t1_r, span_fallback_i),
+            })
+
+        i_b = j_b
+
+    return out_blocks
+
+
+def _viterbi_smooth_speakers(probs_opp: list, stay_prob: float = 0.82) -> list:
+    """
+    2-State HMM Viterbi smoother over vocal blocks so a single noisy adlib/scream
+    NEVER causes a brief false flicker to the other character mid-verse!
+    """
+    n = len(probs_opp)
+    if n <= 1:
+        return ["opp" if (probs_opp and probs_opp[0] >= 0.5) else "bf"] if n == 1 else []
+    stay_log = float(np.log(max(0.51, min(0.96, stay_prob))))
+    sw_log = float(np.log(max(0.04, 1.0 - stay_prob)))
+
+    dp = np.zeros((n, 2), dtype=np.float64)
+    back = np.zeros((n, 2), dtype=np.int32)
+    p0 = float(np.clip(probs_opp[0], 0.03, 0.97))
+    dp[0, 0] = np.log(p0)
+    dp[0, 1] = np.log(1.0 - p0)
+
+    for i in range(1, n):
+        po = float(np.clip(probs_opp[i], 0.03, 0.97))
+        em = (np.log(po), np.log(1.0 - po))
+        for s in (0, 1):
+            c_stay = dp[i - 1, s] + stay_log
+            c_sw = dp[i - 1, 1 - s] + sw_log
+            if c_stay >= c_sw:
+                dp[i, s] = c_stay + em[s]
+                back[i, s] = s
+            else:
+                dp[i, s] = c_sw + em[s]
+                back[i, s] = 1 - s
+
+    path = [0] * n
+    path[-1] = 0 if dp[-1, 0] >= dp[-1, 1] else 1
+    for i in range(n - 2, -1, -1):
+        path[i] = int(back[i + 1, path[i + 1]])
+    return ["opp" if s == 0 else "bf" for s in path]
+
+
+def _viterbi_smooth_k_states(sims_mat: np.ndarray, stay_prob: float = 0.78) -> list:
+    """K-state HMM Viterbi smoother in speaker-cluster space (handles Intro/Chorus + Rapper A + Rapper B + Boss)."""
+    n, k = sims_mat.shape
+    if n == 0:
+        return []
+    if n == 1 or k <= 1:
+        return [int(np.argmax(sims_mat[i])) for i in range(n)]
+    stay_log = float(np.log(max(0.51, min(0.95, stay_prob))))
+    sw_log = float(np.log(max(0.01, (1.0 - stay_prob) / max(1, k - 1))))
+
+    # Calibrated softmax emissions from cosine similarities
+    scaled = (sims_mat - np.max(sims_mat, axis=1, keepdims=True)) * 11.0
+    ex = np.exp(np.clip(scaled, -30.0, 0.0))
+    probs = ex / (np.sum(ex, axis=1, keepdims=True) + 1e-12)
+    probs = np.clip(probs, 0.015, 0.985)
+    probs = probs / np.sum(probs, axis=1, keepdims=True)
+    log_em = np.log(probs)
+
+    dp = np.zeros((n, k), dtype=np.float64)
+    back = np.zeros((n, k), dtype=np.int32)
+    dp[0] = log_em[0]
+    for i in range(1, n):
+        for s in range(k):
+            scores = dp[i - 1] + sw_log
+            scores[s] = dp[i - 1, s] + stay_log
+            best_prev = int(np.argmax(scores))
+            dp[i, s] = scores[best_prev] + log_em[i, s]
+            back[i, s] = best_prev
+
+    path = [0] * n
+    path[-1] = int(np.argmax(dp[-1]))
+    for i in range(n - 2, -1, -1):
+        path[i] = int(back[i + 1, path[i + 1]])
+    return path
+
+
+def _diarize_neural_voices(
+    voc_st: np.ndarray,
+    voc_blocks: list,
+    v_p85: float,
+    some_voc: list,
+    voice_mode: str,
+    precomputed_embs: dict = None,
+    char_vecs: dict = None,
+    is_rap_battle: bool = False,
+):
+    """
+    True Biometric + Voice-Character Multi-Voice Diarization v6:
+    - Combines CAM++ 3D-Speaker ONNX (192-dim voiceprint) + Acoustic Voice Character (pitch/formants/timbre).
+    - In Rap Battle 1v1 mode (auto-detected on 'vs'/'Batalla de Rap' OR voice_mode='rap_battle'),
+      always separates Voice A (Rival) vs Voice B (Boyfriend) even when 1 YouTuber performs 2 character voices,
+      and applies HMM Viterbi smoothing with ZERO artificial mid-verse fairness flips!
     """
     default_out = {
         "detectedVoices": 1,
         "multiVoice": False,
         "labels": {},
+        "confidences": {},
         "mixScores": {},
         "silhouette": 0.0,
         "muSim": 1.0,
@@ -135,34 +1068,53 @@ def _diarize_neural_voices(voc_st: np.ndarray, voc_blocks: list, v_p85: float, s
         "simGap": 0.0,
         "pitchGap": 0.0,
         "neuralUsed": False,
+        "rapBattleMode": bool(is_rap_battle),
     }
-    if len(voc_blocks) < 4:
+    if len(voc_blocks) < 2:
         return default_out
 
     embs = precomputed_embs if precomputed_embs is not None else extract_block_embeddings(voc_st, voc_blocks, sr=SR)
-    if len(embs) < 4:
+    char_vecs = char_vecs or {}
+
+    # Build unified feature vectors per block: CAM++ biometric + (in rap battle / character voice) acoustic timbre!
+    feats_map = {}
+    for idx_b in range(len(voc_blocks)):
+        ce = embs.get(idx_b)
+        cv = char_vecs.get(idx_b)
+        if ce is not None and cv is not None and is_rap_battle:
+            vec = np.concatenate([ce * 0.72, cv * 0.69]).astype(np.float32)
+            vec /= (np.linalg.norm(vec) + 1e-8)
+            feats_map[idx_b] = vec
+        elif ce is not None:
+            feats_map[idx_b] = ce
+        elif cv is not None and is_rap_battle:
+            feats_map[idx_b] = cv
+
+    min_blocks_needed = 2 if is_rap_battle else 4
+    if len(feats_map) < min_blocks_needed:
         return default_out
 
-    # Filter out tiny/quiet outro speech blocks so a YouTube "suscríbete" outro never fakes Voice #2!
+    min_dur_act = 1.8 if is_rap_battle else 2.5
     active_idxs = [
-        i for i in sorted(embs.keys())
-        if (voc_blocks[i]["t1"] - voc_blocks[i]["t0"]) >= 2.5
-        and voc_blocks[i]["e_v"] >= v_p85 * 0.36
+        i for i in sorted(feats_map.keys())
+        if (voc_blocks[i]["t1"] - voc_blocks[i]["t0"]) >= min_dur_act
+        and voc_blocks[i]["e_v"] >= v_p85 * (0.28 if is_rap_battle else 0.36)
     ]
-    if len(active_idxs) < 4:
+    if len(active_idxs) < min_blocks_needed:
+        active_idxs = sorted(feats_map.keys())
+    if len(active_idxs) < min_blocks_needed:
         return default_out
 
     # Prefer solo-like anchor blocks (not peak polyphonic harmony) so duet choruses sit cleanly between muA & muB!
     poly_vals = [voc_blocks[i]["poly_v"] for i in active_idxs]
     poly_cut = max(0.38, float(np.percentile(poly_vals, 72)))
     anchor_idxs = [i for i in active_idxs if voc_blocks[i]["poly_v"] <= poly_cut]
-    if len(anchor_idxs) < max(5, int(len(active_idxs) * 0.55)):
+    if len(anchor_idxs) < max(min_blocks_needed, int(len(active_idxs) * 0.55)):
         anchor_idxs = list(active_idxs)
 
-    E = np.stack([embs[i] for i in anchor_idxs], axis=0)
+    E = np.stack([feats_map[i] for i in anchor_idxs], axis=0)
     sim_mat = E @ E.T
 
-    # Ward clustering on L2-normalized embeddings minimizes spherical cosine variance without single-outlier splits!
     ward2 = AgglomerativeClustering(n_clusters=2, linkage="ward").fit(E)
     lbl2 = ward2.labels_
     c0_cnt = int(np.sum(lbl2 == 0))
@@ -170,10 +1122,10 @@ def _diarize_neural_voices(voc_st: np.ndarray, voc_blocks: list, v_p85: float, s
     min_cnt = min(c0_cnt, c1_cnt)
     minor_ratio = min_cnt / float(len(anchor_idxs))
 
-    if min_cnt < 2:
-        return {**default_out, "neuralUsed": True}
+    if min_cnt < (1 if is_rap_battle else 2):
+        return {**default_out, "neuralUsed": bool(embs)}
 
-    sil2 = float(silhouette_score(E, lbl2, metric="cosine"))
+    sil2 = float(silhouette_score(E, lbl2, metric="cosine")) if (len(anchor_idxs) >= 3 and min_cnt >= 2) else 0.25
     mu0 = np.mean(E[lbl2 == 0], axis=0)
     mu0 /= (np.linalg.norm(mu0) + 1e-8)
     mu1 = np.mean(E[lbl2 == 1], axis=0)
@@ -185,7 +1137,6 @@ def _diarize_neural_voices(voc_st: np.ndarray, voc_blocks: list, v_p85: float, s
     in1 = float(np.mean(sim_mat[np.ix_(lbl2 == 1, lbl2 == 1)]))
     sim_gap = min(in0, in1) - xpair
 
-    # Median singing pitch of each voice cluster (for lower->opp, higher->bf ordering)
     def cluster_pitch(cl_id):
         ps = []
         for idx_a, cl in zip(anchor_idxs, lbl2):
@@ -200,34 +1151,40 @@ def _diarize_neural_voices(voc_st: np.ndarray, voc_blocks: list, v_p85: float, s
     p1 = cluster_pitch(1)
     pitch_gap = abs(p0 - p1)
 
-    # Calibrated on CAM++ 3D-Speaker across single-singer vs real multi-singer songs:
-    # Single singers have muSim >= 0.71 & xPair >= 0.50; distinct voices have muSim <= 0.69 & xPair <= 0.48 & simGap >= 0.12!
     if voice_mode == "solo":
         multi_voice = False
+    elif is_rap_battle or voice_mode == "rap_battle":
+        # Rap battles are ALWAYS 1v1 between 2 distinct characters/rappers!
+        multi_voice = (minor_ratio >= 0.12)
     elif voice_mode == "duet":
-        multi_voice = (minor_ratio >= 0.14 and mu_sim <= 0.78 and sil2 >= 0.15)
+        multi_voice = (minor_ratio >= 0.14 and mu_sim <= 0.80 and sil2 >= 0.14)
     else:
         multi_voice = (
             minor_ratio >= 0.15
             and (
-                (mu_sim <= 0.69 and xpair <= 0.48 and sim_gap >= 0.12 and sil2 >= 0.20)
-                or (mu_sim <= 0.58 and sil2 >= 0.18)
-                or (mu_sim <= 0.70 and pitch_gap >= 3.5 and sim_gap >= 0.12 and sil2 >= 0.20)
+                (mu_sim <= 0.70 and xpair <= 0.50 and sim_gap >= 0.11 and sil2 >= 0.19)
+                or (mu_sim <= 0.58 and sil2 >= 0.17)
+                or (mu_sim <= 0.72 and pitch_gap >= 3.2 and sim_gap >= 0.11 and sil2 >= 0.19)
             )
         )
 
     detected_voices = 1
+    best_k = 2
+    best_lbl = lbl2
+    best_mus = [mu0, mu1]
+    best_sil = sil2
+
     if multi_voice:
         detected_voices = 2
-        # Check for 3+ distinct human voices (e.g. trio / ensemble / group rap cypher!)
         for k_try in (3, 4):
-            if len(anchor_idxs) < k_try * 4:
+            min_per_cl = 2 if is_rap_battle else 3
+            if len(anchor_idxs) < k_try * (3 if is_rap_battle else 4):
                 break
             try:
                 wk = AgglomerativeClustering(n_clusters=k_try, linkage="ward").fit(E)
                 lk = wk.labels_
-                if min(int(np.sum(lk == c)) for c in range(k_try)) < 3:
-                    break
+                if min(int(np.sum(lk == c)) for c in range(k_try)) < min_per_cl:
+                    continue
                 silk = float(silhouette_score(E, lk, metric="cosine"))
                 mus = []
                 for c in range(k_try):
@@ -237,41 +1194,288 @@ def _diarize_neural_voices(voc_st: np.ndarray, voc_blocks: list, v_p85: float, s
                     float(np.dot(mus[a], mus[b]))
                     for a in range(k_try) for b in range(a + 1, k_try)
                 )
-                if silk >= max(0.28, sil2 + 0.05) and max_pair_mu <= 0.62:
+                if is_rap_battle:
+                    # In Rap Battles, upgrade to k=3 or k=4 whenever it genuinely separates Intro/Chorus/3rd rapper
+                    # from the two main opponents (higher silhouette OR rescues an edge-hijacked k=2 split)!
+                    if silk >= best_sil + 0.008 and max_pair_mu <= 0.62:
+                        detected_voices = k_try
+                        best_k = k_try
+                        best_lbl = lk
+                        best_mus = mus
+                        best_sil = silk
+                elif silk >= max(0.28, sil2 + 0.05) and max_pair_mu <= 0.62:
                     detected_voices = k_try
             except Exception:
                 break
 
-    # Assign earlier/lower voice -> "opp" (Rival), second voice -> "bf" (Boyfriend)
-    if pitch_gap >= 2.0:
+    block_order = list(range(len(voc_blocks)))
+    conf_map = {}
+    mix_scores = {}
+
+    if is_rap_battle and multi_voice and best_k >= 3:
+        # K-state HMM Viterbi directly in multi-speaker cluster space!
+        # Prevents Intro/Outro announcers or repeating Choruses from collapsing Rapper A & Rapper B together!
+        M_mu = np.stack(best_mus, axis=0)  # (K, D)
+        sims_mat = np.zeros((len(block_order), best_k), dtype=np.float32)
+        for pos, idx_b in enumerate(block_order):
+            e = feats_map.get(idx_b)
+            if e is None:
+                sims_mat[pos] = 0.0
+                conf_map[idx_b] = 0.0
+                mix_scores[idx_b] = -1.0
+            else:
+                sv = M_mu @ e
+                sims_mat[pos] = sv
+                top2 = np.sort(sv)[-2:]
+                conf_map[idx_b] = round(float(top2[-1] - top2[-2]), 3)
+                mix_scores[idx_b] = -1.0
+
+        cl_path = _viterbi_smooth_k_states(sims_mat, stay_prob=0.78)
+
+        # Analyze timeline footprint of each discovered speaker/voice cluster
+        t_start_song = float(voc_blocks[0]["t0"])
+        t_end_song = float(voc_blocks[-1]["t1"])
+        t_span_song = max(1.0, t_end_song - t_start_song)
+        body_lo = t_start_song + 0.14 * t_span_song
+        body_hi = t_start_song + 0.84 * t_span_song
+
+        cl_stats = {c: {"tot": 0.0, "body": 0.0, "poly": [], "first_t": 1e9, "runs": []} for c in range(best_k)}
+        # Build contiguous runs in cl_path
+        runs = []
+        for pos, c in enumerate(cl_path):
+            b = voc_blocks[block_order[pos]]
+            dur_b = max(0.0, float(b["t1"] - b["t0"]))
+            ov_body = max(0.0, min(float(b["t1"]), body_hi) - max(float(b["t0"]), body_lo))
+            st = cl_stats[c]
+            st["tot"] += dur_b
+            st["body"] += ov_body
+            st["poly"].append(float(b.get("poly_v", 0.0)))
+            if runs and runs[-1]["cl"] == c:
+                runs[-1]["t1"] = float(b["t1"])
+                runs[-1]["idxs"].append(block_order[pos])
+            else:
+                runs.append({"cl": c, "t0": float(b["t0"]), "t1": float(b["t1"]), "idxs": [block_order[pos]]})
+
+        for r in runs:
+            r_dur = r["t1"] - r["t0"]
+            if r_dur >= 4.0:
+                cl_stats[r["cl"]]["runs"].append(r)
+                if r["t0"] < cl_stats[r["cl"]]["first_t"]:
+                    cl_stats[r["cl"]]["first_t"] = r["t0"]
+
+        # 1) Identify edge-only clusters (Intro / Outro announcers like Sonic vs N. Foxy 0-29s & 197-235s,
+        #    or Slender vs Offenderman 172-227s outro)
+        edge_clusters = set()
+        for c, st in cl_stats.items():
+            edge_ratio = 1.0 - (st["body"] / max(0.1, st["tot"]))
+            if edge_ratio >= 0.78 and st["body"] < 14.0:
+                edge_clusters.add(c)
+            elif st["tot"] <= 14.0 and st["first_t"] >= t_start_song + 0.72 * t_span_song:
+                # Short late-song outro voice (e.g., 172-182s outro tag)
+                edge_clusters.add(c)
+        main_clusters = [c for c in range(best_k) if c not in edge_clusters and cl_stats[c]["tot"] >= 4.0]
+        if len(main_clusters) < 1:
+            edge_clusters = set()
+            main_clusters = [c for c in range(best_k) if cl_stats[c]["tot"] >= 4.0]
+
+        # 2) Detect repeating melodic/choral hook cluster WITHOUT ever stealing a main rapper's long verse!
+        #    A true repeating chorus has <= 26s per run and repeats >= 2 times; a main rap verse is longer!
+        chorus_cl = None
+        max_run_by_cl = {
+            c: (max((r["t1"] - r["t0"]) for r in cl_stats[c]["runs"]) if cl_stats[c]["runs"] else 0.0)
+            for c in main_clusters
+        }
+        if len(main_clusters) == 3:
+            # Top-2 longest body clusters are Rapper A and Rapper B — ONLY the 3rd (shortest) cluster can be a chorus!
+            ranked_body = sorted(main_clusters, key=lambda c: cl_stats[c]["body"], reverse=True)
+            c_third = ranked_body[2]
+            if len(cl_stats[c_third]["runs"]) >= 2 and max_run_by_cl[c_third] <= 26.0:
+                chorus_cl = c_third
+        elif len(main_clusters) == 2:
+            # 1-actor 2-character battle separated by a repeating chorus (e.g. Slender vs Offenderman:
+            # Chorus 2-22 -> Slenderman 22-76 -> Chorus 76-97 -> Offenderman 97-151 -> Chorus 151-172)
+            c_a, c_b = main_clusters[0], main_clusters[1]
+            ra = [r for r in cl_stats[c_a]["runs"] if (r["t1"] - r["t0"]) >= 28.0]
+            rb = [r for r in cl_stats[c_b]["runs"] if (r["t1"] - r["t0"]) >= 28.0]
+            if len(ra) >= 2 and len(rb) == 0 and len(cl_stats[c_b]["runs"]) >= 3 and max_run_by_cl[c_b] <= 26.0:
+                chorus_cl = c_b
+            elif len(rb) >= 2 and len(ra) == 0 and len(cl_stats[c_a]["runs"]) >= 3 and max_run_by_cl[c_a] <= 26.0:
+                chorus_cl = c_a
+
+        rapper_clusters = [c for c in main_clusters if c != chorus_cl]
+        # Rank main rappers by main-battle body duration:
+        # Top-2 are the main 1v1 opponents (1st -> opp, 2nd -> bf); ALL 3rd/4th+ guest voices -> 100% 'bf' (Player)!
+        rapper_by_body = sorted(rapper_clusters, key=lambda c: cl_stats[c]["body"], reverse=True)
+        cl_to_side = {}
+        if len(rapper_by_body) >= 2:
+            top2_r = sorted(rapper_by_body[:2], key=lambda c: cl_stats[c]["first_t"])
+            cl_to_side[top2_r[0]] = "opp"
+            cl_to_side[top2_r[1]] = "bf"
+            for c_guest in rapper_by_body[2:]:
+                cl_to_side[c_guest] = "bf"
+        elif len(rapper_by_body) == 1:
+            cl_to_side[rapper_by_body[0]] = "opp"
+
+        label_map = {}
+        solo_actor_toggle = 0
+        last_side = None
+        for r in runs:
+            c = r["cl"]
+            r_dur = r["t1"] - r["t0"]
+            if c in edge_clusters:
+                # Short opening intro announcer -> opp; outro/late guest -> 100% 'bf' (Player)!
+                side = "opp" if (r["t0"] < t_start_song + 0.25 * t_span_song and r_dur <= 18.0) else "bf"
+            elif c == chorus_cl:
+                # Opening chorus at t<6s -> opp (sets the mood), repeating mid/late choruses -> duet!
+                side = "opp" if (r["t0"] < t_start_song + 6.0 and r["t1"] < t_start_song + 30.0) else "duet"
+            elif len(rapper_clusters) == 1 and chorus_cl is not None:
+                # 1-actor rap battle (e.g. Kronno rapping both Slenderman Verse 1 & Offenderman Verse 2 separated by Chorus!)
+                side = "opp" if (solo_actor_toggle % 2 == 0) else "bf"
+                if r_dur >= 14.0:
+                    solo_actor_toggle += 1
+            else:
+                side = cl_to_side.get(c, "bf")
+
+            if side in ("opp", "bf") and r_dur >= 4.0:
+                last_side = side
+            for idx_b in r["idxs"]:
+                label_map[idx_b] = side
+
+        can_micro = (len(rapper_clusters) >= 2)
+        cl_sides_arr = []
+        cl_max_runs = []
+        cl_body_durs = []
+        for c in range(best_k):
+            mr = max((r["t1"] - r["t0"] for r in cl_stats[c]["runs"]), default=0.0)
+            cl_max_runs.append(round(mr, 2))
+            cl_body_durs.append(round(float(cl_stats[c]["body"]), 2))
+            if c == chorus_cl:
+                cl_sides_arr.append("duet")
+            elif c in edge_clusters:
+                cl_sides_arr.append("edge")
+            else:
+                cl_sides_arr.append(cl_to_side.get(c, "opp"))
+
+        return {
+            "detectedVoices": detected_voices,
+            "multiVoice": True,
+            "labels": label_map,
+            "confidences": conf_map,
+            "mixScores": mix_scores,
+            "silhouette": round(best_sil, 3),
+            "muSim": round(mu_sim, 3),
+            "xPair": round(xpair, 3),
+            "simGap": round(sim_gap, 3),
+            "pitchGap": round(pitch_gap, 2),
+            "neuralUsed": bool(embs),
+            "rapBattleMode": True,
+            "stage1Models": {
+                "mus": best_mus,
+                "clSides": cl_sides_arr,
+                "clMaxRuns": cl_max_runs,
+                "clBodyDurs": cl_body_durs,
+                "canMicroRefine": bool(can_micro),
+            },
+        }
+
+    # Standard 2-voice assignment: first rapper in Rap Battle (or deeper voice in pop) -> "opp", second -> "bf"
+    if is_rap_battle:
+        opp_cl = int(lbl2[0])
+    elif pitch_gap >= 2.0:
         opp_cl = 0 if p0 <= p1 else 1
     else:
         opp_cl = int(lbl2[0])
     mu_opp = mu0 if opp_cl == 0 else mu1
     mu_bf = mu1 if opp_cl == 0 else mu0
 
-    label_map = {}
-    mix_scores = {}
-    for idx_b, e in embs.items():
+    raw_probs_opp = []
+    for idx_b in block_order:
+        e = feats_map.get(idx_b)
+        if e is None:
+            raw_probs_opp.append(0.5)
+            conf_map[idx_b] = 0.0
+            mix_scores[idx_b] = -1.0
+            continue
         s_opp = float(np.dot(e, mu_opp))
         s_bf = float(np.dot(e, mu_bf))
-        label_map[idx_b] = "opp" if s_opp >= s_bf else "bf"
-        # Biometric simultaneous-duet signature:
-        # When BOTH singers sing together, embedding sits midway -> high similarity to BOTH mu_opp AND mu_bf!
+        margin = s_opp - s_bf
+        # Logistic probability calibrated on cosine margin
+        p_o = 1.0 / (1.0 + float(np.exp(-margin * 10.5)))
+        raw_probs_opp.append(p_o)
+        conf_map[idx_b] = round(abs(margin), 3)
         min_s = min(s_opp, s_bf)
         mix_scores[idx_b] = round(min_s - mu_sim, 3) if min_s >= 0.48 else -1.0
+
+    # Smooth speaker sequence via HMM Viterbi so individual words/breaths never flip mid-verse!
+    stay_p = 0.80 if is_rap_battle else 0.72
+    smoothed = _viterbi_smooth_speakers(raw_probs_opp, stay_prob=stay_p)
+    label_map = {idx_b: smoothed[pos] for pos, idx_b in enumerate(block_order)}
+
+    # Detect 1-actor rap battle separated by repeating chorus when k=2 (e.g. Slender vs Offenderman:
+    # Chorus 2-22 -> Slenderman 22-76 -> Chorus 76-97 -> Offenderman 97-151 -> Chorus 151-172).
+    # Require low pitchGap (<3.2, single voice actor) + long verses (>=38s) + opening chorus (>=14s at t<6s)
+    # so genuine 2-rapper battles with distinct voices (e.g. Jeff vs Jason, pitchGap=6.1) NEVER get mislabeled!
+    can_micro_2 = bool(is_rap_battle and multi_voice)
+    if is_rap_battle and multi_voice and pitch_gap < 3.2:
+        runs2 = []
+        for pos, sd in enumerate(smoothed):
+            b = voc_blocks[block_order[pos]]
+            if runs2 and runs2[-1]["sd"] == sd:
+                runs2[-1]["t1"] = float(b["t1"])
+                runs2[-1]["idxs"].append(block_order[pos])
+            else:
+                runs2.append({"sd": sd, "t0": float(b["t0"]), "t1": float(b["t1"]), "idxs": [block_order[pos]]})
+        t_song0 = float(voc_blocks[0]["t0"])
+        opp_runs = [r for r in runs2 if r["sd"] == "opp" and (r["t1"] - r["t0"]) >= 4.0]
+        bf_runs = [r for r in runs2 if r["sd"] == "bf" and (r["t1"] - r["t0"]) >= 4.0]
+        opp_long = [r for r in opp_runs if (r["t1"] - r["t0"]) >= 38.0]
+        bf_long = [r for r in bf_runs if (r["t1"] - r["t0"]) >= 38.0]
+        opp_max = max((r["t1"] - r["t0"] for r in opp_runs), default=0.0)
+        bf_max = max((r["t1"] - r["t0"] for r in bf_runs), default=0.0)
+        chorus_sd = None
+        if (
+            len(bf_long) >= 2 and len(opp_long) == 0 and len(opp_runs) >= 2 and opp_max <= 26.0
+            and opp_runs[0]["t0"] < t_song0 + 6.0 and (opp_runs[0]["t1"] - opp_runs[0]["t0"]) >= 14.0
+        ):
+            chorus_sd = "opp"
+        elif (
+            len(opp_long) >= 2 and len(bf_long) == 0 and len(bf_runs) >= 2 and bf_max <= 26.0
+            and bf_runs[0]["t0"] < t_song0 + 6.0 and (bf_runs[0]["t1"] - bf_runs[0]["t0"]) >= 14.0
+        ):
+            chorus_sd = "bf"
+        if chorus_sd is not None:
+            tog = 0
+            for r in runs2:
+                rd = r["t1"] - r["t0"]
+                if r["sd"] == chorus_sd:
+                    sd_new = "opp" if (r["t0"] < t_song0 + 6.0 and r["t1"] < t_song0 + 30.0) else "duet"
+                else:
+                    sd_new = "opp" if (tog % 2 == 0) else "bf"
+                    if rd >= 14.0:
+                        tog += 1
+                for idx_b in r["idxs"]:
+                    label_map[idx_b] = sd_new
+            can_micro_2 = False
 
     return {
         "detectedVoices": detected_voices,
         "multiVoice": bool(multi_voice),
         "labels": label_map,
+        "confidences": conf_map,
         "mixScores": mix_scores,
         "silhouette": round(sil2, 3),
         "muSim": round(mu_sim, 3),
         "xPair": round(xpair, 3),
         "simGap": round(sim_gap, 3),
         "pitchGap": round(pitch_gap, 2),
-        "neuralUsed": True,
+        "neuralUsed": bool(embs),
+        "rapBattleMode": bool(is_rap_battle),
+        "stage1Models": {
+            "mus": [mu_opp, mu_bf],
+            "clSides": ["opp", "bf"],
+            "clMaxRuns": [30.0, 30.0],
+            "canMicroRefine": can_micro_2,
+        },
     }
 
 
@@ -282,6 +1486,8 @@ def analyze_structure_v35(
     bpm: float,
     voice_mode: str = "auto",
     chart_source: str = "auto",
+    song_title: str = "",
+    synced_lyrics: list = None,
 ):
     """
     Full Musical Structure Intelligence v3.5:
@@ -308,7 +1514,7 @@ def analyze_structure_v35(
     voc_m = librosa.resample(voc_st.mean(axis=1), orig_sr=SR, target_sr=ANA_SR).astype(np.float32)
     inst_m = librosa.resample(inst_st.mean(axis=1), orig_sr=SR, target_sr=ANA_SR).astype(np.float32)
 
-    sos_voc = butter(4, [240, 4200], btype="bandpass", fs=ANA_SR, output="sos")
+    sos_voc = butter(4, [95, 4500], btype="bandpass", fs=ANA_SR, output="sos")
     sos_bass = butter(4, [38, 175], btype="bandpass", fs=ANA_SR, output="sos")
     voc_bp = sosfiltfilt(sos_voc, voc_m).astype(np.float32)
     inst_bass = sosfiltfilt(sos_bass, inst_m).astype(np.float32)
@@ -461,17 +1667,19 @@ def analyze_structure_v35(
                 vi_loc = float(np.median(vi_sl[act_v]))
                 if (
                     i_loc >= i_p85 * 0.62
-                    and v_loc <= v_lyr_med * 0.68
-                    and vi_loc <= vi_lyr_med * 0.48
-                    and vi_loc <= 0.56
+                    and v_loc <= v_lyr_med * 0.65
+                    and vi_loc <= vi_lyr_med * 0.45
+                    and vi_loc <= 0.50
+                    and (not has_refiner or (ref_v_grid[k] < 0.34 and ref_v_p85[k] < 0.84))
                 ):
                     edm_chop_bleed[k] = True
         synth_bleed = synth_bleed | edm_chop_bleed
 
-    voc_active = (v_rms >= max(0.015, v_p85 * 0.18)) & has_neural_voc & (~synth_bleed)
-    # Keep closing tight (0.75s) to preserve slow ballad phrasing without swallowing 3.5s+ drops!
-    voc_active = binary_closing(voc_active, structure=np.ones(3))
-    voc_active = binary_opening(voc_active, structure=np.ones(5))
+    soft_neural_voc = (ref_v_grid >= 0.42) & (v_rms >= 0.008) if has_refiner else np.zeros(n_grid, dtype=bool)
+    voc_active = ((v_rms >= max(0.012, v_p85 * 0.14)) & has_neural_voc | soft_neural_voc) & (~synth_bleed)
+    # Bridge 1.0s breath gaps without swallowing 2.5s+ instrumental drops, and preserve 0.75s+ spoken/sung lines!
+    voc_active = binary_closing(voc_active, structure=np.ones(4))
+    voc_active = binary_opening(voc_active, structure=np.ones(3))
 
     elec_prof = compute_electronic_profile(inst_m, voc_active, beats, bp_inst, dur_s)
 
@@ -659,6 +1867,8 @@ def analyze_structure_v35(
         duet_curve[k] = sc
     duet_curve = gaussian_filter1d(duet_curve, sigma=2.4)
 
+    is_rap_battle = (voice_mode == "rap_battle") or (voice_mode == "auto" and is_rap_battle_title(song_title))
+
     speaker_nov = np.zeros(n_grid, dtype=np.float32)
     win_sp = 8
     for k in range(win_sp, n_grid - win_sp):
@@ -671,11 +1881,47 @@ def analyze_structure_v35(
         c_jump = abs(float(np.mean(cent_grid[k:k + win_sp]) - np.mean(cent_grid[k - win_sp:k]))) / 1200.0
         speaker_nov[k] = cos_d * 2.0 + c_jump * 0.8
 
+    # Sliding-window CAM++ voiceprint change detection BEFORE block slicing!
+    # Pinpoints the exact second Rapper A stops and Rapper B begins so two voices NEVER blur in one chunk!
+    sl_times, sl_embs, cam_change = (np.array([], dtype=np.float32), np.zeros((0, 192), dtype=np.float32), np.zeros(n_grid, dtype=np.float32))
+    rap_win_s = 1.8 if is_rap_battle else 2.5
+    rap_hop_s = 0.50 if is_rap_battle else 1.0
+    if voice_mode != "solo":
+        sl_times, sl_embs, cam_change = extract_sliding_embeddings(
+            voc_st, voc_active, step_s=step_s, sr=SR,
+            win_s=rap_win_s,
+            hop_s=rap_hop_s,
+        )
+        if np.any(cam_change > 0):
+            speaker_nov = speaker_nov + gaussian_filter1d(cam_change, sigma=1.4) * 4.8
+
+    # Also build tighter vocal breath gaps (>=0.15s) for clean rap-verse transitions
+    rap_gaps = []
+    for i in range(len(ref_seq) - 1):
+        g = ref_seq[i + 1]["t0"] - ref_seq[i]["t1"]
+        if g >= 0.15:
+            rap_gaps.append((0.5 * (ref_seq[i]["t1"] + ref_seq[i + 1]["t0"]), g))
+
     bar_s = 4.0 * 60.0 / max(60.0, bpm)
     target_turn_s = float(np.clip(bar_s * 4.0, 5.2, 11.0))
     min_turn_s = float(np.clip(bar_s * 2.0, 3.0, 5.5))
 
+    def snap_rap_cut(raw_t: float, lo_bound: float, hi_bound: float) -> float:
+        """Snap a detected speaker change to the nearest natural breath gap or downbeat within +-1.25s."""
+        win_lo = max(lo_bound, raw_t - 1.25)
+        win_hi = min(hi_bound, raw_t + 1.25)
+        best_g = [g for g in rap_gaps if win_lo <= g[0] <= win_hi]
+        if best_g:
+            return max(best_g, key=lambda x: x[1] * 2.4 - abs(x[0] - raw_t) * 0.9)[0]
+        db_c = [d for d in downbeats if win_lo <= d <= win_hi]
+        if db_c:
+            return min(db_c, key=lambda d: abs(d - raw_t))
+        return raw_t
+
     blocks = []
+    nov_active = speaker_nov[voc_active]
+    rap_nov_thr = max(0.85, float(np.percentile(nov_active, 76))) if len(nov_active) else 1.2
+
     for idx_sp, (k0, k1, is_voc) in enumerate(merged_spans):
         t0 = k0 * step_s
         t1 = dur_s if idx_sp == len(merged_spans) - 1 else min(dur_s, k1 * step_s)
@@ -689,6 +1935,60 @@ def analyze_structure_v35(
                 if float(np.mean(v_rms[nk0:nk1])) >= v_p85 * 0.70 and float(np.mean(i_rms[nk0:nk1])) >= i_p85 * 0.62:
                     has_big_next = True
             blocks.extend(classify_pure_music_span(k0, k1, t0, t1, has_big_next, allow_hybrid_melody=(eff_source == "hybrid")))
+        elif is_rap_battle and (t1 - t0) >= 5.0:
+            # SPEAKER-CHANGE-DRIVEN RAP BATTLE SEGMENTATION:
+            # Cut ONLY at genuine speaker transitions (plus safety splits >14s for embedding purity),
+            # then cluster & merge consecutive same-speaker turns so 1 rapper owns their ENTIRE verse!
+            seg_nov = speaker_nov[k0:k1]
+            pks, _ = find_peaks(seg_nov, height=rap_nov_thr, prominence=0.22, distance=int(round(3.5 / step_s)))
+            cut_pts = [t0]
+            for pk in pks:
+                raw_t = (k0 + int(pk)) * step_s
+                if raw_t - cut_pts[-1] < 3.0 or (t1 - raw_t) < 2.8:
+                    continue
+                ct = snap_rap_cut(raw_t, cut_pts[-1] + 2.4, t1 - 2.4)
+                if ct - cut_pts[-1] >= 2.4 and (t1 - ct) >= 2.4:
+                    cut_pts.append(round(ct, 2))
+            cut_pts.append(t1)
+
+            # Subdivide any very long span (>15s) cleanly at its strongest internal speaker-change / breath
+            # so clustering can evaluate each sub-phrase cleanly (same-speaker pieces merge back below!)
+            final_cuts = [cut_pts[0]]
+            for nxt_c in cut_pts[1:]:
+                cur_c = final_cuts[-1]
+                while nxt_c - cur_c > 15.0:
+                    lo_s = cur_c + 5.5
+                    hi_s = min(nxt_c - 5.0, cur_c + 12.5)
+                    if hi_s <= lo_s:
+                        break
+                    kl, kh = int(lo_s / step_s), min(n_grid, int(hi_s / step_s))
+                    best_k = kl + int(np.argmax(speaker_nov[kl:kh])) if kh > kl else int((lo_s + hi_s) * 0.5 / step_s)
+                    mid_t = round(snap_rap_cut(best_k * step_s, lo_s, hi_s), 2)
+                    if mid_t <= cur_c + 3.0 or mid_t >= nxt_c - 3.0:
+                        break
+                    final_cuts.append(mid_t)
+                    cur_c = mid_t
+                final_cuts.append(round(nxt_c, 2))
+
+            for a_t, b_t in zip(final_cuts[:-1], final_cuts[1:]):
+                if b_t - a_t < 0.25:
+                    continue
+                ka = max(0, min(n_grid - 1, int(a_t / step_s)))
+                kb = max(ka + 1, min(n_grid, int(b_t / step_s)))
+                blocks.append({
+                    "t0": round(a_t, 2),
+                    "t1": round(min(dur_s, b_t), 2),
+                    "ka": ka,
+                    "kb": kb,
+                    "type": "vocal_pending",
+                    "e_v": float(np.mean(v_rms[ka:kb])),
+                    "e_i": float(np.mean(i_rms[ka:kb])),
+                    "w_v": float(np.mean(v_width[ka:kb])),
+                    "h_v": float(np.mean(v_harm[ka:kb])),
+                    "poly_v": float(np.mean(poly_curve[ka:kb])),
+                    "poly_p85": float(np.percentile(poly_curve[ka:kb], 85)) if kb > ka else 0.0,
+                    "duet_c": float(np.mean(duet_curve[ka:kb])),
+                })
         else:
             cur_t = t0
             while cur_t < t1 - 0.1:
@@ -707,9 +2007,9 @@ def analyze_structure_v35(
                             if lo_t <= gt <= hi_t:
                                 gk = min(n_grid - 1, max(0, int(gt / step_s)))
                                 db_dist = abs(_nearest_downbeat(gt, downbeats, 2.0) - gt)
-                                sp_bonus = float(speaker_nov[gk]) * 1.8
+                                sp_bonus = float(speaker_nov[gk]) * 2.2
                                 duet_jump = abs(float(duet_curve[min(n_grid - 1, gk + 4)] - duet_curve[max(0, gk - 4)])) * 1.4
-                                score = gdur * 2.2 + sp_bonus + duet_jump - abs(gt - ideal_t) * 0.22 - db_dist * 0.75
+                                score = gdur * 2.2 + sp_bonus + duet_jump - abs(gt - ideal_t) * 0.20 - db_dist * 0.70
                                 cands.append((score, gt))
                         if cands:
                             cands.sort(key=lambda x: -x[0])
@@ -741,16 +2041,14 @@ def analyze_structure_v35(
                 cur_t = nxt_t
 
     # =========================================================================
-    # 3B. BIOMETRIC NON-HUMAN DROP-ISLAND REJECTION (Kills dubstep/synth bleed islands inside drops!)
-    # Uses CAM++ voiceprints of confirmed lyric blocks (>=5 Whisper words) to verify whether any
-    # wordless island sandwiched inside or bordering a pure-music drop is a REAL human singer
-    # (like MJ falsetto: camSim ~ 0.67-0.86) vs Demucs dubstep/synth bleed (camSim ~ 0.30-0.44)!
+    # 3B. BIOMETRIC NON-HUMAN DROP-ISLAND REJECTION (ALL vocal songs INCLUDING Rap Battles!)
+    # Kills synth/dubstep/guitar/beat-outro ghost notes using CAM++ 3D-Speaker voiceprint
+    # similarity while preserving genuine wordless singing (cam_sim >= 0.48)!
     # =========================================================================
     raw_voc_idxs = [i for i, b in enumerate(blocks) if b["type"] == "vocal_pending"]
     raw_voc_blocks = [blocks[i] for i in raw_voc_idxs]
     all_embs = extract_block_embeddings(voc_st, raw_voc_blocks, sr=SR) if raw_voc_blocks else {}
 
-    # Build confirmed human-voice anchor bank from all blocks with >= 5 real Whisper words
     human_anchors = []
     block_word_cnt = {}
     for local_i, blk_i in enumerate(raw_voc_idxs):
@@ -759,74 +2057,97 @@ def analyze_structure_v35(
         block_word_cnt[blk_i] = wc
         if wc >= 5 and local_i in all_embs:
             human_anchors.append(all_embs[local_i])
+    if len(human_anchors) < 2:
+        for local_i, blk_i in enumerate(raw_voc_idxs):
+            if block_word_cnt.get(blk_i, 0) >= 3 and local_i in all_embs:
+                human_anchors.append(all_embs[local_i])
 
     if human_anchors:
-        H_mat = np.stack(human_anchors, axis=0)  # (N_anchors, 192), L2-normalized
-        # Baseline top-3 CAM++ similarity among confirmed lyric blocks
+        H_mat = np.stack(human_anchors, axis=0)
         lyr_sims = []
+        anchor_meds = []
         for a_i in range(len(human_anchors)):
             row = np.sort(H_mat @ human_anchors[a_i])
+            anchor_meds.append(float(np.median(row)))
             if len(row) >= 2:
                 lyr_sims.append(float(np.mean(row[max(0, len(row) - 4) : -1])))
         cam_lyr_med = float(np.median(lyr_sims)) if lyr_sims else 0.80
+        cam_anchor_med = float(np.median(anchor_meds)) if anchor_meds else 0.65
 
         rejected_any = False
         for local_i, blk_i in enumerate(raw_voc_idxs):
             b = blocks[blk_i]
-            dur_b = b["t1"] - b["t0"]
+            dur_b = max(0.25, b["t1"] - b["t0"])
             wc = block_word_cnt.get(blk_i, 0)
-            if wc >= 3:
-                continue
+            word_rate = wc / dur_b
             prev_drop = (blk_i > 0) and (blocks[blk_i - 1]["type"] in ("disco", "strobe", "silence"))
             next_drop = (blk_i + 1 < len(blocks)) and (blocks[blk_i + 1]["type"] in ("disco", "strobe", "silence"))
             sandwiched = prev_drop and next_drop
+            is_edge = (b["t0"] < 15.0) or (b["t1"] > dur_s - 28.0)
 
-            # Compare to TOP-3 nearest confirmed human lyric blocks (supports 1, 2, 3+ singers seamlessly!)
             if local_i in all_embs:
                 sims = np.sort(H_mat @ all_embs[local_i])
                 top_k = min(3, len(sims))
                 human_sim = float(np.mean(sims[-top_k:]))
+                med_sim = float(np.median(sims))
             else:
                 human_sim = 0.0
+                med_sim = 0.0
+            med_gap = cam_anchor_med - med_sim
 
             ka, kb = b["ka"], b["kb"]
             pv_mean = float(np.mean(ref_v_grid[ka:kb])) if (has_refiner and kb > ka) else 1.0
             vi_ratio = b["e_v"] / (b["e_i"] + 1e-4)
 
-            # Relative EDM vocal-chop block check (when a loud wordless synth-chop block loses >0.18 CAM++ human match!)
+            # High-confidence lyric blocks with matching human voiceprint are NEVER dropped
+            if wc >= 3 and word_rate >= 0.45 and med_gap < 0.14:
+                continue
+
+            # Genuine wordless human singing (e.g., Coldplay "Woo-hoo!" gap=0.05, MJ "Ooh!", I Can't Fix You outro gap=0.02)
+            # ONLY protected when MEDIAN CAM++ similarity matches the human singer (med_gap < 0.12)!
+            if has_refiner and pv_mean >= 0.42 and med_gap < 0.12 and med_sim >= 0.45:
+                continue
+
+            # Pure-music / synth / dubstep / guitar / beat-outro bleed:
+            # Median CAM++ similarity drops sharply below the singer's anchor median (med_gap >= 0.135)!
+            is_non_human_bleed = (
+                (word_rate < 0.25 and med_gap >= 0.135)
+                or (med_sim <= 0.36 and word_rate < 1.25 and pv_mean < 0.56)
+                or (is_edge and wc == 0 and med_gap >= 0.115)
+            )
+
             is_biometric_chop = (
                 wc == 0
                 and v_lyr_med > 0.0
                 and b["e_i"] >= i_p85 * 0.72
-                and b["e_v"] <= v_lyr_med * 0.76
-                and human_sim <= min(0.62, cam_lyr_med - 0.18)
-                and vi_ratio <= vi_lyr_med * 0.55
+                and b["e_v"] <= v_lyr_med * 0.74
+                and human_sim <= min(0.60, cam_lyr_med - 0.19)
+                and vi_ratio <= vi_lyr_med * 0.52
+                and pv_mean < 0.36
             )
 
             is_fake_island = (
-                is_biometric_chop
+                is_non_human_bleed
+                or is_biometric_chop
                 or (
                     sandwiched
                     and dur_b <= 6.5
                     and wc <= 1
                     and (
-                        human_sim < 0.56
-                        or (wc == 0 and human_sim <= min(0.62, cam_lyr_med - 0.18))
-                        or (pv_mean < 0.50 and vi_ratio < 0.30)
+                        human_sim < 0.54
+                        or (wc == 0 and human_sim <= min(0.60, cam_lyr_med - 0.19) and pv_mean < 0.38)
+                        or (pv_mean < 0.42 and vi_ratio < 0.28)
                     )
                 )
-                or ((prev_drop or next_drop) and dur_b <= 3.8 and wc == 0 and human_sim < 0.50 and vi_ratio < 0.28)
-                or (wc == 0 and human_sim < 0.43 and pv_mean < 0.46 and vi_ratio < 0.22)
+                or ((prev_drop or next_drop) and dur_b <= 3.8 and wc == 0 and human_sim < 0.48 and vi_ratio < 0.26 and pv_mean < 0.38)
+                or (wc == 0 and human_sim < 0.42 and pv_mean < 0.38 and vi_ratio < 0.20)
             )
             if is_fake_island:
                 b["type"] = "drop_reclassify"
                 rejected_any = True
 
-        # Leading drop-edge riser/scratch trimmer:
-        # If a vocal block right after a drop starts with a short wordless riser/scratch FX (<=1.25s)
-        # followed by a >=0.50s dead-voice valley (pv < 0.22) before real singing enters,
-        # advance t0 past that FIRST valley so the preceding drop absorbs the scratch FX cleanly!
         if has_refiner:
+            # Trim leading pure-music valleys after drops/silences
             for blk_i in range(1, len(blocks)):
                 b = blocks[blk_i]
                 prev_b = blocks[blk_i - 1]
@@ -835,8 +2156,7 @@ def analyze_structure_v35(
                 ka, kb = b["ka"], b["kb"]
                 if kb - ka < 8:
                     continue
-                # Only inspect a short prefix (first 1.5s = 6 bins) so real chorus lines never get trimmed!
-                scan_hi = min(kb - 3, ka + 6)
+                scan_hi = min(kb - 3, ka + 8)
                 valley_end = -1
                 for k_v in range(ka + 1, scan_hi):
                     if ref_v_grid[k_v] < 0.22 and ref_v_grid[k_v + 1] < 0.22:
@@ -858,8 +2178,31 @@ def analyze_structure_v35(
                     prev_b["t1"] = new_t0
                     rejected_any = True
 
+            # Trim trailing pure-music tails right before drops/silences
+            for blk_i in range(len(blocks) - 1):
+                b = blocks[blk_i]
+                next_b = blocks[blk_i + 1]
+                if b["type"] != "vocal_pending" or next_b["type"] not in ("disco", "strobe", "silence", "drop_reclassify"):
+                    continue
+                ka, kb = b["ka"], b["kb"]
+                if kb - ka < 8:
+                    continue
+                k_tail = kb - 1
+                while k_tail > ka + 4 and ref_v_grid[k_tail] < 0.24:
+                    k_tail -= 1
+                tail_dur = (kb - 1 - k_tail) * step_s
+                if tail_dur >= 1.25:
+                    new_t1 = round((k_tail + 1) * step_s, 2)
+                    w_post = sum(1 for w in words if new_t1 <= w["t0"] < b["t1"] + 0.05)
+                    if w_post == 0 and new_t1 > b["t0"] + 1.0:
+                        b["t1"] = new_t1
+                        b["kb"] = k_tail + 1
+                        b["e_v"] = float(np.mean(v_rms[ka : k_tail + 1]))
+                        b["e_i"] = float(np.mean(i_rms[ka : k_tail + 1]))
+                        next_b["t0"] = new_t1
+                        rejected_any = True
+
         if rejected_any:
-            # Merge any newly adjacent pure-music drops cleanly & re-run disco/strobe/silence classifier!
             rebuilt_blocks = []
             i_b = 0
             while i_b < len(blocks):
@@ -884,7 +2227,6 @@ def analyze_structure_v35(
                     rebuilt_blocks.append(blocks[i_b])
                     i_b += 1
             blocks = rebuilt_blocks
-            # Remap surviving precomputed CAM++ embeddings cleanly by object id (works even if t0 was trimmed!)
             old_emb_by_id = {id(blocks_b): all_embs[li] for li, blocks_b in enumerate(raw_voc_blocks) if li in all_embs}
             voc_blocks = [b for b in blocks if b["type"] == "vocal_pending"]
             surv_embs = {idx_v: old_emb_by_id[id(b)] for idx_v, b in enumerate(voc_blocks) if id(b) in old_emb_by_id}
@@ -896,8 +2238,9 @@ def analyze_structure_v35(
         surv_embs = all_embs
 
     diar_info = {
-        "detectedVoices": 1, "multiVoice": False, "labels": {}, "mixScores": {},
-        "silhouette": 0.0, "muSim": 1.0, "xPair": 1.0, "simGap": 0.0, "pitchGap": 0.0, "neuralUsed": False,
+        "detectedVoices": 1, "multiVoice": False, "labels": {}, "confidences": {}, "mixScores": {},
+        "silhouette": 0.0, "muSim": 1.0, "xPair": 1.0, "simGap": 0.0, "pitchGap": 0.0,
+        "neuralUsed": False, "rapBattleMode": bool(is_rap_battle),
     }
 
     if voc_blocks:
@@ -913,10 +2256,16 @@ def analyze_structure_v35(
             else:
                 b["intensity"] = 0
 
-        # 1) Run CAM++ 3D-Speaker Neural Voiceprint Diarization across ALL surviving vocal blocks!
-        diar_info = _diarize_neural_voices(voc_st, voc_blocks, v_p85, some_voc, voice_mode, precomputed_embs=surv_embs)
+        # Build acoustic character-voice vectors (separates 1-YouTuber character voices too!)
+        char_vecs, char_norm_stats = _build_acoustic_char_vectors(voc_blocks, mfcc_grid, cent_grid, some_voc)
 
-        # 2) Detect TRUE simultaneous DUETS (CAM++ Voiceprint Blend + Polyphonic Vocal Harmony + Chorus Energy!)
+        # 1) Run Hybrid CAM++ + Voice-Character Diarization with HMM Viterbi smoothing!
+        diar_info = _diarize_neural_voices(
+            voc_st, voc_blocks, v_p85, some_voc, voice_mode,
+            precomputed_embs=surv_embs, char_vecs=char_vecs, is_rap_battle=is_rap_battle,
+        )
+
+        # 2) Detect TRUE simultaneous DUETS (conservative in Rap Battle mode so solo verses NEVER get stolen!)
         poly_med = float(np.median([b["poly_v"] for b in voc_blocks]))
         dc_vals = np.array([b["duet_c"] for b in voc_blocks], dtype=np.float32)
         dc_q75 = float(np.percentile(dc_vals, 75)) if len(dc_vals) else 1.0
@@ -927,14 +2276,15 @@ def analyze_structure_v35(
                 if dur_b < 3.0 or b["e_v"] < v_p85 * 0.35:
                     continue
                 mix_sc = diar_info["mixScores"].get(idx_b, -1.0)
-                # Proof 1: CAM++ sees BOTH singers simultaneously (embedding sits midway between mu_opp & mu_bf!)
                 biometric_blend = diar_info["multiVoice"] and (mix_sc >= 0.05) and (b["poly_v"] >= max(0.28, poly_med * 0.95))
-                # Proof 2: Strong simultaneous non-octave vocal harmony (Basic Pitch polyphony!)
                 poly_strong = (b["poly_v"] >= max(0.36, poly_med * 1.45)) or (b["poly_v"] >= 0.52)
-                # Proof 3: Sharp polyphonic clash spike inside a mostly-solo rap battle (e.g. 2.2x song median!)
-                poly_clash = (b["poly_v"] >= max(0.26, poly_med * 2.1) and b["poly_p85"] >= 0.45 and b["e_v"] >= v_p85 * 0.65)
+                poly_clash = (b["poly_v"] >= max(0.28, poly_med * 2.2) and b["poly_p85"] >= 0.48 and b["e_v"] >= v_p85 * 0.65)
 
-                if voice_mode == "duet":
+                if is_rap_battle:
+                    # In 1v1 rap battles, ONLY mark simultaneous duet when BOTH voices truly overlap
+                    # (biometric_blend confirms both speakers match; never steal a single demonic pitch-shifted voice!).
+                    is_duet = bool(biometric_blend and b["poly_v"] >= 0.45)
+                elif voice_mode == "duet":
                     is_duet = biometric_blend or (b["intensity"] >= 3) or (b["intensity"] >= 2 and (poly_strong or b["duet_c"] >= dc_q75))
                 else:
                     if diar_info["multiVoice"]:
@@ -944,7 +2294,6 @@ def analyze_structure_v35(
                             or (b["intensity"] >= 3 and b["duet_c"] >= max(1.05, dc_q75))
                         )
                     else:
-                        # Single lead singer: trigger duet ONLY on unmistakable layered choir/chorus or clash!
                         is_duet = (
                             (b["intensity"] >= 3 and poly_strong)
                             or (b["poly_v"] >= 0.56 and b["intensity"] >= 2)
@@ -953,18 +2302,21 @@ def analyze_structure_v35(
                 if is_duet:
                     b["type"] = "duet"
 
-        # 3) Assign remaining solo blocks: by CAM++ speaker identity if 2+ voices, else clean Rival/BF turns!
+        # 3) Assign remaining solo blocks strictly by speaker identity (NO destructive 2-block mid-verse flip!)
         if diar_info["multiVoice"]:
             consec_owner = None
             consec_count = 0
+            confs = diar_info.get("confidences") or {}
             for idx_b, b in enumerate(voc_blocks):
                 if b["type"] != "vocal_pending":
                     consec_owner = None
                     consec_count = 0
                     continue
                 assigned = diar_info["labels"].get(idx_b, "opp")
-                # Fairness guard: allow up to 2 consecutive solo blocks per singer so neither player waits too long!
-                if assigned == consec_owner and consec_count >= 2:
+                conf = float(confs.get(idx_b, 0.0))
+                # In Rap Battle mode: 100% faithful to each rapper's voice (ZERO artificial mid-verse flip!).
+                # In general multi-voice pop: only gently balance after 4+ consecutive low-confidence blocks.
+                if (not is_rap_battle) and assigned == consec_owner and consec_count >= 4 and conf < 0.08:
                     assigned = "bf" if assigned == "opp" else "opp"
                     consec_count = 1
                 elif assigned == consec_owner:
@@ -974,16 +2326,81 @@ def analyze_structure_v35(
                 consec_owner = assigned
                 b["type"] = assigned
         else:
-            turn_toggle = 0
-            for b in voc_blocks:
+            # SMART PLAYER-FIRST CALL-AND-RESPONSE FOR SINGLE-VOICE SONGS (MJ, Coldplay, FNAF, Pop, etc.):
+            # - Rival ONLY takes brief setup/verse calls (<=14s, never high-intensity climaxes!)
+            # - Boyfriend (Player) ALWAYS owns ALL high-intensity choruses/climaxes (intensity >= 3)
+            #   and longer sections so the player plays ~68-75% and NEVER waits >14s!
+            opp_run_s = 0.0
+            bf_run_s = 0.0
+            for idx_v, b in enumerate(voc_blocks):
                 if b["type"] != "vocal_pending":
+                    opp_run_s = 0.0
+                    bf_run_s = 0.0
                     continue
-                b["type"] = "opp" if (turn_toggle % 2 == 0) else "bf"
-                turn_toggle += 1
+                bd = float(b["t1"] - b["t0"])
+                inten = int(b.get("intensity", 1))
+                # High-intensity climax/chorus OR overly long block OR Rival already took a turn -> BF (Player)!
+                if inten >= 3 or bd >= 13.5 or opp_run_s >= 7.5:
+                    b["type"] = "bf"
+                    opp_run_s = 0.0
+                    bf_run_s += bd
+                elif idx_v == 0 or bf_run_s >= 14.5:
+                    # Crisp Rival setup call before Boyfriend jumps in!
+                    b["type"] = "opp"
+                    opp_run_s += bd
+                    bf_run_s = 0.0
+                else:
+                    b["type"] = "bf"
+                    opp_run_s = 0.0
+                    bf_run_s += bd
 
         if not any(b["type"] in ("bf", "duet") for b in voc_blocks):
             voc_blocks[-1]["type"] = "bf"
 
+        # 4) Stage-2 Precision 1v1 Rap Battle Turn Refinement:
+        # First try direct line-by-line CAM++ + acoustic + linguistic diarization (ZERO sliding-window bleed,
+        # exact millisecond cuts, 100% of 3rd/4th guest voices -> Player 'bf'!),
+        # falling back to 0.50s sliding-window Hybrid Viterbi when no synced lyric lines exist!
+        if is_rap_battle and diar_info["multiVoice"] and diar_info.get("stage1Models"):
+            line_refined = None
+            if diar_info["stage1Models"].get("canMicroRefine") and synced_lyrics:
+                line_refined = _refine_rap_battle_by_lines(
+                    blocks,
+                    voc_st,
+                    synced_lyrics,
+                    voc_mfcc,
+                    voc_cent,
+                    some_voc,
+                    v_rms,
+                    i_rms,
+                    v_p85,
+                    i_p85,
+                    step_s=step_s,
+                    dur_s=dur_s,
+                    song_title=song_title,
+                )
+            if line_refined is not None:
+                blocks = line_refined
+            else:
+                blocks = _refine_rap_battle_turns(
+                    blocks,
+                    sl_times,
+                    sl_embs,
+                    diar_info["stage1Models"],
+                    char_norm_stats,
+                    mfcc_grid,
+                    cent_grid,
+                    some_voc,
+                    words,
+                    v_rms,
+                    i_rms,
+                    v_p85,
+                    i_p85,
+                    step_s=step_s,
+                    win_s=rap_win_s,
+                )
+
+    merge_types = ("silence", "disco", "strobe", "duet", "opp", "bf") if (is_rap_battle or diar_info["multiVoice"]) else ("silence", "disco", "strobe", "duet")
     clean = []
     for b in blocks:
         item = {
@@ -994,11 +2411,44 @@ def analyze_structure_v35(
         }
         if item["t1"] <= item["t0"] + 0.08:
             continue
-        if clean and clean[-1]["type"] == item["type"] and item["type"] in ("silence", "disco", "strobe", "duet"):
+        if clean and clean[-1]["type"] == item["type"] and item["type"] in merge_types:
             clean[-1]["t1"] = item["t1"]
             clean[-1]["intensity"] = max(clean[-1]["intensity"], item["intensity"])
         else:
             clean.append(item)
+
+    # 5) ANTI-BOREDOM PLAYER-ENGAGEMENT GUARD (ALL SONGS!):
+    # NEVER leave the player sitting passively for 1-2 minutes watching the Rival!
+    # - Solo / Pop songs: cap any continuous Rival solo at <= 18s (Boyfriend takes the rest!)
+    # - 1v1 Rap Battles: keep Rival's opening ~26s pure solo (respecting their voice), and if a Rival
+    #   monologue exceeds 40s (e.g. 64s Kronno monologue), turn the intense second half into 'duet'
+    #   (Rival still plays on left AND Boyfriend joins on right so the player stays in the action!).
+    if voice_mode != "opp_only":
+        max_opp_s = 40.0 if is_rap_battle else 18.0
+        opp_keep_s = 26.0 if is_rap_battle else 11.0
+        paced = []
+        for s in clean:
+            dur_sec = s["t1"] - s["t0"]
+            if s["type"] == "opp" and dur_sec > max_opp_s:
+                target_cut = s["t0"] + opp_keep_s
+                # Snap split cleanly to nearest phrase gap or downbeat within +-3.5s
+                best_cut = target_cut
+                cands_c = [g[0] for g in phrase_gaps if target_cut - 3.5 <= g[0] <= target_cut + 3.5]
+                if cands_c:
+                    best_cut = min(cands_c, key=lambda x: abs(x - target_cut))
+                else:
+                    best_cut = _nearest_downbeat(target_cut, downbeats, max_dist=3.0)
+                best_cut = round(max(s["t0"] + 8.0, min(s["t1"] - 8.0, best_cut)), 2)
+                paced.append({"t0": s["t0"], "t1": best_cut, "type": "opp", "intensity": s["intensity"]})
+                paced.append({
+                    "t0": best_cut,
+                    "t1": s["t1"],
+                    "type": "duet" if is_rap_battle else "bf",
+                    "intensity": max(2, s["intensity"]),
+                })
+            else:
+                paced.append(s)
+        clean = paced
 
     if not clean:
         clean = [{"t0": 0.0, "t1": round(dur_s, 2), "type": "bf", "intensity": 1}]
@@ -1012,13 +2462,13 @@ def analyze_structure_v35(
     duet_cnt = sum(1 for s in clean if s["type"] == "duet")
     disco_cnt = sum(1 for s in clean if s["type"] in ("disco", "strobe"))
 
-    # Report REAL detected distinct voices from CAM++ biometrics (never fake 2 voices just from a choir chorus!)
     det_voices = int(diar_info["detectedVoices"])
 
     summary = {
         **elec_prof,
         "detectedVoices": det_voices,
         "multiVoice": bool(diar_info["multiVoice"]),
+        "rapBattleMode": bool(is_rap_battle),
         "neuralUsed": bool(diar_info["neuralUsed"]),
         "voiceSilhouette": diar_info.get("silhouette", 0.0),
         "voiceMuSim": diar_info.get("muSim", 1.0),

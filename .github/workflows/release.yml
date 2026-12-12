@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag (e.g. v5.0.0)"
+        description: "Release tag (e.g. v7.0.0)"
         required: true
-        default: "v5.0.0"
+        default: "v7.0.0"
 
 permissions:
   contents: write
@@ -44,27 +44,26 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.meta.outputs.tag }}
-          name: "🎤 FNF MiMusica Studio ${{ steps.meta.outputs.tag }} (Easy → Nightmare + YouTube + Live Editor)"
+          name: "🎤 FNF MiMusica Studio ${{ steps.meta.outputs.tag }} (Editor Pro 8C + Playlists Spotify + TV-Head + IA v7)"
           draft: false
           prerelease: false
           generate_release_notes: true
           body: |
-            ## 🎤 FNF MiMusica Studio ${{ steps.meta.outputs.tag }} — Open-Source FNF Auto-Charter & Live Studio
+            ## 🎤 FNF MiMusica Studio ${{ steps.meta.outputs.tag }} — Open-Source FNF Auto-Charter, Pro Chart Editor & Spotify Playlists
 
             > **🎮 Compatible FNF Version:** Built and verified on **Friday Night Funkin' `v0.8.6` (Official V-Slice / Polymod API `0.8.0`)** · Chart `v2.0.0` · Metadata `v2.2.4`.
-            > *Clean 0-song release (no copyrighted audio or game binaries bundled — drop in your own copy of official FNF v0.8.6 and import any songs you want!)*
+            > **⚠️ Requisitos importantes:** Windows 10/11 64-bit · 8 GB RAM · ~4 GB libres para modelos IA locales · Copia oficial de FNF `v0.8.6` (0 canciones comerciales ni binarios incluidos).
 
-            ### ⚡ Quick Install (Windows 64-bit)
-            1. Download **`FNF-MiMusica-Studio-${{ steps.meta.outputs.tag }}-Windows.zip`** below and unzip it.
-            2. Download official **Friday Night Funkin' `v0.8.6` (Windows 64-bit)** from [FunkinCrew's official release](https://github.com/FunkinCrew/Funkin/releases) / [itch.io](https://ninja-muffin24.itch.io/funkin) and place it inside the `funkin-windows-64bit/` folder.
-            3. Double-click **`Abrir_FNF_Studio.bat`** (auto-installs FFmpeg, Python 3.12, `yt-dlp`, and AI deps on first run).
-            4. Paste **any YouTube URL** or drag an **MP3/WAV** — the Studio auto-creates `mods/MiMusica/` and generates **Easy, Normal, Hard, Erect, and Nightmare** automatically!
+            ### ⚡ Instalación Rápida (Windows 64-bit)
+            1. Descarga **`FNF-MiMusica-Studio-${{ steps.meta.outputs.tag }}-Windows.zip`** abajo y descomprímelo.
+            2. Descarga **Friday Night Funkin' `v0.8.6` oficial (Windows 64-bit)** desde [FunkinCrew GitHub](https://github.com/FunkinCrew/Funkin/releases) o [itch.io](https://ninja-muffin24.itch.io/funkin) y colócalo dentro de `funkin-windows-64bit/Funkin.exe`.
+            3. Haz doble clic en **`Abrir_FNF_Studio.bat`** (la primera vez autoinstala FFmpeg, Python 3.12, `yt-dlp` y las dependencias IA en 1 clic).
+            4. Pega **cualquier URL de YouTube** o arrastra un **MP3/WAV** — el Studio crea automáticamente `mods/MiMusica/` con todos los módulos in-game y genera **Easy, Normal, Hard, Erect y Nightmare**.
 
-            ### ✨ Highlights in ${{ steps.meta.outputs.tag }}
-            - **🔗 1-Click YouTube / SoundCloud Import:** Paste any URL -> auto-clean title/artist -> auto-download & generate all 5 difficulties.
-            - **🔥 All 5 Official Difficulties:** Native V-Slice `Easy`, `Normal`, `Hard`, `Erect`, and `Nightmare` charts + Erect audio stems for Freeplay.
-            - **🔴 Real-Time Tap-to-Chart Editor:** Press `R` and tap `D F J K` live to the music (hold = Hold note), sweep-erase with right-click drag, drag golden Hold tails, and boost difficulty in 1 click (`+Acordes`, `Dueto`, `Escaleras`).
-            - **🧠 AI Director (`🧠 Director`):** Give direct Spanish/English orders like *"Dueto de 1:10 a 1:45, sin notas en 0:50-1:05 con estrobo, más acordes"* and preview all 5 charts in `< 0.5s`.
-            - **🚫 100% Free & Offline CPU AI:** 6 local neural models + in-house trained `FNFChartRefinerNet` (`F1 = 0.935`) — zero paid APIs, zero GPU required.
+            ### ✨ Novedades en ${{ steps.meta.outputs.tag }}
+            - **🎹 Nuevo Editor Pro Vertical de 8 Carriles:** Cuadrícula vertical estilo FNF Chart Editor oficial con onda de voz detrás, letra sincronizada, Holds arrastrables (`Q`/`E`), selección por caja, `Ctrl+C/X/V`, `1–8` en cursor, metrónomo, sellos 4K y Mini-Highway en vivo.
+            - **♫ Nuevas Playlists tipo Spotify dentro de FNF:** Crea listas en Studio o al vuelo en Freeplay (`[P]` Playlists · `[Q]` Cola Rápida · `[F8]` Siguiente) y juega canción tras canción automáticamente.
+            - **🥊 Batallas 1v1 con misma voz + Patrones 4K Pro:** Separa turnos 1v1 incluso cuando un solo cantante interpreta a ambos personajes, elimina esperas de 1–2 min y genera escaleras, olas, crossovers DFJK, jumpstreams y Hold+Tap en Erect/Nightmare.
+            - **📺 TV-Head Rival + Portadas + Letras Exactas (URL / DP):** Video en tiempo real en Daddy Dearest, álbum oficial en Freeplay con paleta dinámica, cronómetro, cambio rápido de dificultad (`1–5`/`F1–F5`) y alineación exacta de letras sin borrar tu texto.
           files: |
             dist/FNF-MiMusica-Studio-*-Windows.zip

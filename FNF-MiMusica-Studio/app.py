@@ -31,7 +31,27 @@ from engine.mod_manager import (
     load_or_import_project,
 )
 from engine.pipeline import process_new_song, rebuild_project
-from engine.url_importer import probe_media_url, download_audio_from_url
+from engine.url_importer import (
+    probe_media_url,
+    download_audio_from_url,
+    download_video_for_tvhead,
+    transcode_video_for_tvhead,
+)
+from engine.banner_gen import generate_song_album_assets
+from engine.lyrics_fetcher import (
+    fetch_exact_lyrics,
+    fetch_lyrics_from_url,
+    parse_or_align_user_lyrics,
+    lines_to_lrc_text,
+)
+from engine.exporter import export_synced_lyrics_json, export_mod_package
+from engine.mod_manager import load_merged_chart
+from engine.playlist_manager import (
+    load_playlists,
+    upsert_playlist,
+    delete_playlist,
+    reorder_playlists,
+)
 
 JOBS = {}
 JOBS_LOCK = threading.Lock()
@@ -91,7 +111,7 @@ def start_process_job(src_path: str, title: str, artist: str, settings: dict):
     return job_id
 
 
-def start_url_process_job(url: str, title: str, artist: str, settings: dict, download_only: bool = False):
+def start_url_process_job(url: str, title: str, artist: str, settings: dict, download_only: bool = False, download_video: bool = True):
     job_id = uuid.uuid4().hex[:10]
     with JOBS_LOCK:
         JOBS[job_id] = {
@@ -110,11 +130,12 @@ def start_url_process_job(url: str, title: str, artist: str, settings: dict, dow
             def on_dl_prog(pct, msg):
                 update_job(job_id, percent=int(pct), stage=str(msg))
 
-            mp3_path, det_title, det_artist = download_audio_from_url(
+            mp3_path, det_title, det_artist, meta = download_audio_from_url(
                 url, preferred_title=title, progress_cb=on_dl_prog
             )
             final_title = (title or "").strip() or det_title
             final_artist = (artist or "").strip() or det_artist
+            thumb_url = (meta or {}).get("thumbnail") or ""
 
             if download_only:
                 update_job(
@@ -127,7 +148,6 @@ def start_url_process_job(url: str, title: str, artist: str, settings: dict, dow
                 return
 
             def on_ai_prog(pct, msg):
-                # Map AI pipeline 0..100 into 18..100 cleanly after download!
                 scaled = 18 + int(float(pct) * 0.82)
                 update_job(job_id, percent=min(99, scaled), stage=str(msg))
 
@@ -137,12 +157,15 @@ def start_url_process_job(url: str, title: str, artist: str, settings: dict, dow
                 artist=final_artist,
                 settings=settings,
                 progress_cb=on_ai_prog,
+                source_url=url,
+                thumb_url=thumb_url,
+                download_video=download_video,
             )
             update_job(
                 job_id,
                 status="done",
                 percent=100,
-                stage="¡Descargada e integrada en FNF (Easy → Nightmare)!",
+                stage="¡Descargada e integrada en FNF (Easy → Nightmare + Banner + Letra)!",
                 songId=proj["id"],
             )
         except Exception as exc:
@@ -153,6 +176,68 @@ def start_url_process_job(url: str, title: str, artist: str, settings: dict, dow
                 stage="Error importando desde URL",
                 error=str(exc),
             )
+
+    t = threading.Thread(target=worker, daemon=True)
+    t.start()
+    return job_id
+
+
+def start_video_attach_job(song_id: str, url: str):
+    job_id = uuid.uuid4().hex[:10]
+    with JOBS_LOCK:
+        JOBS[job_id] = {
+            "id": job_id,
+            "status": "running",
+            "percent": 5,
+            "stage": "Descargando video de YouTube para TV-Head Rival...",
+            "songId": song_id,
+            "error": None,
+            "createdAt": time.time(),
+            "updatedAt": time.time(),
+        }
+
+    def worker():
+        try:
+            proj_dir = os.path.join(PROJECTS_DIR, song_id)
+            proj_path = os.path.join(proj_dir, "project.json")
+            proj = json.load(open(proj_path, "r", encoding="utf-8"))
+            t0 = float(proj.get("trimStart", 0.0))
+            t1 = float(proj.get("trimEnd", proj.get("totalDuration", 0.0)))
+
+            def on_p(pct, msg):
+                update_job(job_id, percent=int(pct), stage=str(msg))
+
+            download_video_for_tvhead(url, song_id, trim_start=t0, trim_end=t1, progress_cb=on_p)
+            cfg = dict(proj.get("settings") or {})
+            cfg["tvHeadEnabled"] = True
+            proj["settings"] = cfg
+            proj["sourceUrl"] = url
+            proj["hasVideo"] = True
+            chart = load_merged_chart(song_id) or {"notes": {}, "events": []}
+            export_mod_package(
+                song_id,
+                proj.get("title", song_id),
+                proj.get("artist", "Mi Música"),
+                float(proj.get("bpm", 120.0)),
+                chart,
+                proj.get("sections") or [],
+                cfg,
+                fast_bursts=proj.get("fastBursts"),
+                synced_lyrics=proj.get("syncedLyrics"),
+                banner_cfg=proj.get("banner"),
+            )
+            with open(proj_path, "w", encoding="utf-8") as f:
+                json.dump(proj, f, indent=2, ensure_ascii=False)
+            update_job(
+                job_id,
+                status="done",
+                percent=100,
+                stage="¡Video TV-Head sincronizado e instalado en FNF!",
+                songId=song_id,
+            )
+        except Exception as exc:
+            traceback.print_exc()
+            update_job(job_id, status="error", stage="Error adjuntando video TV-Head", error=str(exc))
 
     t = threading.Thread(target=worker, daemon=True)
     t.start()
@@ -291,8 +376,13 @@ class StudioHandler(BaseHTTPRequestHandler):
                     "stages": STAGES,
                     "miMusica": list_mi_musica_files(),
                     "modSongs": list_mod_songs(),
+                    "playlists": load_playlists(),
                     "activeJobs": active,
                 })
+                return
+
+            if path == "/api/playlists":
+                self._send_json({"ok": True, "playlists": load_playlists(), "modSongs": list_mod_songs()})
                 return
 
             if path == "/api/mi-musica":
@@ -307,6 +397,17 @@ class StudioHandler(BaseHTTPRequestHandler):
                     self._send_error_json("Trabajo no encontrado", HTTPStatus.NOT_FOUND)
                 else:
                     self._send_json({"ok": True, "job": job})
+                return
+
+            if path.startswith("/api/projects/") and path.endswith("/banner"):
+                sid = path[len("/api/projects/"):-len("/banner")].strip("/")
+                if "/" in sid or ".." in sid:
+                    self.send_error(HTTPStatus.BAD_REQUEST)
+                    return
+                p1 = os.path.join(MOD_DIR, "images", "freeplay", "albumRoll", f"mm-{sid}.png")
+                p2 = os.path.join(PROJECTS_DIR, sid, "banner_preview.png")
+                fpath = p1 if os.path.isfile(p1) else p2
+                self._serve_file(fpath, content_type="image/png", allow_range=False)
                 return
 
             if path.startswith("/api/projects/"):
@@ -396,7 +497,8 @@ class StudioHandler(BaseHTTPRequestHandler):
                 artist = str(body.get("artist") or "").strip()
                 settings = body.get("settings") or {}
                 download_only = bool(body.get("downloadOnly", False))
-                jid = start_url_process_job(url, title, artist, settings, download_only=download_only)
+                download_video = bool(body.get("downloadVideo", True))
+                jid = start_url_process_job(url, title, artist, settings, download_only=download_only, download_video=download_video)
                 self._send_json({"ok": True, "jobId": jid})
                 return
 
@@ -440,6 +542,283 @@ class StudioHandler(BaseHTTPRequestHandler):
                 self._send_json({"ok": True, "project": proj})
                 return
 
+            if path.startswith("/api/projects/") and path.endswith("/banner/upload"):
+                sid = path[len("/api/projects/"):-len("/banner/upload")].strip("/")
+                if "/" in sid or ".." in sid:
+                    self._send_error_json("ID inválido")
+                    return
+                length = int(self.headers.get("Content-Length", "0") or "0")
+                if length <= 0 or length > 25 * 1024 * 1024:
+                    self._send_error_json("Imagen demasiado grande (máx 25 MB).")
+                    return
+                proj_dir = os.path.join(PROJECTS_DIR, sid)
+                proj_path = os.path.join(proj_dir, "project.json")
+                if not os.path.isfile(proj_path):
+                    self._send_error_json("Proyecto no encontrado", HTTPStatus.NOT_FOUND)
+                    return
+                raw_img = self.rfile.read(length)
+                tmp_in = os.path.join(proj_dir, "_banner_upload.bin")
+                with open(tmp_in, "wb") as f:
+                    f.write(raw_img)
+                from PIL import Image
+                im = Image.open(tmp_in).convert("RGBA")
+                im.save(os.path.join(proj_dir, "banner_source.png"), "PNG")
+                try:
+                    os.remove(tmp_in)
+                except OSError:
+                    pass
+                proj = json.load(open(proj_path, "r", encoding="utf-8"))
+                bcfg = dict(proj.get("banner") or {})
+                bcfg["customColors"] = False  # Re-extract dominant colors from uploaded image!
+                binfo = generate_song_album_assets(sid, proj.get("title", sid), proj.get("artist", "Mi Música"), banner_cfg=bcfg)
+                proj["banner"] = binfo
+                with open(proj_path, "w", encoding="utf-8") as f:
+                    json.dump(proj, f, indent=2, ensure_ascii=False)
+                self._send_json({"ok": True, "banner": binfo})
+                return
+
+            if path.startswith("/api/projects/") and path.endswith("/banner/update"):
+                sid = path[len("/api/projects/"):-len("/banner/update")].strip("/")
+                if "/" in sid or ".." in sid:
+                    self._send_error_json("ID inválido")
+                    return
+                body = self._read_json_body()
+                proj_dir = os.path.join(PROJECTS_DIR, sid)
+                proj_path = os.path.join(proj_dir, "project.json")
+                if not os.path.isfile(proj_path):
+                    self._send_error_json("Proyecto no encontrado", HTTPStatus.NOT_FOUND)
+                    return
+                proj = json.load(open(proj_path, "r", encoding="utf-8"))
+                bcfg = dict(proj.get("banner") or {})
+                bcfg.update({
+                    "title": str(body.get("title") or proj.get("title") or sid).strip(),
+                    "subtitle": str(body.get("subtitle") or proj.get("artist") or "MI MÚSICA").strip(),
+                    "primaryColor": body.get("primaryColor") or bcfg.get("primaryColor"),
+                    "secondaryColor": body.get("secondaryColor") or bcfg.get("secondaryColor"),
+                    "bgColor": body.get("bgColor") or bcfg.get("bgColor"),
+                    "customColors": bool(body.get("customColors", True)),
+                })
+                binfo = generate_song_album_assets(sid, proj.get("title", sid), proj.get("artist", "Mi Música"), banner_cfg=bcfg)
+                proj["banner"] = binfo
+                with open(proj_path, "w", encoding="utf-8") as f:
+                    json.dump(proj, f, indent=2, ensure_ascii=False)
+                self._send_json({"ok": True, "banner": binfo})
+                return
+
+            if path.startswith("/api/projects/") and path.endswith("/lyrics/fetch"):
+                sid = path[len("/api/projects/"):-len("/lyrics/fetch")].strip("/")
+                if "/" in sid or ".." in sid:
+                    self._send_error_json("ID inválido")
+                    return
+                body = self._read_json_body()
+                proj_dir = os.path.join(PROJECTS_DIR, sid)
+                proj_path = os.path.join(proj_dir, "project.json")
+                if not os.path.isfile(proj_path):
+                    self._send_error_json("Proyecto no encontrado", HTTPStatus.NOT_FOUND)
+                    return
+                proj = json.load(open(proj_path, "r", encoding="utf-8"))
+                q_title = str(body.get("title") or proj.get("rawTitle") or proj.get("title") or sid).strip()
+                q_artist = str(body.get("artist") or proj.get("artist") or "").strip()
+                # Load vocal env if cached for precision offset alignment!
+                voc_env = None
+                w_words = None
+                ref_npz = os.path.join(proj_dir, "refiner_v4.npz")
+                v3_meta = os.path.join(proj_dir, "neural_cache_v3.json")
+                if os.path.isfile(ref_npz):
+                    import numpy as np
+                    z4 = np.load(ref_npz)
+                    if "ref_p_voice" in z4:
+                        voc_env = z4["ref_p_voice"]
+                if os.path.isfile(v3_meta):
+                    w_words = (json.load(open(v3_meta, "r", encoding="utf-8")) or {}).get("whisper_words")
+                res = fetch_exact_lyrics(
+                    title=q_title,
+                    artist=q_artist,
+                    duration_s=float(proj.get("totalDuration", proj.get("duration", 180.0))),
+                    vocal_env_100=voc_env,
+                    whisper_words=w_words,
+                    trim_start=float(proj.get("trimStart", 0.0)),
+                    dur_s=float(proj.get("duration", 180.0)),
+                )
+                lines = res.get("lines") or []
+                if lines:
+                    proj["syncedLyrics"] = lines
+                    proj["lyricsSource"] = res.get("source", "lrclib_synced")
+                    proj["lrcText"] = res.get("lrcText") or lines_to_lrc_text(lines)
+                    export_synced_lyrics_json(sid, lines, proj.get("sections") or [])
+                    chart = load_merged_chart(sid)
+                    if chart:
+                        export_mod_package(
+                            sid, proj.get("title", sid), proj.get("artist", "Mi Música"),
+                            float(proj.get("bpm", 120.0)), chart, proj.get("sections") or [],
+                            proj.get("settings") or {}, fast_bursts=proj.get("fastBursts"),
+                            synced_lyrics=lines, banner_cfg=proj.get("banner"),
+                        )
+                    with open(proj_path, "w", encoding="utf-8") as f:
+                        json.dump(proj, f, indent=2, ensure_ascii=False)
+                self._send_json({"ok": True, **res})
+                return
+
+            if path.startswith("/api/projects/") and (path.endswith("/lyrics/save") or path.endswith("/lyrics/import-url")):
+                is_url_import = path.endswith("/lyrics/import-url")
+                suffix = "/lyrics/import-url" if is_url_import else "/lyrics/save"
+                sid = path[len("/api/projects/"):-len(suffix)].strip("/")
+                if "/" in sid or ".." in sid:
+                    self._send_error_json("ID inválido")
+                    return
+                body = self._read_json_body()
+                proj_dir = os.path.join(PROJECTS_DIR, sid)
+                proj_path = os.path.join(proj_dir, "project.json")
+                if not os.path.isfile(proj_path):
+                    self._send_error_json("Proyecto no encontrado", HTTPStatus.NOT_FOUND)
+                    return
+                proj = json.load(open(proj_path, "r", encoding="utf-8"))
+                if is_url_import:
+                    url = str(body.get("url") or "").strip()
+                    raw_txt = fetch_lyrics_from_url(url)
+                    force_realign = True
+                else:
+                    raw_txt = str(body.get("lrcText") or "")
+                    force_realign = bool(body.get("forceRealign", False))
+
+                voc_env = None
+                w_words = None
+                ref_npz = os.path.join(proj_dir, "refiner_v4.npz")
+                v3_meta = os.path.join(proj_dir, "neural_cache_v3.json")
+                if os.path.isfile(ref_npz):
+                    import numpy as np
+                    z4 = np.load(ref_npz)
+                    if "ref_p_voice" in z4:
+                        voc_env = z4["ref_p_voice"]
+                if os.path.isfile(v3_meta):
+                    w_words = (json.load(open(v3_meta, "r", encoding="utf-8")) or {}).get("whisper_words")
+
+                lines, matched_anchors = parse_or_align_user_lyrics(
+                    raw_txt,
+                    vocal_env_100=voc_env,
+                    whisper_words=w_words,
+                    dur_s=float(proj.get("duration", 180.0)),
+                    force_realign=force_realign,
+                )
+                proj["syncedLyrics"] = lines
+                proj["lyricsSource"] = "url_aligned" if is_url_import else "manual"
+                proj["lrcText"] = lines_to_lrc_text(lines)
+                with open(proj_path, "w", encoding="utf-8") as f:
+                    json.dump(proj, f, indent=2, ensure_ascii=False)
+
+                apply_turns = bool(body.get("applyTurns", False))
+                has_sp_tags = any(bool(ln.get("speaker")) for ln in lines)
+                is_rap_proj = bool((proj.get("analysisInfo") or {}).get("rapBattleMode", False))
+                sections_updated = False
+                updated_proj = None
+                if apply_turns and (has_sp_tags or is_rap_proj) and lines and os.path.isfile(os.path.join(proj_dir, "stems", "vocals.wav")):
+                    try:
+                        updated_proj = rebuild_project(sid, {
+                            "title": proj.get("title", sid),
+                            "artist": proj.get("artist", "Mi Música"),
+                            "bpm": proj.get("bpm", 120.0),
+                            "settings": proj.get("settings") or {},
+                            "trimStart": proj.get("trimStart", 0.0),
+                            "trimEnd": proj.get("trimEnd", proj.get("duration", 180.0)),
+                            "reanalyzeSections": True,
+                        }, chart_only=False)
+                        sections_updated = True
+                    except Exception as exc_rb:
+                        print(f"[Lyrics->Turns] Aviso re-analizando turnos: {exc_rb}")
+
+                if not sections_updated:
+                    export_synced_lyrics_json(sid, lines, proj.get("sections") or [])
+                    chart = load_merged_chart(sid)
+                    if chart:
+                        export_mod_package(
+                            sid, proj.get("title", sid), proj.get("artist", "Mi Música"),
+                            float(proj.get("bpm", 120.0)), chart, proj.get("sections") or [],
+                            proj.get("settings") or {}, fast_bursts=proj.get("fastBursts"),
+                            synced_lyrics=lines, banner_cfg=proj.get("banner"),
+                        )
+
+                self._send_json({
+                    "ok": True,
+                    "count": len(lines),
+                    "matchedAnchors": int(matched_anchors),
+                    "lines": lines,
+                    "lrcText": proj["lrcText"],
+                    "sectionsUpdated": sections_updated,
+                    "project": updated_proj,
+                })
+                return
+
+            if path.startswith("/api/projects/") and path.endswith("/video/attach-url"):
+                sid = path[len("/api/projects/"):-len("/video/attach-url")].strip("/")
+                if "/" in sid or ".." in sid:
+                    self._send_error_json("ID inválido")
+                    return
+                body = self._read_json_body()
+                url = str(body.get("url") or "").strip()
+                if not url:
+                    self._send_error_json("Pega una URL de YouTube válida.")
+                    return
+                jid = start_video_attach_job(sid, url)
+                self._send_json({"ok": True, "jobId": jid})
+                return
+
+            if path.startswith("/api/projects/") and path.endswith("/video/upload"):
+                sid = path[len("/api/projects/"):-len("/video/upload")].strip("/")
+                if "/" in sid or ".." in sid:
+                    self._send_error_json("ID inválido")
+                    return
+                length = int(self.headers.get("Content-Length", "0") or "0")
+                if length <= 0 or length > 300 * 1024 * 1024:
+                    self._send_error_json("Video inválido o mayor a 300 MB.")
+                    return
+                proj_dir = os.path.join(PROJECTS_DIR, sid)
+                proj_path = os.path.join(proj_dir, "project.json")
+                if not os.path.isfile(proj_path):
+                    self._send_error_json("Proyecto no encontrado", HTTPStatus.NOT_FOUND)
+                    return
+                raw_vid = os.path.join(proj_dir, "source_video.mp4")
+                with open(raw_vid, "wb") as out_f:
+                    rem = length
+                    while rem > 0:
+                        chunk = self.rfile.read(min(65536, rem))
+                        if not chunk:
+                            break
+                        out_f.write(chunk)
+                        rem -= len(chunk)
+                proj = json.load(open(proj_path, "r", encoding="utf-8"))
+                t0 = float(proj.get("trimStart", 0.0))
+                t1 = float(proj.get("trimEnd", proj.get("totalDuration", 0.0)))
+                transcode_video_for_tvhead(raw_vid, sid, trim_start=t0, trim_end=t1)
+                cfg = dict(proj.get("settings") or {})
+                cfg["tvHeadEnabled"] = True
+                proj["settings"] = cfg
+                proj["hasVideo"] = True
+                chart = load_merged_chart(sid)
+                if chart:
+                    export_mod_package(
+                        sid, proj.get("title", sid), proj.get("artist", "Mi Música"),
+                        float(proj.get("bpm", 120.0)), chart, proj.get("sections") or [],
+                        cfg, fast_bursts=proj.get("fastBursts"),
+                        synced_lyrics=proj.get("syncedLyrics"), banner_cfg=proj.get("banner"),
+                    )
+                with open(proj_path, "w", encoding="utf-8") as f:
+                    json.dump(proj, f, indent=2, ensure_ascii=False)
+                self._send_json({"ok": True, "hasVideo": True})
+                return
+
+            if path == "/api/playlists":
+                body = self._read_json_body()
+                pl, all_pls = upsert_playlist(body)
+                self._send_json({"ok": True, "playlist": pl, "playlists": all_pls})
+                return
+
+            if path == "/api/playlists/reorder":
+                body = self._read_json_body()
+                order = body.get("ids") or []
+                all_pls = reorder_playlists(order)
+                self._send_json({"ok": True, "playlists": all_pls})
+                return
+
             if path == "/api/mod/reorder":
                 body = self._read_json_body()
                 songs = body.get("songs", [])
@@ -461,6 +840,47 @@ class StudioHandler(BaseHTTPRequestHandler):
         parsed = urlparse(self.path)
         path = unquote(parsed.path)
         try:
+            if path.startswith("/api/projects/") and path.endswith("/video"):
+                sid = path[len("/api/projects/"):-len("/video")].strip("/")
+                if "/" in sid or ".." in sid or not sid:
+                    self._send_error_json("ID inválido")
+                    return
+                for vp in (
+                    os.path.join(MOD_DIR, "videos", "videos", f"mm-{sid}.mp4"),
+                    os.path.join(MOD_DIR, "videos", f"mm-{sid}.mp4"),
+                    os.path.join(PROJECTS_DIR, sid, "source_video.mp4"),
+                ):
+                    if os.path.isfile(vp):
+                        try:
+                            os.remove(vp)
+                        except OSError:
+                            pass
+                proj_path = os.path.join(PROJECTS_DIR, sid, "project.json")
+                if os.path.isfile(proj_path):
+                    proj = json.load(open(proj_path, "r", encoding="utf-8"))
+                    proj["hasVideo"] = False
+                    chart = load_merged_chart(sid)
+                    if chart:
+                        export_mod_package(
+                            sid, proj.get("title", sid), proj.get("artist", "Mi Música"),
+                            float(proj.get("bpm", 120.0)), chart, proj.get("sections") or [],
+                            proj.get("settings") or {}, fast_bursts=proj.get("fastBursts"),
+                            synced_lyrics=proj.get("syncedLyrics"), banner_cfg=proj.get("banner"),
+                        )
+                    with open(proj_path, "w", encoding="utf-8") as f:
+                        json.dump(proj, f, indent=2, ensure_ascii=False)
+                self._send_json({"ok": True, "hasVideo": False})
+                return
+
+            if path.startswith("/api/playlists/"):
+                pid = path.split("/api/playlists/", 1)[1].strip("/")
+                if "/" in pid or ".." in pid or not pid:
+                    self._send_error_json("ID de playlist inválido")
+                    return
+                all_pls = delete_playlist(pid)
+                self._send_json({"ok": True, "playlists": all_pls})
+                return
+
             if path.startswith("/api/mod/songs/"):
                 sid = path.split("/api/mod/songs/", 1)[1].strip("/")
                 if "/" in sid or ".." in sid or not sid:

@@ -213,6 +213,105 @@ def detect_musical_scale(audio_m: np.ndarray, sr: int = ANA_SR):
     return np.sort(np.argsort(hist)[-7:]).astype(np.int32)
 
 
+def _attach_v6_vocal_features(project_dir: str, voc_tr: np.ndarray, inst_tr: np.ndarray, sig_v3: str, out: dict, progress_cb=None):
+    """
+    Fast v6 vocal-feature sidecar (<0.35s once, <0.01s cached):
+    - Full-range human vocal bandpass [95 Hz, 4500 Hz] (fixes low male/spoken/baritone vocals
+      like MJ 'Don't Stop' intro 188Hz, Coldplay chest voice, and FNAF low vocoder 165Hz!)
+    - Formant-band [300 Hz, 3500 Hz] syllable-attack spectral flux for sharp consonant/vowel lock
+    - Auto-repairs corrupted Whisper caches (e.g. CJK hallucination on English/Spanish songs!)
+    """
+    npz_v6 = os.path.join(project_dir, "vocal_v6.npz")
+    meta_v6 = os.path.join(project_dir, "vocal_v6.json")
+    sig_v6 = f"v6b_{sig_v3}"
+
+    if os.path.exists(npz_v6) and os.path.exists(meta_v6):
+        try:
+            m6 = json.load(open(meta_v6, "r", encoding="utf-8"))
+            if m6.get("sig") == sig_v6:
+                z6 = np.load(npz_v6, allow_pickle=False)
+                for k in z6.files:
+                    out[k] = z6[k]
+                if m6.get("whisper_repaired") and m6.get("whisper_words") is not None:
+                    out["whisper_words"] = m6["whisper_words"]
+                    out["whisper_lang"] = m6.get("whisper_lang", out.get("whisper_lang", "en"))
+                return out
+        except Exception:
+            pass
+
+    if progress_cb:
+        progress_cb(77, "Calculando espectro vocal completo (95–4500 Hz) y ataques de sílabas v6...")
+
+    voc_m = librosa.resample(voc_tr.mean(axis=1), orig_sr=SR, target_sr=ANA_SR).astype(np.float32)
+    sos_full = butter(4, [95, 4500], btype="bandpass", fs=ANA_SR, output="sos")
+    sos_formant = butter(4, [300, 3500], btype="bandpass", fs=ANA_SR, output="sos")
+    voc_full_bp = sosfiltfilt(sos_full, voc_m).astype(np.float32)
+    voc_form = sosfiltfilt(sos_formant, voc_m).astype(np.float32)
+
+    rms_bp_v6 = librosa.feature.rms(y=voc_full_bp, frame_length=512, hop_length=HOP)[0].astype(np.float32)
+    rms_sm_v6 = gaussian_filter1d(rms_bp_v6, sigma=1.6).astype(np.float32)
+    log_env_v6 = np.log1p(rms_sm_v6 * 32.0).astype(np.float32)
+    env_slope_v6 = np.maximum(0.0, np.diff(log_env_v6, prepend=log_env_v6[0])).astype(np.float32)
+
+    oenv_voc_v6 = librosa.onset.onset_strength(
+        y=voc_full_bp, sr=ANA_SR, hop_length=HOP, aggregate=np.median, fmin=110, fmax=4500
+    ).astype(np.float32)
+    oenv_formant_v6 = librosa.onset.onset_strength(
+        y=voc_form, sr=ANA_SR, hop_length=HOP, aggregate=np.median, fmin=300, fmax=3500
+    ).astype(np.float32)
+
+    arrays_v6 = {
+        "rms_bp": rms_bp_v6,
+        "log_env": log_env_v6,
+        "env_slope": env_slope_v6,
+        "oenv_voc": oenv_voc_v6,
+        "oenv_formant": oenv_formant_v6,
+    }
+
+    # Auto-repair corrupted Whisper language hallucinations (e.g. 'ko' on Coldplay!)
+    w_lang = str(out.get("whisper_lang") or "en")
+    w_words = out.get("whisper_words") or []
+    repaired = False
+    new_w_words = None
+    new_w_lang = w_lang
+    cjk_bad = (w_lang in ("ko", "ja", "zh", "th", "vi", "ar", "hi"))
+    dur_s = len(inst_tr) / float(SR)
+    ref_pv = out.get("ref_p_voice")
+    voiced_secs = float(np.sum(ref_pv >= 0.45) / 100.0) if (ref_pv is not None and len(ref_pv) > 20) else 0.0
+    too_few_words = (dur_s >= 90.0 and voiced_secs >= 45.0 and len(w_words) < 55)
+
+    if cjk_bad or too_few_words:
+        if progress_cb:
+            progress_cb(78, "Corrigiendo idioma y transcripción de voz (Whisper v6)...")
+        hint = "en" if cjk_bad else None
+        fixed = transcribe_whisper_words(voc_tr, SR, language_hint=hint)
+        if fixed.get("words") and (cjk_bad or len(fixed["words"]) > len(w_words)):
+            new_w_words = fixed["words"]
+            new_w_lang = fixed.get("language", "en")
+            out["whisper_words"] = new_w_words
+            out["whisper_lang"] = new_w_lang
+            repaired = True
+
+    try:
+        np.savez_compressed(npz_v6, **arrays_v6)
+        with open(meta_v6, "w", encoding="utf-8") as f:
+            json.dump(
+                {
+                    "sig": sig_v6,
+                    "whisper_repaired": repaired,
+                    "whisper_lang": new_w_lang if repaired else None,
+                    "whisper_words": new_w_words if repaired else None,
+                },
+                f,
+                ensure_ascii=False,
+            )
+    except Exception:
+        pass
+
+    out.update(arrays_v6)
+    return out
+
+
 def _attach_refiner_v4(project_dir: str, voc_tr: np.ndarray, inst_tr: np.ndarray, sig_v3: str, out: dict, progress_cb=None):
     """
     Fast v4 sidecar cache (~0.8s once, <0.01s cached) holding:
@@ -233,7 +332,7 @@ def _attach_refiner_v4(project_dir: str, voc_tr: np.ndarray, inst_tr: np.ndarray
                 for k in z4.files:
                     out[k] = z4[k]
                 out["refiner_active"] = bool(m4.get("refiner_active", False))
-                return out
+                return _attach_v6_vocal_features(project_dir, voc_tr, inst_tr, sig_v3, out, progress_cb=progress_cb)
         except Exception:
             pass
 
@@ -267,7 +366,7 @@ def _attach_refiner_v4(project_dir: str, voc_tr: np.ndarray, inst_tr: np.ndarray
 
     out.update(arrays_v4)
     out["refiner_active"] = ref_ok
-    return out
+    return _attach_v6_vocal_features(project_dir, voc_tr, inst_tr, sig_v3, out, progress_cb=progress_cb)
 
 
 def extract_neural_features_cached(
@@ -366,7 +465,7 @@ def extract_neural_features_cached(
             progress_cb(76, "Calculando envolventes vocales a 5.8 ms...")
         voc_m = librosa.resample(voc_tr.mean(axis=1), orig_sr=SR, target_sr=ANA_SR).astype(np.float32)
         inst_m = librosa.resample(inst_tr.mean(axis=1), orig_sr=SR, target_sr=ANA_SR).astype(np.float32)
-        sos_voc = butter(4, [240, 4200], btype="bandpass", fs=ANA_SR, output="sos")
+        sos_voc = butter(4, [95, 4500], btype="bandpass", fs=ANA_SR, output="sos")
         voc_bp = sosfiltfilt(sos_voc, voc_m).astype(np.float32)
 
         rms_raw = librosa.feature.rms(y=voc_m, frame_length=1024, hop_length=HOP)[0].astype(np.float32)

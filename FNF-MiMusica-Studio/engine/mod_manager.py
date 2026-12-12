@@ -77,21 +77,42 @@ def list_mod_songs():
             nightmare_count = len(ech.get("notes", {}).get("nightmare", []))
 
         proj_dir = os.path.join(PROJECTS_DIR, sid)
+        proj_json_p = os.path.join(proj_dir, "project.json")
+        dur_s = 0.0
+        if os.path.isfile(proj_json_p):
+            try:
+                pj = json.load(open(proj_json_p, "r", encoding="utf-8"))
+                dur_s = float(pj.get("duration") or pj.get("totalDuration") or 0.0)
+            except Exception:
+                dur_s = 0.0
+        if dur_s <= 0.0 and os.path.exists(chart_p):
+            try:
+                h_arr = ch.get("notes", {}).get("hard", [])
+                if h_arr:
+                    dur_s = max(float(n.get("t", 0.0)) + float(n.get("l", 0.0)) for n in h_arr) / 1000.0 + 3.0
+            except Exception:
+                dur_s = 0.0
+
         has_stems = (
             os.path.exists(os.path.join(proj_dir, "stems", "vocals.wav"))
             and os.path.exists(os.path.join(proj_dir, "stems", "no_vocals.wav"))
         )
+        has_video = os.path.isfile(os.path.join(MOD_DIR, "videos", "videos", f"mm-{sid}.mp4"))
+        has_banner = os.path.isfile(os.path.join(MOD_DIR, "images", "freeplay", "albumRoll", f"mm-{sid}.png"))
         result.append({
             "id": sid,
             "title": meta.get("songName", sid),
             "artist": meta.get("artist", ""),
             "bpm": bpm,
+            "duration": round(dur_s, 1),
             "stage": meta.get("playData", {}).get("stage", "mainStageErect"),
             "inWeek": sid in level_order,
             "hardNotes": hard_count,
             "erectNotes": erect_count,
             "nightmareNotes": nightmare_count,
             "hasErect": has_erect,
+            "hasVideo": has_video,
+            "hasBanner": has_banner,
             "editableStems": has_stems,
         })
     return result
@@ -224,6 +245,7 @@ def load_or_import_project(song_id: str):
             os.path.exists(os.path.join(proj_dir, "stems", "vocals.wav"))
             and os.path.exists(os.path.join(proj_dir, "stems", "no_vocals.wav"))
         )
+        proj["hasVideo"] = os.path.isfile(os.path.join(MOD_DIR, "videos", "videos", f"mm-{song_id}.mp4"))
         proj["chart"] = chart_json
         return proj
 

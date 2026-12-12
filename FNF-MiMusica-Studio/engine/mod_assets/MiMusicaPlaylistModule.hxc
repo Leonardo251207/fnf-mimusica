@@ -1,0 +1,1191 @@
+import Math;
+import Reflect;
+import Std;
+import StringTools;
+import flixel.FlxG;
+import flixel.FlxSubState;
+import flixel.text.FlxText;
+import flixel.text.FlxTextBorderStyle;
+import flixel.tweens.FlxEase;
+import flixel.tweens.FlxTween;
+import funkin.Assets;
+import funkin.Paths;
+import funkin.data.song.SongRegistry;
+import funkin.graphics.FunkinSprite;
+import funkin.modding.module.Module;
+import funkin.play.PauseSubState;
+import funkin.play.PlayState;
+import funkin.play.PlayStatePlaylist;
+import funkin.ui.freeplay.FreeplayState;
+import funkin.ui.mainmenu.MainMenuState;
+import funkin.ui.transition.LoadingState;
+import haxe.Json;
+
+class MiMusicaPlaylistModule extends Module
+{
+  // Catalog & saved playlists
+  var savedPlaylists:Array<Dynamic> = [];
+  var allModSongs:Array<Dynamic> = [];
+  var quickQueue:Array<String> = [];
+
+  // Active Spotify-like continuous session
+  var sessionActive:Bool = false;
+  var sessionName:String = '';
+  var sessionColor:Int = 0xFF1DB954;
+  var sessionQueue:Array<String> = [];
+  var sessionTitles:Dynamic = {};
+  var sessionIndex:Int = 0;
+  var sessionDiff:String = 'hard';
+  var sessionShuffle:Bool = false;
+  var sessionLoop:Bool = false;
+  var transitioning:Bool = false;
+
+  // Freeplay badge + toast
+  var fpHintBg:FunkinSprite = null;
+  var fpHintTxt:FlxText = null;
+  var fpToastBg:FunkinSprite = null;
+  var fpToastTxt:FlxText = null;
+  var fpToastTimer:Float = 0.0;
+  var lastFp:FreeplayState = null;
+
+  // Freeplay Playlist Modal SubState
+  var plSub:FlxSubState = null;
+  var modalOpen:Bool = false;
+  var modalFocus:Int = 0; // 0 = left playlists, 1 = right tracks/picker
+  var selPlIdx:Int = 0;
+  var selTrackIdx:Int = 0;
+  var trackScroll:Int = 0;
+  var modalDiffIdx:Int = 2; // 0..4 (hard default)
+  var modalShuffle:Bool = false;
+  var modalLoop:Bool = false;
+  var modalEntries:Array<Dynamic> = [];
+
+  var uiHeaderTitle:FlxText = null;
+  var uiHeaderMeta:FlxText = null;
+  var uiAccentStrip:FunkinSprite = null;
+  var uiLeftRows:Array<FlxText> = [];
+  var uiLeftBgs:Array<FunkinSprite> = [];
+  var uiRightTitle:FlxText = null;
+  var uiRightRows:Array<FlxText> = [];
+  var uiRightBgs:Array<FunkinSprite> = [];
+  var uiFooterTxt:FlxText = null;
+  var uiEmptyHint:FlxText = null;
+
+  // In-Battle HUD pill
+  var hudCreated:Bool = false;
+  var hudBg:FunkinSprite = null;
+  var hudBar:FunkinSprite = null;
+  var hudLine1:FlxText = null;
+  var hudLine2:FlxText = null;
+  var hudForSongId:String = '';
+
+  var allDiffIds:Array<String> = ['easy', 'normal', 'hard', 'erect', 'nightmare'];
+  var allDiffLabels:Array<String> = ['EASY', 'NORMAL', 'HARD', 'ERECT', 'NIGHTMARE'];
+  var allDiffVars:Array<String> = ['default', 'default', 'default', 'erect', 'erect'];
+
+  public function new()
+  {
+    super('MiMusicaPlaylistModule', 15);
+  }
+
+  function parseHexColor(hex:Dynamic, fallback:Int):Int
+  {
+    if (hex == null) return fallback;
+    var s:String = Std.string(hex);
+    if (StringTools.startsWith(s, '#')) s = s.substr(1);
+    else if (StringTools.startsWith(s, '0x') || StringTools.startsWith(s, '0X')) s = s.substr(2);
+    if (s.length == 6) s = 'FF' + s;
+    var v:Null<Int> = Std.parseInt('0x' + s);
+    return v != null ? v : fallback;
+  }
+
+  function getFreeplay():FreeplayState
+  {
+    if (FlxG.state != null && FlxG.state.subState != null && Std.isOfType(FlxG.state.subState, FreeplayState))
+      return cast FlxG.state.subState;
+    if (FlxG.state != null && Std.isOfType(FlxG.state, FreeplayState))
+      return cast FlxG.state;
+    return null;
+  }
+
+  function songDisplayTitle(sid:String, fallbackMap:Dynamic = null):String
+  {
+    if (fallbackMap != null && Reflect.hasField(fallbackMap, sid))
+    {
+      var t:Dynamic = Reflect.field(fallbackMap, sid);
+      if (t != null && Std.string(t) != '') return Std.string(t);
+    }
+    for (m in allModSongs)
+    {
+      if (m.id == sid) return m.title;
+    }
+    try
+    {
+      var s = SongRegistry.instance.fetchEntry(sid);
+      if (s != null && s.songName != null && s.songName != '') return s.songName;
+    }
+    catch (e:Dynamic) {}
+    return sid;
+  }
+
+  function reloadCatalog():Void
+  {
+    savedPlaylists = [];
+    allModSongs = [];
+
+    // 1) Load mod songs from MiMusica level json (exact order in Freeplay!)
+    try
+    {
+      var lvlPath:String = Paths.json('levels/mimusica');
+      if (Assets.exists(lvlPath))
+      {
+        var lvl:Dynamic = Json.parse(Assets.getText(lvlPath));
+        if (lvl != null && lvl.songs != null)
+        {
+          var ids:Array<Dynamic> = lvl.songs;
+          for (rawId in ids)
+          {
+            var sid:String = Std.string(rawId);
+            var title:String = sid;
+            try
+            {
+              var entry = SongRegistry.instance.fetchEntry(sid);
+              if (entry != null && entry.songName != null && entry.songName != '')
+                title = entry.songName;
+            }
+            catch (e:Dynamic) {}
+            allModSongs.push({ id: sid, title: title });
+          }
+        }
+      }
+    }
+    catch (e:Dynamic) {}
+
+    // 2) Load Studio-created playlists from mods/MiMusica/data/playlists.json
+    try
+    {
+      var plPath:String = Paths.json('playlists');
+      if (Assets.exists(plPath))
+      {
+        var parsed:Dynamic = Json.parse(Assets.getText(plPath));
+        if (parsed != null && parsed.playlists != null)
+        {
+          var arr:Array<Dynamic> = parsed.playlists;
+          for (pl in arr)
+          {
+            if (pl != null && pl.songs != null)
+            {
+              savedPlaylists.push(pl);
+            }
+          }
+        }
+      }
+    }
+    catch (e:Dynamic) {}
+
+    // Build unified modal playlist entries:
+    // [0] Cola Rapida (in-game Spotify queue), [1..K] Studio playlists, [K+1] Todas mis canciones
+    modalEntries = [];
+    modalEntries.push({
+      kind: 'quick',
+      id: '__quick__',
+      name: 'Cola Rapida (En juego)',
+      color: '#1db954',
+      difficulty: allDiffIds[modalDiffIdx],
+      shuffle: modalShuffle,
+      loop: modalLoop,
+      songs: quickQueue,
+      songTitles: null
+    });
+
+    for (pl in savedPlaylists)
+    {
+      modalEntries.push({
+        kind: 'saved',
+        id: pl.id != null ? Std.string(pl.id) : 'pl',
+        name: pl.name != null ? Std.string(pl.name) : 'Playlist',
+        color: pl.color != null ? Std.string(pl.color) : '#3b82f6',
+        difficulty: pl.difficulty != null ? Std.string(pl.difficulty).toLowerCase() : 'hard',
+        shuffle: pl.shuffle == true,
+        loop: pl.loop == true,
+        songs: pl.songs != null ? pl.songs : [],
+        songTitles: pl.songTitles
+      });
+    }
+
+    if (allModSongs.length > 0)
+    {
+      var allIds:Array<String> = [];
+      for (m in allModSongs) allIds.push(m.id);
+      modalEntries.push({
+        kind: 'all',
+        id: '__all__',
+        name: 'Todas mis canciones',
+        color: '#a855f7',
+        difficulty: 'hard',
+        shuffle: false,
+        loop: false,
+        songs: allIds,
+        songTitles: null
+      });
+    }
+  }
+
+  function ensureFreeplayHint(fp:FreeplayState):Void
+  {
+    if (fp == null) return;
+    lastFp = fp;
+    if (fpHintBg != null && fpHintBg.exists)
+    {
+      updateFreeplayHintText();
+      return;
+    }
+    try
+    {
+      var bw:Int = 352;
+      var bx:Float = FlxG.width - bw - 18;
+      var by:Float = FlxG.height - 42;
+
+      fpHintBg = new FunkinSprite(bx, by);
+      fpHintBg.makeSolidColor(bw, 30, 0xFF0A0F1A);
+      fpHintBg.alpha = 0.84;
+      fpHintBg.scrollFactor.set(0, 0);
+      fpHintBg.zIndex = 995;
+      fp.add(fpHintBg);
+
+      fpHintTxt = new FlxText(bx + 8, by + 6, bw - 16, '', 13);
+      fpHintTxt.setFormat(Paths.font('vcr.ttf'), 13, 0xFF22C55E, 'center', FlxTextBorderStyle.OUTLINE, 0xFF000000);
+      fpHintTxt.borderSize = 1.4;
+      fpHintTxt.scrollFactor.set(0, 0);
+      fpHintTxt.zIndex = 996;
+      fp.add(fpHintTxt);
+
+      fpToastBg = new FunkinSprite((FlxG.width - 560) * 0.5, 52);
+      fpToastBg.makeSolidColor(560, 34, 0xFF0B1320);
+      fpToastBg.alpha = 0.0;
+      fpToastBg.scrollFactor.set(0, 0);
+      fpToastBg.zIndex = 998;
+      fp.add(fpToastBg);
+
+      fpToastTxt = new FlxText((FlxG.width - 544) * 0.5, 59, 544, '', 14);
+      fpToastTxt.setFormat(Paths.font('vcr.ttf'), 14, 0xFFFFFFFF, 'center', FlxTextBorderStyle.OUTLINE, 0xFF000000);
+      fpToastTxt.borderSize = 1.5;
+      fpToastTxt.alpha = 0.0;
+      fpToastTxt.scrollFactor.set(0, 0);
+      fpToastTxt.zIndex = 999;
+      fp.add(fpToastTxt);
+
+      fp.refresh();
+      updateFreeplayHintText();
+    }
+    catch (e:Dynamic) {}
+  }
+
+  function updateFreeplayHintText():Void
+  {
+    if (fpHintTxt == null) return;
+    var qn:Int = quickQueue.length;
+    fpHintTxt.text = '[P] PLAYLISTS (' + savedPlaylists.length + ')   [Q] +COLA (' + qn + ')';
+  }
+
+  function showFreeplayToast(msg:String, col:Int = 0xFF22C55E):Void
+  {
+    if (fpToastBg == null || fpToastTxt == null) return;
+    fpToastTxt.text = msg;
+    fpToastTxt.color = col;
+    fpToastBg.alpha = 0.90;
+    fpToastTxt.alpha = 1.0;
+    fpToastTimer = 2.4;
+  }
+
+  function getHoveredFreeplaySongId(fp:FreeplayState):String
+  {
+    if (fp == null) return '';
+    try
+    {
+      var cap:Dynamic = fp.get_currentCapsule();
+      if (cap != null && cap.freeplayData != null)
+      {
+        var fd:Dynamic = cap.freeplayData;
+        if (fd.data != null && fd.data.id != null) return Std.string(fd.data.id);
+        if (fd.songId != null) return Std.string(fd.songId);
+      }
+    }
+    catch (e:Dynamic) {}
+    return '';
+  }
+
+  function toggleQuickQueueSong(sid:String):Bool
+  {
+    if (sid == null || sid == '') return false;
+    var idx:Int = quickQueue.indexOf(sid);
+    if (idx >= 0)
+    {
+      quickQueue.splice(idx, 1);
+      return false;
+    }
+    quickQueue.push(sid);
+    return true;
+  }
+
+  // ==================== SPOTIFY-STYLE FREEPLAY MODAL ====================
+
+  function openPlaylistModal(fp:FreeplayState):Void
+  {
+    if (fp == null || modalOpen) return;
+    reloadCatalog();
+
+    // Pre-select first non-empty Studio playlist if quickQueue is empty
+    if (quickQueue.length == 0 && modalEntries.length > 1)
+    {
+      selPlIdx = 1;
+    }
+    else
+    {
+      selPlIdx = 0;
+    }
+    if (selPlIdx >= modalEntries.length) selPlIdx = 0;
+
+    modalFocus = 0;
+    selTrackIdx = 0;
+    trackScroll = 0;
+    syncModalOptionsFromSelection();
+
+    try
+    {
+      plSub = new FlxSubState(0xCC060912);
+      if (fp.cameras != null && fp.cameras.length > 0)
+      {
+        plSub.cameras = [fp.cameras[fp.cameras.length - 1]];
+      }
+      modalOpen = true;
+      buildModalUI(plSub);
+      if (plSub.cameras != null)
+      {
+        for (m in plSub.members)
+        {
+          if (m != null) m.cameras = plSub.cameras;
+        }
+      }
+      fp.openSubState(plSub);
+      refreshModalUI();
+    }
+    catch (e:Dynamic)
+    {
+      trace('[MiMusicaPlaylist] Error opening modal: ' + e);
+      modalOpen = false;
+      plSub = null;
+    }
+  }
+
+  function closePlaylistModal():Void
+  {
+    if (!modalOpen) return;
+    modalOpen = false;
+    try
+    {
+      if (plSub != null) plSub.close();
+    }
+    catch (e:Dynamic) {}
+    plSub = null;
+    uiLeftRows = [];
+    uiLeftBgs = [];
+    uiRightRows = [];
+    uiRightBgs = [];
+    uiHeaderTitle = null;
+    uiHeaderMeta = null;
+    uiAccentStrip = null;
+    uiRightTitle = null;
+    uiFooterTxt = null;
+    uiEmptyHint = null;
+    updateFreeplayHintText();
+  }
+
+  function syncModalOptionsFromSelection():Void
+  {
+    if (modalEntries.length == 0) return;
+    var cur:Dynamic = modalEntries[selPlIdx];
+    if (cur == null) return;
+    var di:Int = allDiffIds.indexOf(cur.difficulty);
+    if (di >= 0) modalDiffIdx = di;
+    modalShuffle = (cur.shuffle == true);
+    modalLoop = (cur.loop == true);
+  }
+
+  function buildModalUI(sub:FlxSubState):Void
+  {
+    var cw:Int = 1080;
+    var ch:Int = 584;
+    var cx:Float = (FlxG.width - cw) * 0.5;
+    var cy:Float = (FlxG.height - ch) * 0.5;
+
+    var cardBg = new FunkinSprite(cx, cy);
+    cardBg.makeSolidColor(cw, ch, 0xFF0E1320);
+    cardBg.scrollFactor.set(0, 0);
+    sub.add(cardBg);
+
+    var borderTop = new FunkinSprite(cx, cy);
+    borderTop.makeSolidColor(cw, 4, 0xFF1DB954);
+    borderTop.scrollFactor.set(0, 0);
+    uiAccentStrip = borderTop;
+    sub.add(borderTop);
+
+    var headBg = new FunkinSprite(cx, cy + 4);
+    headBg.makeSolidColor(cw, 66, 0xFF141B2D);
+    headBg.scrollFactor.set(0, 0);
+    sub.add(headBg);
+
+    uiHeaderTitle = new FlxText(cx + 22, cy + 14, 520, 'MIMUSICA PLAYLISTS  //  SESION CONTINUA', 22);
+    uiHeaderTitle.setFormat(Paths.font('vcr.ttf'), 22, 0xFFFFFFFF, 'left', FlxTextBorderStyle.OUTLINE, 0xFF000000);
+    uiHeaderTitle.borderSize = 1.8;
+    uiHeaderTitle.scrollFactor.set(0, 0);
+    sub.add(uiHeaderTitle);
+
+    uiHeaderMeta = new FlxText(cx + 520, cy + 18, cw - 542, '', 15);
+    uiHeaderMeta.setFormat(Paths.font('vcr.ttf'), 15, 0xFF38BDF8, 'right', FlxTextBorderStyle.OUTLINE, 0xFF000000);
+    uiHeaderMeta.borderSize = 1.4;
+    uiHeaderMeta.scrollFactor.set(0, 0);
+    sub.add(uiHeaderMeta);
+
+    var subHint = new FlxText(cx + 22, cy + 44, cw - 44, 'Las canciones se reproducen una tras otra automaticamente como en Spotify (edita listas en Studio o arma Cola Rapida aqui)', 12);
+    subHint.setFormat(Paths.font('vcr.ttf'), 12, 0xFF94A3B8, 'left', FlxTextBorderStyle.OUTLINE, 0xFF000000);
+    subHint.borderSize = 1.0;
+    subHint.scrollFactor.set(0, 0);
+    sub.add(subHint);
+
+    // Left column (Playlists)
+    var lx:Float = cx + 18;
+    var ly:Float = cy + 84;
+    var lw:Int = 356;
+    var leftLbl = new FlxText(lx, ly, lw, 'TUS PLAYLISTS', 14);
+    leftLbl.setFormat(Paths.font('vcr.ttf'), 14, 0xFF94A3B8, 'left', FlxTextBorderStyle.OUTLINE, 0xFF000000);
+    leftLbl.scrollFactor.set(0, 0);
+    sub.add(leftLbl);
+
+    uiLeftBgs = [];
+    uiLeftRows = [];
+    for (i in 0...10)
+    {
+      var ry:Float = ly + 24 + i * 41;
+      var rbg = new FunkinSprite(lx, ry);
+      rbg.makeSolidColor(lw, 36, 0xFF1A2236);
+      rbg.alpha = 0.0;
+      rbg.scrollFactor.set(0, 0);
+      sub.add(rbg);
+      uiLeftBgs.push(rbg);
+
+      var rt = new FlxText(lx + 10, ry + 8, lw - 20, '', 15);
+      rt.setFormat(Paths.font('vcr.ttf'), 15, 0xFFE2E8F0, 'left', FlxTextBorderStyle.OUTLINE, 0xFF000000);
+      rt.borderSize = 1.2;
+      rt.scrollFactor.set(0, 0);
+      sub.add(rt);
+      uiLeftRows.push(rt);
+    }
+
+    // Vertical divider
+    var div = new FunkinSprite(cx + 388, cy + 82);
+    div.makeSolidColor(2, ch - 144, 0xFF232C42);
+    div.scrollFactor.set(0, 0);
+    sub.add(div);
+
+    // Right column (Tracklist / Quick Queue Picker)
+    var rx:Float = cx + 404;
+    var rw:Int = cw - 422;
+    uiRightTitle = new FlxText(rx, ly, rw, 'CANCIONES DE LA PLAYLIST', 14);
+    uiRightTitle.setFormat(Paths.font('vcr.ttf'), 14, 0xFF22C55E, 'left', FlxTextBorderStyle.OUTLINE, 0xFF000000);
+    uiRightTitle.scrollFactor.set(0, 0);
+    sub.add(uiRightTitle);
+
+    uiRightBgs = [];
+    uiRightRows = [];
+    for (j in 0...12)
+    {
+      var ry2:Float = ly + 24 + j * 34;
+      var rbg2 = new FunkinSprite(rx, ry2);
+      rbg2.makeSolidColor(rw, 30, 0xFF1A2236);
+      rbg2.alpha = 0.0;
+      rbg2.scrollFactor.set(0, 0);
+      sub.add(rbg2);
+      uiRightBgs.push(rbg2);
+
+      var rt2 = new FlxText(rx + 10, ry2 + 6, rw - 20, '', 14);
+      rt2.setFormat(Paths.font('vcr.ttf'), 14, 0xFFCBD5E1, 'left', FlxTextBorderStyle.OUTLINE, 0xFF000000);
+      rt2.borderSize = 1.1;
+      rt2.scrollFactor.set(0, 0);
+      sub.add(rt2);
+      uiRightRows.push(rt2);
+    }
+
+    uiEmptyHint = new FlxText(rx + 16, ly + 120, rw - 32, '', 15);
+    uiEmptyHint.setFormat(Paths.font('vcr.ttf'), 15, 0xFF94A3B8, 'center', FlxTextBorderStyle.OUTLINE, 0xFF000000);
+    uiEmptyHint.scrollFactor.set(0, 0);
+    sub.add(uiEmptyHint);
+
+    // Footer bar
+    var footBg = new FunkinSprite(cx, cy + ch - 48);
+    footBg.makeSolidColor(cw, 48, 0xFF141B2D);
+    footBg.scrollFactor.set(0, 0);
+    sub.add(footBg);
+
+    uiFooterTxt = new FlxText(cx + 16, cy + ch - 34, cw - 32, '', 13);
+    uiFooterTxt.setFormat(Paths.font('vcr.ttf'), 13, 0xFFE2E8F0, 'center', FlxTextBorderStyle.OUTLINE, 0xFF000000);
+    uiFooterTxt.borderSize = 1.2;
+    uiFooterTxt.scrollFactor.set(0, 0);
+    sub.add(uiFooterTxt);
+  }
+
+  function refreshModalUI():Void
+  {
+    if (!modalOpen || uiHeaderMeta == null) return;
+
+    var curPl:Dynamic = (selPlIdx >= 0 && selPlIdx < modalEntries.length) ? modalEntries[selPlIdx] : null;
+    var accCol:Int = curPl != null ? parseHexColor(curPl.color, 0xFF1DB954) : 0xFF1DB954;
+    if (uiAccentStrip != null) uiAccentStrip.color = accCol;
+
+    var shfStr:String = modalShuffle ? 'ON' : 'OFF';
+    var loopStr:String = modalLoop ? 'ON' : 'OFF';
+    uiHeaderMeta.text = 'DIFF: <' + allDiffLabels[modalDiffIdx] + '>   SHUFFLE: ' + shfStr + '   LOOP: ' + loopStr;
+
+    // Render left playlists (max 10 visible)
+    var leftOffset:Int = selPlIdx >= 10 ? (selPlIdx - 9) : 0;
+    for (i in 0...uiLeftRows.length)
+    {
+      var idx:Int = leftOffset + i;
+      if (idx < modalEntries.length)
+      {
+        var pl:Dynamic = modalEntries[idx];
+        var cnt:Int = (pl.kind == 'quick') ? quickQueue.length : (pl.songs != null ? pl.songs.length : 0);
+        var active:Bool = (idx == selPlIdx);
+        var prefix:String = active ? (modalFocus == 0 ? '> ' : '* ') : '  ';
+        var label:String = pl.name;
+        if (label.length > 22) label = label.substr(0, 21) + '.';
+        uiLeftRows[i].text = prefix + label + ' (' + cnt + ')';
+        uiLeftRows[i].color = active ? 0xFFFFFFFF : 0xFF94A3B8;
+        uiLeftBgs[i].color = active ? (modalFocus == 0 ? accCol : 0xFF25324D) : 0xFF1A2236;
+        uiLeftBgs[i].alpha = active ? (modalFocus == 0 ? 0.34 : 0.45) : 0.14;
+      }
+      else
+      {
+        uiLeftRows[i].text = '';
+        uiLeftBgs[i].alpha = 0.0;
+      }
+    }
+
+    // Render right panel
+    if (curPl == null)
+    {
+      uiRightTitle.text = 'SIN PLAYLISTS';
+      uiEmptyHint.text = 'Crea playlists en FNF MiMusica Studio o agrega canciones en Cola Rapida.';
+      for (j in 0...uiRightRows.length) { uiRightRows[j].text = ''; uiRightBgs[j].alpha = 0.0; }
+      return;
+    }
+
+    if (curPl.kind == 'quick')
+    {
+      uiRightTitle.text = 'COLA RAPIDA (' + quickQueue.length + ' elegidas) — [TAB] Editar lista · [ESPACIO] Marcar · [C] Limpiar';
+      uiRightTitle.color = 0xFF22C55E;
+      var totalR:Int = allModSongs.length;
+      if (selTrackIdx >= totalR) selTrackIdx = totalR > 0 ? totalR - 1 : 0;
+      if (selTrackIdx < trackScroll) trackScroll = selTrackIdx;
+      if (selTrackIdx >= trackScroll + uiRightRows.length) trackScroll = selTrackIdx - uiRightRows.length + 1;
+      if (trackScroll < 0) trackScroll = 0;
+
+      uiEmptyHint.text = (totalR == 0) ? 'No hay canciones en el mod MiMusica todavia.' : '';
+      for (j in 0...uiRightRows.length)
+      {
+        var ri:Int = trackScroll + j;
+        if (ri < totalR)
+        {
+          var item:Dynamic = allModSongs[ri];
+          var qPos:Int = quickQueue.indexOf(item.id);
+          var isSel:Bool = (modalFocus == 1 && ri == selTrackIdx);
+          var mark:String = qPos >= 0 ? ('[#' + (qPos + 1) + '] ') : '[  ] ';
+          uiRightRows[j].text = (isSel ? '> ' : '  ') + mark + item.title;
+          uiRightRows[j].color = qPos >= 0 ? 0xFF4ADE80 : (isSel ? 0xFFFFFFFF : 0xFFCBD5E1);
+          uiRightBgs[j].color = isSel ? 0xFF1DB954 : (qPos >= 0 ? 0xFF143124 : 0xFF1A2236);
+          uiRightBgs[j].alpha = isSel ? 0.32 : (qPos >= 0 ? 0.38 : 0.10);
+        }
+        else
+        {
+          uiRightRows[j].text = '';
+          uiRightBgs[j].alpha = 0.0;
+        }
+      }
+    }
+    else
+    {
+      var songsArr:Array<Dynamic> = curPl.songs != null ? curPl.songs : [];
+      uiRightTitle.text = curPl.name.toUpperCase() + '  (' + songsArr.length + ' canciones)';
+      uiRightTitle.color = accCol;
+      var totalS:Int = songsArr.length;
+      if (selTrackIdx >= totalS) selTrackIdx = totalS > 0 ? totalS - 1 : 0;
+      if (selTrackIdx < trackScroll) trackScroll = selTrackIdx;
+      if (selTrackIdx >= trackScroll + uiRightRows.length) trackScroll = selTrackIdx - uiRightRows.length + 1;
+      if (trackScroll < 0) trackScroll = 0;
+
+      uiEmptyHint.text = (totalS == 0) ? 'Esta playlist esta vacia. Agrega canciones desde FNF MiMusica Studio.' : '';
+      for (j in 0...uiRightRows.length)
+      {
+        var ri2:Int = trackScroll + j;
+        if (ri2 < totalS)
+        {
+          var sid:String = Std.string(songsArr[ri2]);
+          var title:String = songDisplayTitle(sid, curPl.songTitles);
+          var isSel2:Bool = (modalFocus == 1 && ri2 == selTrackIdx);
+          var numStr:String = (ri2 + 1) < 10 ? ('0' + (ri2 + 1)) : Std.string(ri2 + 1);
+          uiRightRows[j].text = (isSel2 ? '> ' : '  ') + numStr + '.  ' + title;
+          uiRightRows[j].color = isSel2 ? 0xFFFFFFFF : 0xFFE2E8F0;
+          uiRightBgs[j].color = isSel2 ? accCol : 0xFF1A2236;
+          uiRightBgs[j].alpha = isSel2 ? 0.30 : 0.14;
+        }
+        else
+        {
+          uiRightRows[j].text = '';
+          uiRightBgs[j].alpha = 0.0;
+        }
+      }
+    }
+
+    uiFooterTxt.text = '[ENTER] REPRODUCIR PLAYLIST   |   [TAB] Cambiar panel   |   [LEFT/RIGHT] Dificultad   |   [S] Shuffle   |   [L] Loop   |   [ESC] Cerrar';
+  }
+
+  function handleModalInput():Void
+  {
+    if (!modalOpen) return;
+
+    if (FlxG.keys.justPressed.ESCAPE || FlxG.keys.justPressed.P || FlxG.keys.justPressed.BACKSPACE)
+    {
+      closePlaylistModal();
+      return;
+    }
+
+    if (FlxG.keys.justPressed.TAB)
+    {
+      modalFocus = 1 - modalFocus;
+      refreshModalUI();
+      return;
+    }
+
+    if (FlxG.keys.justPressed.LEFT || FlxG.keys.justPressed.A)
+    {
+      modalDiffIdx = (modalDiffIdx - 1 + allDiffIds.length) % allDiffIds.length;
+      refreshModalUI();
+      return;
+    }
+    if (FlxG.keys.justPressed.RIGHT || FlxG.keys.justPressed.D)
+    {
+      modalDiffIdx = (modalDiffIdx + 1) % allDiffIds.length;
+      refreshModalUI();
+      return;
+    }
+    if (FlxG.keys.justPressed.S)
+    {
+      modalShuffle = !modalShuffle;
+      refreshModalUI();
+      return;
+    }
+    if (FlxG.keys.justPressed.L)
+    {
+      modalLoop = !modalLoop;
+      refreshModalUI();
+      return;
+    }
+
+    var curPl:Dynamic = (selPlIdx >= 0 && selPlIdx < modalEntries.length) ? modalEntries[selPlIdx] : null;
+
+    if (FlxG.keys.justPressed.C && curPl != null && curPl.kind == 'quick')
+    {
+      quickQueue = [];
+      refreshModalUI();
+      return;
+    }
+
+    if (FlxG.keys.justPressed.UP || FlxG.keys.justPressed.W)
+    {
+      if (modalFocus == 0 && modalEntries.length > 0)
+      {
+        selPlIdx = (selPlIdx - 1 + modalEntries.length) % modalEntries.length;
+        selTrackIdx = 0;
+        trackScroll = 0;
+        syncModalOptionsFromSelection();
+      }
+      else if (modalFocus == 1 && curPl != null)
+      {
+        var lim:Int = (curPl.kind == 'quick') ? allModSongs.length : (curPl.songs != null ? curPl.songs.length : 0);
+        if (lim > 0) selTrackIdx = (selTrackIdx - 1 + lim) % lim;
+      }
+      refreshModalUI();
+      return;
+    }
+
+    if (FlxG.keys.justPressed.DOWN)
+    {
+      if (modalFocus == 0 && modalEntries.length > 0)
+      {
+        selPlIdx = (selPlIdx + 1) % modalEntries.length;
+        selTrackIdx = 0;
+        trackScroll = 0;
+        syncModalOptionsFromSelection();
+      }
+      else if (modalFocus == 1 && curPl != null)
+      {
+        var lim2:Int = (curPl.kind == 'quick') ? allModSongs.length : (curPl.songs != null ? curPl.songs.length : 0);
+        if (lim2 > 0) selTrackIdx = (selTrackIdx + 1) % lim2;
+      }
+      refreshModalUI();
+      return;
+    }
+
+    if (FlxG.keys.justPressed.SPACE && curPl != null && curPl.kind == 'quick')
+    {
+      if (modalFocus == 0)
+      {
+        modalFocus = 1;
+      }
+      else if (selTrackIdx >= 0 && selTrackIdx < allModSongs.length)
+      {
+        toggleQuickQueueSong(allModSongs[selTrackIdx].id);
+      }
+      refreshModalUI();
+      return;
+    }
+
+    if (FlxG.keys.justPressed.ENTER && curPl != null)
+    {
+      var listIds:Array<String> = [];
+      if (curPl.kind == 'quick')
+      {
+        for (id in quickQueue) listIds.push(id);
+      }
+      else if (curPl.songs != null)
+      {
+        for (raw in curPl.songs) listIds.push(Std.string(raw));
+      }
+      if (listIds.length == 0)
+      {
+        if (curPl.kind == 'quick')
+        {
+          modalFocus = 1;
+          refreshModalUI();
+        }
+        return;
+      }
+      var startIdx:Int = (modalFocus == 1 && curPl.kind != 'quick' && selTrackIdx >= 0 && selTrackIdx < listIds.length) ? selTrackIdx : 0;
+      startPlaylistSession(
+        curPl.name,
+        parseHexColor(curPl.color, 0xFF1DB954),
+        listIds,
+        curPl.songTitles,
+        allDiffIds[modalDiffIdx],
+        modalShuffle,
+        modalLoop,
+        startIdx
+      );
+    }
+  }
+
+  // ==================== SESSION EXECUTION & AUTO-ADVANCE ====================
+
+  function shuffleArray(arr:Array<String>):Array<String>
+  {
+    var copy:Array<String> = arr.copy();
+    var i:Int = copy.length - 1;
+    while (i > 0)
+    {
+      var j:Int = Math.floor(Math.random() * (i + 1));
+      var tmp:String = copy[i];
+      copy[i] = copy[j];
+      copy[j] = tmp;
+      i--;
+    }
+    return copy;
+  }
+
+  function startPlaylistSession(
+    name:String,
+    color:Int,
+    songs:Array<String>,
+    titlesMap:Dynamic,
+    diffId:String,
+    doShuffle:Bool,
+    doLoop:Bool,
+    startAt:Int = 0
+  ):Void
+  {
+    if (songs == null || songs.length == 0) return;
+
+    closePlaylistModal();
+    try { if (FlxG.sound.music != null) FlxG.sound.music.stop(); } catch (e:Dynamic) {}
+
+    sessionName = name;
+    sessionColor = color;
+    sessionTitles = titlesMap != null ? titlesMap : {};
+    sessionDiff = diffId;
+    sessionShuffle = doShuffle;
+    sessionLoop = doLoop;
+    sessionQueue = doShuffle ? shuffleArray(songs) : songs.copy();
+    sessionIndex = doShuffle ? 0 : startAt;
+    sessionActive = true;
+    transitioning = false;
+
+    PlayStatePlaylist.isStoryMode = false;
+    loadSessionSongAt(sessionIndex);
+  }
+
+  function resolveDiffForSong(song:Dynamic, wantDiff:String):Dynamic
+  {
+    var dIdx:Int = allDiffIds.indexOf(wantDiff);
+    if (dIdx < 0) dIdx = 2;
+    var tryOrder:Array<Int> = [dIdx, 2, 1, 0, 3, 4];
+    for (ti in tryOrder)
+    {
+      var dId:String = allDiffIds[ti];
+      var vId:String = allDiffVars[ti];
+      try
+      {
+        if (song.getDifficulty(dId, vId) != null)
+        {
+          return { diff: dId, variation: vId };
+        }
+      }
+      catch (e:Dynamic) {}
+    }
+    return { diff: 'hard', variation: 'default' };
+  }
+
+  function loadSessionSongAt(idx:Int):Bool
+  {
+    if (!sessionActive || sessionQueue == null || sessionQueue.length == 0) return false;
+
+    var attempts:Int = 0;
+    while (attempts < sessionQueue.length)
+    {
+      if (idx >= sessionQueue.length)
+      {
+        if (sessionLoop)
+        {
+          if (sessionShuffle) sessionQueue = shuffleArray(sessionQueue);
+          idx = 0;
+        }
+        else
+        {
+          sessionActive = false;
+          transitioning = false;
+          return false;
+        }
+      }
+
+      var sid:String = sessionQueue[idx];
+      var song:Dynamic = null;
+      try { song = SongRegistry.instance.fetchEntry(sid); } catch (e:Dynamic) { song = null; }
+      if (song != null)
+      {
+        sessionIndex = idx;
+        transitioning = true;
+        hudCreated = false;
+        hudForSongId = '';
+
+        var resolved:Dynamic = resolveDiffForSong(song, sessionDiff);
+        var isPractice:Bool = false;
+        var isBot:Bool = false;
+        try
+        {
+          if (PlayState.instance != null)
+          {
+            isPractice = PlayState.instance.isPracticeMode;
+            isBot = PlayState.instance.isBotPlayMode;
+          }
+        }
+        catch (e:Dynamic) {}
+
+        PlayStatePlaylist.isStoryMode = false;
+        trace('[MiMusicaPlaylist] Loading track ' + (sessionIndex + 1) + '/' + sessionQueue.length + ': ' + sid + ' (' + resolved.diff + ')');
+        LoadingState.loadPlayState({
+          targetSong: song,
+          targetDifficulty: resolved.diff,
+          targetVariation: resolved.variation,
+          practiceMode: isPractice,
+          botPlayMode: isBot
+        }, true);
+        return true;
+      }
+
+      idx++;
+      attempts++;
+    }
+
+    sessionActive = false;
+    transitioning = false;
+    return false;
+  }
+
+  function advanceToNextSong():Bool
+  {
+    if (!sessionActive || transitioning) return false;
+    var nextIdx:Int = sessionIndex + 1;
+    if (nextIdx >= sessionQueue.length)
+    {
+      if (sessionLoop && sessionQueue.length > 0)
+      {
+        if (sessionShuffle) sessionQueue = shuffleArray(sessionQueue);
+        nextIdx = 0;
+      }
+      else
+      {
+        return false;
+      }
+    }
+    return loadSessionSongAt(nextIdx);
+  }
+
+  // ==================== IN-BATTLE PLAYLIST HUD ====================
+
+  function ensureBattleHud():Void
+  {
+    if (!sessionActive || PlayState.instance == null || PlayState.instance.camHUD == null) return;
+    var curSid:String = PlayState.instance.currentSong != null ? PlayState.instance.currentSong.id : '';
+    if (hudCreated && hudForSongId == curSid && hudBg != null && hudBg.exists) return;
+
+    hudCreated = true;
+    hudForSongId = curSid;
+    try
+    {
+      var bw:Int = 340;
+      var bh:Int = 44;
+      var bx:Float = 14;
+      var by:Float = 10;
+
+      hudBg = new FunkinSprite(bx, by);
+      hudBg.makeSolidColor(bw, bh, 0xFF0A0E18);
+      hudBg.alpha = 0.80;
+      hudBg.scrollFactor.set(0, 0);
+      hudBg.cameras = [PlayState.instance.camHUD];
+      hudBg.zIndex = 955;
+      PlayState.instance.add(hudBg);
+
+      hudBar = new FunkinSprite(bx, by);
+      hudBar.makeSolidColor(4, bh, sessionColor);
+      hudBar.alpha = 0.96;
+      hudBar.scrollFactor.set(0, 0);
+      hudBar.cameras = [PlayState.instance.camHUD];
+      hudBar.zIndex = 956;
+      PlayState.instance.add(hudBar);
+
+      var plName:String = sessionName;
+      if (plName.length > 18) plName = plName.substr(0, 17) + '.';
+      var flags:String = (sessionShuffle ? ' [SHF]' : '') + (sessionLoop ? ' [LOOP]' : '');
+      var l1:String = 'PLAYLIST: ' + plName + ' (' + (sessionIndex + 1) + '/' + sessionQueue.length + ')' + flags;
+
+      var l2:String = 'Ultima cancion  ·  [F9] Salir';
+      if (sessionIndex + 1 < sessionQueue.length)
+      {
+        var nxtTitle:String = songDisplayTitle(sessionQueue[sessionIndex + 1], sessionTitles);
+        if (nxtTitle.length > 21) nxtTitle = nxtTitle.substr(0, 20) + '.';
+        l2 = 'Sig: ' + nxtTitle + '  [F8] Saltar';
+      }
+      else if (sessionLoop && sessionQueue.length > 0)
+      {
+        l2 = 'Repite al terminar  [F8] Siguiente';
+      }
+
+      hudLine1 = new FlxText(bx + 11, by + 5, bw - 16, l1, 12);
+      hudLine1.setFormat(Paths.font('vcr.ttf'), 12, 0xFFFFFFFF, 'left', FlxTextBorderStyle.OUTLINE, 0xFF000000);
+      hudLine1.borderSize = 1.3;
+      hudLine1.scrollFactor.set(0, 0);
+      hudLine1.cameras = [PlayState.instance.camHUD];
+      hudLine1.zIndex = 957;
+      PlayState.instance.add(hudLine1);
+
+      hudLine2 = new FlxText(bx + 11, by + 23, bw - 16, l2, 11);
+      hudLine2.setFormat(Paths.font('vcr.ttf'), 11, 0xFF94A3B8, 'left', FlxTextBorderStyle.OUTLINE, 0xFF000000);
+      hudLine2.borderSize = 1.1;
+      hudLine2.scrollFactor.set(0, 0);
+      hudLine2.cameras = [PlayState.instance.camHUD];
+      hudLine2.zIndex = 958;
+      PlayState.instance.add(hudLine2);
+
+      PlayState.instance.refresh();
+    }
+    catch (e:Dynamic) {}
+  }
+
+  // ==================== MODULE LIFECYCLE HOOKS ====================
+
+  public override function onSongEnd(event:ScriptEvent):Void
+  {
+    super.onSongEnd(event);
+    if (!sessionActive || transitioning) return;
+
+    var hasNext:Bool = (sessionIndex + 1 < sessionQueue.length) || (sessionLoop && sessionQueue.length > 0);
+    if (hasNext)
+    {
+      trace('[MiMusicaPlaylist] Song ended — auto-advancing to next track!');
+      if (event != null) event.cancel();
+      if (!advanceToNextSong())
+      {
+        sessionActive = false;
+      }
+    }
+    else
+    {
+      // Final track of the playlist finished cleanly -> let normal Results Screen run!
+      sessionActive = false;
+      transitioning = false;
+    }
+  }
+
+  public override function onStateChangeEnd(event:StateChangeScriptEvent):Void
+  {
+    super.onStateChangeEnd(event);
+    hudCreated = false;
+    hudBg = null;
+    hudBar = null;
+    hudLine1 = null;
+    hudLine2 = null;
+    hudForSongId = '';
+
+    if (event != null && event.targetState != null)
+    {
+      if (Std.isOfType(event.targetState, PlayState))
+      {
+        transitioning = false;
+      }
+      else if (Std.isOfType(event.targetState, FreeplayState) || Std.isOfType(event.targetState, MainMenuState))
+      {
+        // User exited back to menus -> end active playlist session cleanly
+        if (!transitioning)
+        {
+          sessionActive = false;
+        }
+        transitioning = false;
+      }
+    }
+  }
+
+  public override function onFreeplayClose(event:ScriptEvent):Void
+  {
+    super.onFreeplayClose(event);
+    modalOpen = false;
+    plSub = null;
+    fpHintBg = null;
+    fpHintTxt = null;
+    fpToastBg = null;
+    fpToastTxt = null;
+    lastFp = null;
+  }
+
+  public override function onSubStateOpenEnd(event:SubStateScriptEvent):Void
+  {
+    super.onSubStateOpenEnd(event);
+    if (event == null || event.targetState == null) return;
+    if (Std.isOfType(event.targetState, FreeplayState))
+    {
+      reloadCatalog();
+    }
+    if (sessionActive && Std.isOfType(event.targetState, PauseSubState))
+    {
+      try
+      {
+        var ps:Dynamic = event.targetState;
+        var hasNext:Bool = (sessionIndex + 1 < sessionQueue.length) || sessionLoop;
+        var infoTxt:FlxText = new FlxText(20, 14, FlxG.width - 40,
+          'PLAYLIST ACTIVA: ' + sessionName + ' (' + (sessionIndex + 1) + '/' + sessionQueue.length + ')'
+          + (hasNext ? '   |   [F8] Siguiente cancion' : '') + '   |   [F9] Detener Playlist', 14);
+        infoTxt.setFormat(Paths.font('vcr.ttf'), 14, 0xFF4ADE80, 'center', FlxTextBorderStyle.OUTLINE, 0xFF000000);
+        infoTxt.borderSize = 1.5;
+        infoTxt.scrollFactor.set(0, 0);
+        if (ps.cameras != null) infoTxt.cameras = ps.cameras;
+        ps.add(infoTxt);
+      }
+      catch (e:Dynamic) {}
+    }
+  }
+
+  public override function onUpdate(event:UpdateScriptEvent):Void
+  {
+    super.onUpdate(event);
+
+    // 1) Handle Spotify Playlist Modal inside Freeplay
+    if (modalOpen)
+    {
+      handleModalInput();
+      return;
+    }
+
+    // 2) Freeplay Shortcuts: [P] Open Playlists, [Q] Add/Remove hovered song to Quick Queue
+    var fp:FreeplayState = getFreeplay();
+    if (fp != null)
+    {
+      if (lastFp != fp)
+      {
+        reloadCatalog();
+      }
+      ensureFreeplayHint(fp);
+
+      if (fpToastTimer > 0)
+      {
+        fpToastTimer -= event.elapsed;
+        if (fpToastTimer <= 0 && fpToastBg != null && fpToastTxt != null)
+        {
+          fpToastBg.alpha = 0.0;
+          fpToastTxt.alpha = 0.0;
+        }
+      }
+
+      if (FlxG.keys.justPressed.P)
+      {
+        openPlaylistModal(fp);
+        return;
+      }
+
+      if (FlxG.keys.justPressed.Q)
+      {
+        var hovId:String = getHoveredFreeplaySongId(fp);
+        if (hovId != '')
+        {
+          var added:Bool = toggleQuickQueueSong(hovId);
+          var tName:String = songDisplayTitle(hovId);
+          updateFreeplayHintText();
+          if (added)
+          {
+            showFreeplayToast('+ Cola Rapida: ' + tName + ' (' + quickQueue.length + ') — Pulsa [P] para iniciar', 0xFF4ADE80);
+          }
+          else
+          {
+            showFreeplayToast('- Quitada de Cola Rapida: ' + tName + ' (' + quickQueue.length + ')', 0xFFF9CF51);
+          }
+        }
+        return;
+      }
+      return;
+    }
+
+    // 3) Active Playlist inside PlayState (HUD + F8 Next Song + F9 Stop Playlist)
+    if (sessionActive && PlayState.instance != null && !transitioning)
+    {
+      ensureBattleHud();
+
+      if (FlxG.keys.justPressed.F8)
+      {
+        try
+        {
+          if (FlxG.state != null && FlxG.state.subState != null && Std.isOfType(FlxG.state.subState, PauseSubState))
+          {
+            var ps:Dynamic = FlxG.state.subState;
+            if (ps.pauseMusic != null) ps.pauseMusic.stop();
+          }
+        }
+        catch (e:Dynamic) {}
+        advanceToNextSong();
+        return;
+      }
+
+      if (FlxG.keys.justPressed.F9)
+      {
+        sessionActive = false;
+        if (hudLine2 != null) hudLine2.text = 'Playlist detenida (esta cancion termina normal)';
+        if (hudBar != null) hudBar.color = 0xFF64748B;
+      }
+    }
+  }
+}

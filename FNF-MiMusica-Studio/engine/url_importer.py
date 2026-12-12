@@ -6,11 +6,34 @@ directly into `Mi Musica/` so it integrates automatically with the 5-difficulty 
 import ipaddress
 import os
 import re
+import subprocess
+import tempfile
 from urllib.parse import urlparse
 
-from .config import MI_MUSICA_DIR
+from .config import MI_MUSICA_DIR, MOD_DIR, PROJECTS_DIR, STUDIO_DIR, clean_fnf_display_title
 
 MAX_DURATION_SEC = 15 * 60  # 15 minutes guard so Demucs never stalls on multi-hour streams
+_ANSI_RE = re.compile(r"\x1b\[[0-9;]*m")
+
+
+def _clean_ytdlp_error(exc: Exception) -> str:
+    msg = _ANSI_RE.sub("", str(exc or "")).strip()
+    low = msg.lower()
+    if "sign in to confirm you" in low or "not a bot" in low or "cookies-from-browser" in low:
+        return (
+            "YouTube pidió iniciar sesión para verificar que no eres un bot en esta descarga directa. "
+            "Usa el botón 'Subir MP4 local' justo debajo (100% directo), o coloca tu archivo oficial "
+            "cookies.txt en FNF-MiMusica-Studio/cookies.txt para autenticarte con tu cuenta."
+        )
+    return msg
+
+
+def _apply_user_cookies_opt(opts: dict) -> dict:
+    """Attach user-supplied FNF-MiMusica-Studio/cookies.txt via official yt-dlp cookiefile option if present."""
+    ck = os.path.join(STUDIO_DIR, "cookies.txt")
+    if os.path.isfile(ck) and os.path.getsize(ck) > 16:
+        opts["cookiefile"] = ck
+    return opts
 
 _NOISE_RE = re.compile(
     r"\s*[\(\[\|]\s*(?:"
@@ -105,19 +128,19 @@ def probe_media_url(url: str) -> dict:
     yt_dlp = _require_ytdlp()
     clean_url = validate_media_url(url)
 
-    opts = {
+    opts = _apply_user_cookies_opt({
         "quiet": True,
         "no_warnings": True,
         "noplaylist": True,
         "skip_download": True,
         "socket_timeout": 15,
         "extract_flat": False,
-    }
+    })
     try:
         with yt_dlp.YoutubeDL(opts) as ydl:
             info = ydl.extract_info(clean_url, download=False)
     except Exception as exc:
-        raise RuntimeError(f"No se pudo leer el enlace: {exc}") from exc
+        raise RuntimeError(f"No se pudo leer el enlace: {_clean_ytdlp_error(exc)}") from exc
 
     if not info:
         raise RuntimeError("No se encontró audio en ese enlace.")
@@ -181,7 +204,7 @@ def download_audio_from_url(url: str, preferred_title: str = None, progress_cb=N
         elif st == "finished":
             progress_cb(15, "Convirtiendo audio descargado a MP3 de alta calidad...")
 
-    opts = {
+    opts = _apply_user_cookies_opt({
         "format": "bestaudio/best",
         "noplaylist": True,
         "quiet": True,
@@ -198,13 +221,13 @@ def download_audio_from_url(url: str, preferred_title: str = None, progress_cb=N
                 "preferredquality": "192",
             }
         ],
-    }
+    })
 
     try:
         with yt_dlp.YoutubeDL(opts) as ydl:
             ydl.download([clean_url])
     except Exception as exc:
-        raise RuntimeError(f"Error descargando el audio: {exc}") from exc
+        raise RuntimeError(f"Error descargando el audio: {_clean_ytdlp_error(exc)}") from exc
 
     if not os.path.isfile(out_mp3):
         # Fallback: look for any audio file created with base_name
@@ -220,4 +243,106 @@ def download_audio_from_url(url: str, preferred_title: str = None, progress_cb=N
     if progress_cb:
         progress_cb(17, f"Audio guardado en Mi Musica/{os.path.basename(out_mp3)}")
 
-    return out_mp3, final_title, final_artist
+    return out_mp3, final_title, final_artist, meta
+
+
+def transcode_video_for_tvhead(
+    src_video: str,
+    song_id: str,
+    trim_start: float = 0.0,
+    trim_end: float = 0.0,
+    progress_cb=None,
+) -> str:
+    """
+    Encode a lightweight, 100% silent (-an) 480x270 30fps H.264 MP4 trimmed cleanly to
+    [trim_start, trim_end] so FlxVideoSprite renders inside TV-Head Dad at ~1% CPU with
+    ZERO audio conflict and exact frame sync to Inst.ogg!
+    """
+    if not src_video or not os.path.isfile(src_video):
+        raise FileNotFoundError(f"Video no encontrado: {src_video}")
+
+    videos_dir = os.path.join(MOD_DIR, "videos", "videos")
+    os.makedirs(videos_dir, exist_ok=True)
+    dst_mp4 = os.path.join(videos_dir, f"mm-{song_id}.mp4")
+
+    if progress_cb:
+        progress_cb(88, "Preparando video 480p silencioso para TV-Head Rival...")
+
+    cmd = ["ffmpeg", "-y", "-v", "error"]
+    t0 = max(0.0, float(trim_start or 0.0))
+    t1 = float(trim_end or 0.0)
+    if t0 > 0.02:
+        cmd.extend(["-ss", f"{t0:.3f}"])
+    cmd.extend(["-i", src_video])
+    if t1 > t0 + 1.0:
+        cmd.extend(["-t", f"{(t1 - t0):.3f}"])
+    cmd.extend([
+        "-an",
+        "-vf", "scale=480:270:force_original_aspect_ratio=decrease,pad=480:270:(ow-iw)/2:(oh-ih)/2:black",
+        "-r", "30",
+        "-c:v", "libx264",
+        "-preset", "veryfast",
+        "-crf", "26",
+        "-pix_fmt", "yuv420p",
+        "-movflags", "+faststart",
+        dst_mp4,
+    ])
+    subprocess.run(cmd, check=True, timeout=180)
+    if not os.path.isfile(dst_mp4) or os.path.getsize(dst_mp4) < 1024:
+        raise RuntimeError("FFmpeg no pudo generar el MP4 para TV-Head.")
+    return dst_mp4
+
+
+def download_video_for_tvhead(
+    url: str,
+    song_id: str,
+    trim_start: float = 0.0,
+    trim_end: float = 0.0,
+    progress_cb=None,
+) -> str:
+    """
+    Download lightweight 480p video from YouTube/URL, keep a cached raw copy in projects/<sid>/source_video.mp4
+    (so later trim edits stay instant!), and encode the silent synced mods/MiMusica/videos/mm-<sid>.mp4!
+    """
+    yt_dlp = _require_ytdlp()
+    clean_url = validate_media_url(url)
+    proj_dir = os.path.join(PROJECTS_DIR, song_id)
+    os.makedirs(proj_dir, exist_ok=True)
+    raw_cache = os.path.join(proj_dir, "source_video.mp4")
+
+    if progress_cb:
+        progress_cb(82, "Descargando video de YouTube para pantalla TV-Head Rival...")
+
+    tmp_dir = tempfile.mkdtemp(prefix="fnf_tv_")
+    out_tmpl = os.path.join(tmp_dir, "vid.%(ext)s")
+    opts = _apply_user_cookies_opt({
+        "format": "bestvideo[height<=480][ext=mp4]/best[height<=480][ext=mp4]/bestvideo[height<=480]/best[height<=480]/worst",
+        "noplaylist": True,
+        "quiet": True,
+        "no_warnings": True,
+        "overwrites": True,
+        "outtmpl": out_tmpl,
+        "socket_timeout": 25,
+        "retries": 3,
+    })
+    try:
+        try:
+            with yt_dlp.YoutubeDL(opts) as ydl:
+                ydl.download([clean_url])
+        except Exception as exc:
+            raise RuntimeError(_clean_ytdlp_error(exc)) from exc
+        downloaded = None
+        for fn in os.listdir(tmp_dir):
+            fp = os.path.join(tmp_dir, fn)
+            if os.path.isfile(fp) and os.path.getsize(fp) > 4096:
+                downloaded = fp
+                break
+        if not downloaded:
+            raise RuntimeError("No se encontró flujo de video descargable en este enlace.")
+        # Keep trimmed-ready raw source in project folder
+        import shutil
+        shutil.copyfile(downloaded, raw_cache)
+        return transcode_video_for_tvhead(raw_cache, song_id, trim_start=trim_start, trim_end=trim_end, progress_cb=progress_cb)
+    finally:
+        import shutil
+        shutil.rmtree(tmp_dir, ignore_errors=True)

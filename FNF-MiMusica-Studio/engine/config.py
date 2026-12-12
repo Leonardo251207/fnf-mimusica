@@ -29,7 +29,7 @@ ALL_DIFFS = ("easy", "normal", "hard", "erect", "nightmare")
 DEFAULT_SETTINGS = {
     "stage": "mainStageErect",
     "chartSource": "auto",      # auto | vocals | melody | hybrid
-    "voiceMode": "auto",        # auto | solo | duet
+    "voiceMode": "auto",        # auto | solo | duet | rap_battle
     "sensitivity": "balanced",  # soft | balanced | detailed
     "difficultyStyle": "standard",  # backward-compatible; all 5 diffs always generated
     "syncOffsetMs": 0,          # -150..+150 ms global fine-tune offset
@@ -38,6 +38,9 @@ DEFAULT_SETTINGS = {
     "duetMirror": True,
     "discoLights": True,
     "cameraDynamics": True,
+    "showTimer": True,          # in-battle song timer & progress bar HUD
+    "showSubtitles": True,      # exact synced lyrics HUD during battle
+    "tvHeadEnabled": True,      # real-time YouTube video on Rival's TV-Head when video exists
     "scrollSpeed": {
         "easy": 1.9,
         "normal": 2.4,
@@ -52,9 +55,138 @@ DEFAULT_SETTINGS = {
         "noteDensity": 1.0,
         "chordDensity": "normal",
         "holdStyle": "auto",
-        "patternStyle": "official",
+        "patternStyle": "official",  # official | stairs | trills | mirror | jacks
     },
 }
+
+
+_RAP_BATTLE_RE = re.compile(
+    r"\b(?:vs\.?|versus|batalla\s+de\s+rap|combates?\s+mortales?|rap\s+battle|rap\s+play)\b",
+    re.IGNORECASE,
+)
+
+_JUNK_PARENS_RE = re.compile(
+    r"\s*[\(\[]\s*(?:"
+    r"official\s+(?:music\s+)?video|official\s+audio|official\s+lyric(?:s)?(?:\s+video)?|"
+    r"video\s+oficial|audio\s+oficial|letra(?:\s*[&y+]\s*sub\.?\s*espa[nñ]ol)?|"
+    r"sub\.?\s*espa[nñ]ol|lyrics?|hd|hq|4k(?:\s+remaster(?:ed)?)?|remaster(?:ed)?|"
+    r"upscaled|visualizer|mv|m/v|full\s+song|topic|audio\s+only|explicit|clean\s+ver\.?|"
+    r"song\s+by\s+[^)\]]+|fnaf\s*\d*"
+    r")[^\)\]]*[\)\]]",
+    re.IGNORECASE,
+)
+
+_TRAILING_JUNK_RE = re.compile(
+    r"\s*(?:\||║|—|–|\.(?=\s*batalla)|;)\s*(?:"
+    r"batalla\s+de\s+rap.*|combates?\s+mortales?.*|keyblade.*|kronno\s+zomber.*|"
+    r"jay-?f.*|letra.*|sub\.?\s*espa[nñ]ol.*|official.*|video\s+oficial.*|five\s+nights.*"
+    r")$",
+    re.IGNORECASE,
+)
+
+
+def is_rap_battle_title(title: str) -> bool:
+    """Detect 1v1 rap battle titles like 'Slenderman vs Jeff the Killer' or 'Creepypastas vs Slashers'."""
+    return bool(_RAP_BATTLE_RE.search(str(title or "")))
+
+
+def clean_fnf_display_title(raw_title: str, raw_artist: str = "", max_len: int = 24):
+    """
+    Clean noisy YouTube/file names into crisp FNF Freeplay capsule titles (<= ~24 chars)
+    so song titles NEVER overflow awkwardly in the FNF LED display, while preserving artist credit!
+    Returns `(clean_short_title, clean_artist)`.
+    """
+    t = str(raw_title or "").strip()
+    a = str(raw_artist or "").strip()
+    is_default_artist = (not a) or (a.lower() in ("mi música", "mi musica", "unknown", "desconocido"))
+
+    # Capture "(Song By X)" or "| Keyblade" or "║ JAY-F" or "Kronno Zomber" as artist if missing
+    if is_default_artist:
+        m_by = re.search(r"song\s+by\s+([A-Za-z0-9 _&.-]{2,32})", t, re.IGNORECASE)
+        if m_by:
+            a = m_by.group(1).strip(" )]-")
+        else:
+            for known in ("The Living Tombstone", "Kronno Zomber & Cyclo", "Kronno Zomber", "Keyblade", "JAY-F", "KryFuze", "Michael Jackson", "Coldplay", "The Weeknd", "Twenty One Pilots", "Stuck In the Sound", "Eminem", "MandoPony"):
+                if known.lower() in t.lower():
+                    a = known
+                    break
+
+    # Strip noisy brackets & trailing metadata tags
+    t = _JUNK_PARENS_RE.sub("", t)
+    t = re.sub(r"\s*[\|\u2551]\s*(?:combates?\s+mortales?.*|batalla\s+de\s+rap.*|keyblade.*|kronno.*|jay-?f.*)$", "", t, flags=re.IGNORECASE)
+    t = _TRAILING_JUNK_RE.sub("", t)
+    t = re.sub(r"\s*\b(?:fnaf\s*minecraft\s*music\s*video|minecraft\s*music\s*video|un\s+show\s+m[aá]s\s+lo\s+que\s+viene\s+cartoon\s+network|lo\s+que\s+viene\s+cartoon\s+network|cartoon\s+network|video\s+oficial|sub\.?\s*espa[nñ]ol)\b", "", t, flags=re.IGNORECASE)
+    t = re.sub(r"\s*\b(?:rap\s+kronno\s+zomber(?:\s*&\s*cyclo)?|kronno\s+zomber(?:\s*&\s*cyclo)?|batalla\s+de\s+rap(?:\s+keyblade)?)\b", "", t, flags=re.IGNORECASE)
+    t = re.sub(r"\s*-\s*the\s+living\s+tombstone\s*$", "", t, flags=re.IGNORECASE)
+    t = re.sub(r"^five\s+nights\s+at\s+freddy'?s\s*\d*\s*song\s*[-:;]\s*", "", t, flags=re.IGNORECASE)
+    t = re.sub(r"\s*;\s*five\s+nights\s+at\s+freddy'?s\s*\d*.*$", "", t, flags=re.IGNORECASE)
+    t = re.sub(r"\s*\|\s*$", "", t)
+    t = re.sub(r"\s{2,}", " ", t).strip(" -|;.,—–")
+
+    # Split "Artist - Song Title" when artist matches prefix or default artist
+    if " - " in t:
+        left, right = [x.strip() for x in t.split(" - ", 1)]
+        if left and right and len(right) >= 3:
+            if is_default_artist or left.lower() == a.lower():
+                if is_default_artist and len(left) <= 32:
+                    a = left
+                t = right
+
+    # Strip leading artist name without dash (e.g. "twenty one pilots Stressed Out")
+    if a and t.lower().startswith(a.lower() + " ") and len(t) > len(a) + 3:
+        t = t[len(a):].strip(" -")
+
+    # Clean trailing "RAP" on "SHAGGY ROGERS VS GOKU RAP" or "SLENDERMAN VS OFFENDERMAN RAP"
+    t = re.sub(r"\s+rap$", "", t, flags=re.IGNORECASE).strip()
+
+    # Smart title-casing ONLY if the whole title was ALL CAPS or all lowercase
+    if t and (t.isupper() or t.islower()):
+        words = t.split()
+        small = {"vs", "vs.", "of", "the", "a", "an", "in", "on", "at", "de", "del", "la", "el", "y"}
+        cased = []
+        for idx, w in enumerate(words):
+            wl = w.lower()
+            if wl in ("vs", "vs."):
+                cased.append("vs")
+            elif idx > 0 and wl in small:
+                cased.append(wl)
+            else:
+                cased.append(w[:1].upper() + w[1:].lower())
+        t = " ".join(cased)
+
+    # Compact common long phrases cleanly if still over max_len
+    if len(t) > max_len:
+        t_comp = re.sub(r"\bthe\s+killer\b", "", t, flags=re.IGNORECASE)
+        t_comp = re.sub(r"\bvoorhees\b", "", t_comp, flags=re.IGNORECASE)
+        t_comp = re.sub(r"\brogers\b", "", t_comp, flags=re.IGNORECASE)
+        t_comp = re.sub(r"\bwerehog\b", "", t_comp, flags=re.IGNORECASE)
+        t_comp = re.sub(r"\bnightmare\s+foxy\b", "N. Foxy", t_comp, flags=re.IGNORECASE)
+        t_comp = re.sub(r"\bslenderman\b", "Slender", t_comp, flags=re.IGNORECASE)
+        t_comp = re.sub(r"(?:'|\u2019)?\btil\s+you\s+get\s+enough\b", "Til Enough", t_comp, flags=re.IGNORECASE)
+        t_comp = re.sub(r"\bvs\.?\b", "vs", t_comp, flags=re.IGNORECASE)
+        t_comp = re.sub(r"\s{2,}", " ", t_comp).strip(" -")
+        if 4 <= len(t_comp) < len(t):
+            t = t_comp
+
+    # Never truncate a "A vs B" battle title into dangling "A vs"! Keep both sides cleanly.
+    if len(t) > max_len and " vs " in t.lower():
+        parts = re.split(r"\s+vs\s+", t, maxsplit=1, flags=re.IGNORECASE)
+        if len(parts) == 2:
+            half = max(6, (max_len - 4) // 2)
+            p1 = parts[0].strip()[:half].rstrip()
+            p2 = parts[1].strip()[: max_len - 4 - len(p1)].rstrip()
+            t = f"{p1} vs {p2}"
+
+    # Hard graceful word-boundary trim so LED capsule NEVER clips mid-word or ends on a dangling connector!
+    if len(t) > max_len:
+        cut = t[:max_len].rstrip()
+        if " " in cut and len(cut.rsplit(" ", 1)[0]) >= max_len // 2:
+            cut = cut.rsplit(" ", 1)[0]
+        t = re.sub(r"\s+(?:vs|de|el|la|the|of|you|a|y|&|'til|til)$", "", cut, flags=re.IGNORECASE).rstrip(" -:,;")
+
+    t = t or str(raw_title or "Mi Canción").strip()[:max_len]
+    a = a or "Mi Música"
+    return t, a
 
 
 def ensure_dirs():

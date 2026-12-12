@@ -2,6 +2,19 @@
 
 All notable changes to **FNF MiMusica Studio** are documented here.
 
+## [v7.0.0] — Pro Vertical Chart Editor, Spotify-Style Playlists & 4K Choreographer
+### Added
+- **Dedicated Pro Vertical 8-Column FNF Chart Editor (`Editor Pro`):** Full-screen workspace modeled after the official FNF V-Slice / Psych Engine Chart Editor with vertical Rival (`←↓↑→`) + Boyfriend (`←↓↑→`) checkerboard columns, vertical vocal/instrumental waveform overlay behind the lanes, synced lyrics gutter, `1/4`–`1/32` & Free snap grid, draggable Hold tails (`Q`/`E`), marquee box selection, `Ctrl+C/X/V`, `1–8` playhead quick-charting, metronome, difficulty copy, 1-click 4K pattern stamps, Precision ms Note Inspector, and side-by-side Live Mini-Highway preview.
+- **Spotify-Style Playlists (Studio + Native In-Game FNF Module):** Create, color, reorder, and export named playlists (`playlists.json`) with difficulty, Shuffle, and Loop. Inside FNF Freeplay, press **`P`** to open the native Playlist overlay, **`Q`** to add/remove any song to your Quick Queue, and **`F8`/`F9`** mid-battle to skip or stop the session; songs automatically advance seamlessly from track to track.
+- **Same-Voice 1v1 Rap Battle Diarizer & Anti-Boredom Guard:** Combines CAM++ biometrics with linguistic fighter-name cues and `[Character]` lyric headers so even 1v1 battles voiced by one actor separate cleanly; assigns 100 % of 3rd/4th guest voices and high-intensity solo sections to Boyfriend while capping long passive Rival waits.
+- **Pro 4K Phrase Choreographer:** Generates learnable, replay-worthy staircases, rolling pendulum waves, DFJK split-hand crossovers, Erect-style rhythm anchors, 2-hand trills, controlled 2-hit mini-jacks, anti-jack jumpstreams, and Erect/Nightmare Hold + opposite-hand accent taps.
+- **Exact Lyrics DP Forced Aligner & URL Importer:** Paste plain lyrics or a lyrics webpage URL (Letras.com, Genius, etc.) to align every line word-for-word to the real voice without altering or deleting user text; recovers leading spoken intros and fixes edit-length drift automatically.
+- **Custom Album Covers, Dynamic Freeplay Themes, Live TV-Head Video & In-Battle HUD:** Auto-generates official Freeplay album art (eliminating *ALBUM PLACEHOLDER*), tints Freeplay to each song's palette, boosts full-mix Freeplay preview audio, adds in-battle timer/progress bar + centered non-overflowing subtitles, live Daddy Dearest CRT TV-Head video playback, and instant in-game difficulty switching (`1–5` in Pause / `F1–F5` in battle).
+
+### Fixed
+- Fixed Studio transport bar (`Mezcla | Solo Voz | Solo Inst | Clic | 1.0x`) vertical clipping on compact viewports.
+- Fixed Windows `Inst.ogg` file-lock errors during chart-only saves and `PauseSubState` crash when opening Change Difficulty.
+
 ## [v5.0.0] — Public FNF Community Edition
 ### Added
 - **All 5 Official FNF v0.8.6 V-Slice Difficulties:** Native automatic generation, preview, editing, and export of **`Easy`**, **`Normal`**, **`Hard`**, **`Erect`**, and **`Nightmare`** (`*-metadata.json`, `*-chart.json`, `*-metadata-erect.json`, `*-chart-erect.json`, and `*-erect.ogg` audio stems) for Freeplay & Story Mode.

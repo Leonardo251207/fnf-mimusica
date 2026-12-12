@@ -199,8 +199,46 @@ def transcribe_basic_pitch(
     return notes
 
 
-def transcribe_whisper_words(voc_st: np.ndarray, sr: int = 44100):
-    """Run Faster-Whisper (int8 CPU) directly on 16kHz float32 array for exact word timestamps."""
+def _detect_best_whisper_language(wm, audio_16k: np.ndarray) -> str:
+    """
+    Detect language from the LOUDEST clean voiced 30-second window (not the first 30s!)
+    so songs with silent or instrumental intros (e.g. Adventure of a Lifetime, Afton Family)
+    NEVER mis-detect Korean/Japanese/noise language!
+    """
+    sr16 = 16000
+    win_n = 30 * sr16
+    if len(audio_16k) <= win_n:
+        sample = audio_16k
+    else:
+        # Score 10s hops by active vocal RMS (exclude extreme clipping or dead silence)
+        hop_n = 10 * sr16
+        best_e, best_s = -1.0, 0
+        for s0 in range(0, max(1, len(audio_16k) - win_n + 1), hop_n):
+            seg = audio_16k[s0 : s0 + win_n]
+            # Measure RMS in 1s chunks and take 65th percentile (favors sustained singing over 1 loud SFX)
+            n_sec = len(seg) // sr16
+            if n_sec < 5:
+                continue
+            rms_sec = np.sqrt(np.mean(seg[: n_sec * sr16].reshape(n_sec, sr16) ** 2, axis=1))
+            score = float(np.percentile(rms_sec, 65))
+            if score > best_e:
+                best_e, best_s = score, s0
+        sample = audio_16k[best_s : best_s + win_n]
+
+    try:
+        lang, prob, _ = wm.detect_language(sample)
+        # Guard against low-confidence CJK/rare language hallucinations on pop/rock singing
+        if lang in ("ko", "ja", "zh", "th", "vi", "ar", "hi", "ru", "uk") and prob < 0.82:
+            return "en"
+        if prob < 0.35:
+            return "en"
+        return str(lang or "en")
+    except Exception:
+        return None
+
+
+def transcribe_whisper_words(voc_st: np.ndarray, sr: int = 44100, language_hint: str = None):
+    """Run Faster-Whisper (int8 CPU) directly on 16kHz float32 array with voiced-window language lock."""
     wm = get_whisper_model()
     if wm is None:
         return {"language": "unknown", "words": []}
@@ -214,17 +252,20 @@ def transcribe_whisper_words(voc_st: np.ndarray, sr: int = 44100):
         mono = mono * (0.65 / pk)
 
     audio_16k = librosa.resample(mono, orig_sr=sr, target_sr=16000).astype(np.float32)
+    det_lang = language_hint or _detect_best_whisper_language(wm, audio_16k)
 
     try:
         # vad_filter=False because Silero speech VAD rejects high falsetto singing (e.g. Michael Jackson / R&B)!
         # Demucs already isolated the vocal stem cleanly.
-        segments, info = wm.transcribe(
-            audio_16k,
-            beam_size=3,
-            word_timestamps=True,
-            vad_filter=False,
-            condition_on_previous_text=False,
-        )
+        kwargs = {
+            "beam_size": 3,
+            "word_timestamps": True,
+            "vad_filter": False,
+            "condition_on_previous_text": False,
+        }
+        if det_lang:
+            kwargs["language"] = det_lang
+        segments, info = wm.transcribe(audio_16k, **kwargs)
         words = []
         for seg in segments:
             if seg.no_speech_prob is not None and seg.no_speech_prob > 0.88:
@@ -247,7 +288,7 @@ def transcribe_whisper_words(voc_st: np.ndarray, sr: int = 44100):
                     "word": txt,
                     "prob": round(prob, 3),
                 })
-        return {"language": str(info.language or "en"), "words": words}
+        return {"language": str(det_lang or info.language or "en"), "words": words}
     except Exception as exc:
         print(f"[Neural] Faster-Whisper error: {exc}")
         return {"language": "unknown", "words": []}

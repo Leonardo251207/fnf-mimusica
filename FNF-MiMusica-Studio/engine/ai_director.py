@@ -19,7 +19,7 @@ DEFAULT_AI_DIRECTIVES = {
     "noteDensity": 1.0,         # 0.65 .. 1.50
     "chordDensity": "normal",   # none | normal | high | extreme
     "holdStyle": "auto",        # auto | long | short | none
-    "patternStyle": "official", # official | stairs | mirror | jacks
+    "patternStyle": "official", # official | technical | stairs | trills | mirror | jacks
 }
 
 
@@ -101,7 +101,13 @@ def resolve_ai_directives(cfg: dict):
     }
     chord_labels = {"none": "Acordes: 0%", "high": "Acordes: Alto (Pro)", "extreme": "Acordes: Extremo"}
     hold_labels = {"long": "Holds: Largos", "short": "Holds: Cortos", "none": "Sin holds (Tap)"}
-    pat_labels = {"stairs": "Patrón: Escaleras", "mirror": "Patrón: Simétrico", "jacks": "Patrón: Jacks"}
+    pat_labels = {
+        "technical": "Patrón: Técnico Pro (Jumpstreams + Crossovers)",
+        "stairs": "Patrón: Escaleras/Rolls",
+        "trills": "Patrón: Trinos",
+        "mirror": "Patrón: Simétrico",
+        "jacks": "Patrón: Jacks",
+    }
 
     prompt_raw = str(d.get("prompt") or "").strip()
     if prompt_raw:
@@ -183,8 +189,12 @@ def resolve_ai_directives(cfg: dict):
             elif any(w in nc for w in ("holds cortos", "notas cortas", "staccato")):
                 d["holdStyle"] = "short"
 
-            if any(w in nc for w in ("escaleras", "stairs", "streams")):
+            if any(w in nc for w in ("tecnico", "technical", "jumpstream", "crossover", "anclas", "desafiante", "patrones pro", "pro 4k")):
+                d["patternStyle"] = "technical"
+            elif any(w in nc for w in ("escaleras", "escalon", "stairs", "rolls", "streams")):
                 d["patternStyle"] = "stairs"
+            elif any(w in nc for w in ("trinos", "trills", "alternado")):
+                d["patternStyle"] = "trills"
             elif any(w in nc for w in ("espejo", "simetrico", "mirror")):
                 d["patternStyle"] = "mirror"
                 d["overrideDuetMirror"] = True

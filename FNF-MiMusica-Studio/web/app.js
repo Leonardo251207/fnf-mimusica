@@ -37,6 +37,8 @@
     stages: [],
     miMusica: [],
     modSongs: [],
+    playlists: [],
+    workspaceView: "studio", // studio | chart | playlists
     sidebarTab: "mod",     // mod | files
     sidebarQuery: "",
     settingsTab: "ai",     // ai | director | fx
@@ -234,12 +236,19 @@
 
   function updatePlayBtn() {
     const b = $("btnPlay");
-    if (state.isPlaying) {
-      b.textContent = "⏸ Pausar";
-      b.classList.add("playing");
-    } else {
-      b.textContent = "▶ Jugar Vista";
-      b.classList.remove("playing");
+    if (b) {
+      if (state.isPlaying) {
+        b.textContent = "⏸ Pausar";
+        b.classList.add("playing");
+      } else {
+        b.textContent = "▶ Reproducir";
+        b.classList.remove("playing");
+      }
+    }
+    const cb = $("ceBtnPlay");
+    if (cb) {
+      cb.textContent = state.isPlaying ? "⏸ Pausar" : "▶ Play";
+      cb.classList.toggle("playing", state.isPlaying);
     }
   }
 
@@ -303,10 +312,28 @@
   }
 
   // =========================================================================
-  // LIVE KARAOKE LYRICS BAR
+  // LIVE KARAOKE LYRICS BAR (Prefers Exact Synced Lyrics -> Whisper Fallback)
   // =========================================================================
   function updateLiveLyrics(curSec) {
     const bar = $("lyricBar");
+    const synced = (state.project && state.project.syncedLyrics) || [];
+    if (synced.length) {
+      let cur = null;
+      for (let i = 0; i < synced.length; i++) {
+        if (curSec >= synced[i].t0 - 0.06 && curSec <= synced[i].t1 + 0.12) {
+          cur = synced[i];
+          break;
+        }
+      }
+      if (!cur) {
+        bar.classList.add("hidden");
+        return;
+      }
+      bar.innerHTML = `<span class="w-active">${escapeHtml(cur.text || cur.txt || "")}</span>`;
+      bar.classList.remove("hidden");
+      return;
+    }
+
     const lyrics = (state.project && state.project.lyrics) || [];
     if (!lyrics.length) {
       bar.classList.add("hidden");
@@ -709,12 +736,17 @@
       ctx.lineTo(x0, h);
       ctx.stroke();
 
-      if (bw > 36) {
+      if (bw > 28) {
         const darkText = i === state.selectedSecIdx && ["bf", "strobe", "melody"].includes(s.type);
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(x0 + 2, 0, Math.max(0, bw - 4), headerH);
+        ctx.clip();
         ctx.fillStyle = darkText ? "#091018" : "#fff";
         ctx.font = "700 10px Inter, Segoe UI, sans-serif";
         ctx.textAlign = "left";
         ctx.fillText(m.label, x0 + 5, 15);
+        ctx.restore();
       }
     }
 
@@ -744,11 +776,29 @@
       }
     }
 
-    // 3. Lyric strip (measured text width -> zero overlapping words!)
+    // 3. Lyric strip (prefer exact LRCLIB synced lyrics when available; fallback to Whisper words)
     ctx.fillStyle = "rgba(12, 11, 28, 0.92)";
     ctx.fillRect(0, headerH, w, lyricH);
+    const syncedLyrs = state.project.syncedLyrics || [];
     const lyrics = state.project.lyrics || [];
-    if (lyrics.length) {
+    if (syncedLyrs.length) {
+      ctx.font = "600 10px Inter, Segoe UI, sans-serif";
+      ctx.fillStyle = "#9beeff";
+      ctx.textAlign = "left";
+      let lastRightX = -100;
+      for (let i = 0; i < syncedLyrs.length; i++) {
+        const lx = t2x(syncedLyrs[i].t0);
+        if (lx >= lastRightX) {
+          const snippet = String(syncedLyrs[i].text || "").replace(/\n/g, " ").trim();
+          const show = snippet.length > 32 ? snippet.slice(0, 30) + "…" : snippet;
+          const tw = ctx.measureText(show).width;
+          if (lx + tw < w - 4) {
+            ctx.fillText(show, lx + 2, headerH + 13);
+            lastRightX = lx + tw + 14;
+          }
+        }
+      }
+    } else if (lyrics.length) {
       ctx.font = "600 10px Inter, Segoe UI, sans-serif";
       ctx.fillStyle = "#9beeff";
       ctx.textAlign = "left";
@@ -920,19 +970,35 @@
 
     ctx.fillStyle = "#12112a";
     ctx.fillRect(0, 0, totalW, GRID_TOP_PAD);
+    const syncedLyrsG = state.project.syncedLyrics || [];
     const lyrics = state.project.lyrics || [];
     ctx.font = "600 10.5px Inter, Segoe UI, sans-serif";
     ctx.fillStyle = "#9beeff";
     ctx.textAlign = "left";
     let lastRightLx = -100;
-    for (let i = 0; i < lyrics.length; i++) {
-      const lx = t2x(lyrics[i].t);
-      if (lx >= lastRightLx) {
-        const word = lyrics[i].w;
-        const tw = ctx.measureText(word).width;
-        if (lx + tw < totalW - 4) {
-          ctx.fillText(word, lx + 2, 16);
-          lastRightLx = lx + tw + 9;
+    if (syncedLyrsG.length) {
+      for (let i = 0; i < syncedLyrsG.length; i++) {
+        const lx = t2x(syncedLyrsG[i].t0);
+        if (lx >= lastRightLx) {
+          const snippet = String(syncedLyrsG[i].text || "").replace(/\n/g, " ").trim();
+          const show = snippet.length > 36 ? snippet.slice(0, 34) + "…" : snippet;
+          const tw = ctx.measureText(show).width;
+          if (lx + tw < totalW - 4) {
+            ctx.fillText(show, lx + 2, 16);
+            lastRightLx = lx + tw + 16;
+          }
+        }
+      }
+    } else {
+      for (let i = 0; i < lyrics.length; i++) {
+        const lx = t2x(lyrics[i].t);
+        if (lx >= lastRightLx) {
+          const word = lyrics[i].w;
+          const tw = ctx.measureText(word).width;
+          if (lx + tw < totalW - 4) {
+            ctx.fillText(word, lx + 2, 16);
+            lastRightLx = lx + tw + 9;
+          }
         }
       }
     }
@@ -1035,7 +1101,8 @@
 
   function markCustomDirty(val = true) {
     state.customDirty = val;
-    $("customDirtyBadge").classList.toggle("hidden", !val);
+    if ($("customDirtyBadge")) $("customDirtyBadge").classList.toggle("hidden", !val);
+    if ($("ceDirtyBadge")) $("ceDirtyBadge").classList.toggle("hidden", !val);
   }
 
   function getActionTimeRange() {
@@ -1176,9 +1243,15 @@
   // Live DFJK / Arrow-Key Tap-to-Chart Recording!
   function toggleLiveRec(forceVal = null) {
     state.liveRec = forceVal !== null ? Boolean(forceVal) : !state.liveRec;
-    $("btnLiveRec").classList.toggle("recording", state.liveRec);
-    $("btnLiveRec").textContent = state.liveRec ? "■ Detener REC" : "● Grabar (DFJK)";
-    $("liveRecHud").classList.toggle("hidden", !state.liveRec);
+    if ($("btnLiveRec")) {
+      $("btnLiveRec").classList.toggle("recording", state.liveRec);
+      $("btnLiveRec").textContent = state.liveRec ? "■ Detener REC" : "● Grabar DFJK";
+    }
+    if ($("ceBtnRec")) {
+      $("ceBtnRec").classList.toggle("recording", state.liveRec);
+      $("ceBtnRec").textContent = state.liveRec ? "■ Detener REC" : "● Grabar DFJK";
+    }
+    if ($("liveRecHud")) $("liveRecHud").classList.toggle("hidden", !state.liveRec);
     state.recActiveKeys = {};
     if (state.liveRec) {
       showToast("🔴 Grabación en vivo activa: pulsa D F J K (o flechas) al ritmo. Mantén pulsado para Hold.");
@@ -1440,22 +1513,28 @@
 
       const hit = findSectionAt(cur);
       const badge = $("liveSectionBadge");
-      if (hit) {
+      if (hit && badge) {
         const m = SEC_META[hit.sec.type] || SEC_META.silence;
         badge.textContent = m.label;
         badge.className = `sec-badge sec-${hit.sec.type}`;
       }
 
-      renderHighway(cur);
-      renderScrubber(cur);
-      if (state.activeTab === "sections") {
-        renderTimeline(cur);
-        if (state.isPlaying && state.zoom > 1) autoScrollWrap("timelineScroll", cur, getTimelineWidth("timelineScroll"), 0);
-      } else {
-        renderNoteGrid(cur);
-        if (state.isPlaying) {
-          const totalW = Math.max(getTimelineWidth("noteGridScroll"), 900 * Math.max(2, state.zoom));
-          autoScrollWrap("noteGridScroll", cur, totalW - GRID_LEFT_PAD, GRID_LEFT_PAD);
+      if (state.workspaceView === "chart") {
+        if (window.ChartEditorPro && window.ChartEditorPro.tick) {
+          window.ChartEditorPro.tick(cur);
+        }
+      } else if (state.workspaceView === "studio") {
+        renderHighway(cur);
+        renderScrubber(cur);
+        if (state.activeTab === "sections") {
+          renderTimeline(cur);
+          if (state.isPlaying && state.zoom > 1) autoScrollWrap("timelineScroll", cur, getTimelineWidth("timelineScroll"), 0);
+        } else {
+          renderNoteGrid(cur);
+          if (state.isPlaying) {
+            const totalW = Math.max(getTimelineWidth("noteGridScroll"), 900 * Math.max(2, state.zoom));
+            autoScrollWrap("noteGridScroll", cur, totalW - GRID_LEFT_PAD, GRID_LEFT_PAD);
+          }
         }
       }
     }
@@ -1481,11 +1560,16 @@
     state.stages = data.stages || [];
     state.miMusica = data.miMusica || [];
     state.modSongs = data.modSongs || [];
+    state.playlists = data.playlists || [];
+    if ($("plNavCount")) $("plNavCount").textContent = state.playlists.length;
 
     populateStagesSelect($("selStage"));
     populateStagesSelect($("modSelStage"));
     renderMiMusica();
     renderModSongs();
+    if (window.PlaylistsUI && window.PlaylistsUI.onDataUpdated) {
+      window.PlaylistsUI.onDataUpdated();
+    }
 
     if (data.activeJobs && data.activeJobs.length > 0 && !state.activeJobId) {
       pollJob(data.activeJobs[0].id);
@@ -1541,21 +1625,20 @@
       const realIdx = state.modSongs.findIndex((x) => x.id === s.id);
       const card = document.createElement("div");
       card.className = "song-item" + (state.project && state.project.id === s.id ? " active" : "");
-      const diffBadge = s.hasErect
-        ? `<span class="mini-tag tag-5diff">5 DIFFS</span>`
-        : `<span class="mini-tag tag-3diff">3 DIFFS</span>`;
+      const tvBadge = s.hasVideo ? `<span class="tag-mini tag-tv">TV</span>` : "";
+      const diffBadge = s.hasErect ? `<span class="tag-mini">5D</span>` : `<span class="tag-mini">3D</span>`;
       card.innerHTML = `
-        <div class="song-top">
-          <span class="song-name" title="${escapeHtml(s.title)}">${escapeHtml(s.title)}</span>
-          <div class="song-actions">
-            <button class="btn-mini" data-act="up" title="Subir en la Week">↑</button>
-            <button class="btn-mini" data-act="down" title="Bajar en la Week">↓</button>
-            <button class="btn-mini btn-danger" data-act="del" title="Quitar del mod">✕</button>
+        <div class="song-info">
+          <div class="song-name" title="${escapeHtml(s.title)}">${escapeHtml(s.title)}</div>
+          <div class="song-sub">
+            <span>${Math.round(s.bpm)} BPM · ${s.hardNotes}n</span>
+            ${diffBadge}${tvBadge}
           </div>
         </div>
-        <div class="song-meta">
-          <span>${Math.round(s.bpm)} BPM · ${s.hardNotes}n</span>
-          <div class="song-badges">${diffBadge}</div>
+        <div class="song-actions">
+          <button class="mini-act" data-act="up" title="Subir en la Week">↑</button>
+          <button class="mini-act" data-act="down" title="Bajar en la Week">↓</button>
+          <button class="mini-act del" data-act="del" title="Quitar del mod">✕</button>
         </div>
       `;
       card.onclick = (e) => {
@@ -1630,13 +1713,38 @@
       b.classList.toggle("active", b.dataset.diff === diff);
     });
     updateDifficultyPills();
+    if (window.ChartEditorPro && window.ChartEditorPro.onDifficultyChange) {
+      window.ChartEditorPro.onDifficultyChange(diff);
+    }
+  }
+
+  function setWorkspaceView(view) {
+    if (!["studio", "chart", "playlists"].includes(view)) view = "studio";
+    state.workspaceView = view;
+    document.querySelectorAll("#workspaceNav button").forEach((b) => {
+      b.classList.toggle("active", b.dataset.view === view);
+    });
+    const hasProj = Boolean(state.project);
+    $("emptyState").classList.toggle("hidden", view !== "studio" || hasProj);
+    $("editorBody").classList.toggle("hidden", view !== "studio" || !hasProj);
+    $("chartProWorkspace").classList.toggle("hidden", view !== "chart");
+    $("playlistsWorkspace").classList.toggle("hidden", view !== "playlists");
+    const row2 = document.querySelector(".topbar-row2");
+    if (row2) row2.classList.toggle("hidden", view === "playlists");
+
+    if (view === "chart") {
+      if ($("ceNoSongState")) $("ceNoSongState").classList.toggle("hidden", hasProj);
+      if ($("ceActiveShell")) $("ceActiveShell").classList.toggle("hidden", !hasProj);
+      if (window.ChartEditorPro && window.ChartEditorPro.onOpen) window.ChartEditorPro.onOpen();
+    } else if (view === "playlists") {
+      if (window.PlaylistsUI && window.PlaylistsUI.onOpen) window.PlaylistsUI.onOpen();
+    }
   }
 
   function applyProjectToUI() {
     const p = state.project;
     if (!p) return;
-    $("emptyState").classList.add("hidden");
-    $("editorBody").classList.remove("hidden");
+    setWorkspaceView(state.workspaceView);
 
     $("activeSongTitle").textContent = p.title;
     $("pillBpm").textContent = `${p.bpm} BPM`;
@@ -1645,18 +1753,18 @@
 
     const has5 = Boolean(p.chart && p.chart.notes && p.chart.notes.erect && p.chart.notes.nightmare);
     $("pillEngine").textContent = has5
-      ? (p.effectiveSource === "melody" ? "IA v5 · Electrónica" : "IA v5 · 5 Dificultades")
+      ? (p.effectiveSource === "melody" ? "IA v6 · Electrónica" : "IA v6 · 5 Dificultades")
       : "IA anterior · Pulsa Re-analizar";
 
     const ai = p.analysisInfo || {};
     const vCnt = ai.detectedVoices ?? (p.effectiveSource === "melody" ? 0 : 1);
     $("pillVoices").textContent = p.effectiveSource === "melody"
-      ? `⚡ Electrónica (${Math.round((ai.electronicScore || 0.7) * 100)}%)`
-      : (vCnt >= 2 ? `👥 ${vCnt} voces` : "🎤 1 voz");
+      ? `Electrónica (${Math.round((ai.electronicScore || 0.7) * 100)}%)`
+      : (ai.rapBattleMode ? `Rap 1v1 (${vCnt} voces)` : (vCnt >= 2 ? `${vCnt} voces` : "1 voz"));
     const dropCnt = (p.sections || []).filter((s) => s.type === "disco" || s.type === "strobe").length;
-    $("pillDrops").textContent = `🪩 ${dropCnt} drops`;
+    $("pillDrops").textContent = `${dropCnt} drops`;
     const burstCnt = (p.fastBursts || []).length;
-    $("pillBursts").textContent = `⚡ ${burstCnt} ráfagas`;
+    $("pillBursts").textContent = `${burstCnt} ráfagas`;
 
     const canEdit = Boolean(p.editableStems);
     $("btnUpgradeAI").disabled = !canEdit;
@@ -1665,6 +1773,7 @@
 
     const cfg = p.settings || {};
     $("inpTitle").value = p.title || "";
+    updateTitleCounter();
     $("inpArtist").value = p.artist || "";
     $("inpBpm").value = p.bpm || 120;
     $("selChartSource").value = cfg.chartSource || "auto";
@@ -1688,8 +1797,25 @@
     $("chkCamera").checked = cfg.cameraDynamics !== false;
     $("chkChords").checked = cfg.hardChords !== false;
     $("chkMirror").checked = cfg.duetMirror !== false;
+    $("chkShowTimer").checked = cfg.showTimer !== false;
+    $("chkShowSubs").checked = cfg.showSubtitles !== false;
+    $("chkTvHead").checked = cfg.tvHeadEnabled !== false;
     $("inpTrimStart").value = p.trimStart ?? 0;
     $("inpTrimEnd").value = p.trimEnd ?? p.duration;
+
+    // Populate Banner & TV-Head tab
+    const b = p.banner || {};
+    $("inpBannerTitle").value = b.title || p.title || "";
+    $("inpBannerSub").value = b.subtitle || p.artist || "MI MÚSICA";
+    $("inpColorPrimary").value = b.primaryColor || "#3b82f6";
+    $("inpColorSecondary").value = b.secondaryColor || "#00e5ff";
+    $("imgBannerPreview").src = `/api/projects/${encodeURIComponent(p.id)}/banner?v=${Date.now()}`;
+    $("inpTvUrl").value = p.sourceUrl || "";
+    updateTvStatusUI(Boolean(p.hasVideo));
+
+    // Populate Exact Synced Lyrics tab
+    $("txtLyricsLrc").value = p.lrcText || "";
+    updateLyricsSourceBadge(p.lyricsSource, (p.syncedLyrics || []).length);
 
     // Populate AI Director controls
     const dir = cfg.aiDirectives || {};
@@ -1703,11 +1829,44 @@
     $("lblDirDensity").textContent = `${dens.toFixed(2)}x`;
     $("txtDirPrompt").value = dir.prompt || "";
     renderAppliedDirectives(p.appliedDirectives || []);
+    if (window.ChartEditorPro && window.ChartEditorPro.onProjectLoaded) {
+      window.ChartEditorPro.onProjectLoaded(p);
+    }
 
     state.selectedRange = null;
     updateDifficultyPills();
     updateSectionInspector();
     updateRangeTargetLabel();
+  }
+
+  function updateTitleCounter() {
+    const el = $("lblTitleCount");
+    if (!el) return;
+    const len = ($("inpTitle").value || "").trim().length;
+    el.textContent = `${len}/24`;
+    el.classList.toggle("over", len > 24);
+  }
+
+  function updateTvStatusUI(hasVid) {
+    const pill = $("lblTvStatus");
+    const rmBtn = $("btnRemoveTvVideo");
+    if (pill) {
+      pill.textContent = hasVid ? "Video activo" : "Sin video";
+      pill.classList.toggle("active", hasVid);
+    }
+    if (rmBtn) rmBtn.classList.toggle("hidden", !hasVid);
+  }
+
+  function updateLyricsSourceBadge(src, count) {
+    const el = $("lblLyricsSource");
+    if (!el) return;
+    const labels = {
+      lrclib_synced: `LRCLIB Exacta · ${count} líneas`,
+      lrclib_plain: `LRCLIB Alineada · ${count} líneas`,
+      manual: `Manual · ${count} líneas`,
+      whisper_fallback: `Whisper · ${count} líneas`,
+    };
+    el.textContent = count > 0 ? (labels[src] || `${count} líneas`) : "Sin letra";
   }
 
   function renderAppliedDirectives(list) {
@@ -1800,6 +1959,9 @@
         duetMirror: $("chkMirror").checked,
         discoLights: $("chkDisco").checked,
         cameraDynamics: $("chkCamera").checked,
+        showTimer: $("chkShowTimer").checked,
+        showSubtitles: $("chkShowSubs").checked,
+        tvHeadEnabled: $("chkTvHead").checked,
         scrollSpeed: {
           easy: parseFloat($("inpSpEasy").value) || 1.9,
           normal: parseFloat($("inpSpNormal").value) || 2.4,
@@ -1887,28 +2049,30 @@
   function openImportModal(filename) {
     state.pendingImportMode = "file";
     state.pendingImportFile = filename;
-    $("modalImportTitle").textContent = "🎵 Importar canción local";
+    $("modalImportTitle").textContent = "Importar canción local";
     $("modalFileLabel").textContent = `Archivo: ${filename}`;
     $("modalFileLabel").classList.remove("hidden");
     $("modUrlBlock").classList.add("hidden");
+    $("modTvRow").classList.add("hidden");
     $("modInpTitle").value = filename.replace(/\.[^.]+$/, "");
     $("modInpArtist").value = "Mi Música";
-    $("btnConfirmImport").textContent = "🚀 Procesar con IA v5";
+    $("btnConfirmImport").textContent = "Procesar con IA v6";
     $("importModal").classList.remove("hidden");
   }
 
   function openUrlImportModal(initialUrl = "") {
     state.pendingImportMode = "url";
     state.pendingImportFile = null;
-    $("modalImportTitle").textContent = "🔗 Importar desde YouTube / URL";
+    $("modalImportTitle").textContent = "Importar desde YouTube / URL";
     $("modalFileLabel").classList.add("hidden");
     $("modUrlBlock").classList.remove("hidden");
+    $("modTvRow").classList.remove("hidden");
     $("urlPreviewCard").classList.add("hidden");
     $("urlProbeStatus").classList.add("hidden");
     $("modInpUrl").value = (initialUrl || "").trim();
     $("modInpTitle").value = "";
     $("modInpArtist").value = "";
-    $("btnConfirmImport").textContent = "🚀 Descargar e integrar con IA v5";
+    $("btnConfirmImport").textContent = "Descargar e integrar con IA v6";
     $("importModal").classList.remove("hidden");
     if ($("modInpUrl").value) {
       probeUrlInModal($("modInpUrl").value);
@@ -1990,11 +2154,12 @@
           title: $("modInpTitle").value.trim(),
           artist: $("modInpArtist").value.trim(),
           settings: commonSettings,
+          downloadVideo: $("modChkVideo").checked,
         }),
       });
       const d = await res.json();
       if (!d.ok) { showToast(d.error || "No se pudo iniciar la descarga", true); return; }
-      showToast("⬇ Descargando audio de YouTube e integrando con IA v5...");
+      showToast("Descargando audio, portada y video desde YouTube...");
       pollJob(d.jobId);
       return;
     }
@@ -2167,16 +2332,235 @@
       renderMiMusica();
     };
 
-    // Settings panel tabs (3 tabs: Canción | Director IA | Vel. y FX)
+    // Settings panel tabs (5 tabs: Canción | Portada & TV | Letra | Director IA | Avanzado)
     $("settingsTabGroup").onclick = (e) => {
       const btn = e.target.closest("button");
       if (!btn) return;
       state.settingsTab = btn.dataset.cfgtab;
       document.querySelectorAll("#settingsTabGroup button").forEach((b) => b.classList.toggle("active", b === btn));
       $("cfgPaneAi").classList.toggle("hidden", state.settingsTab !== "ai");
+      $("cfgPaneMedia").classList.toggle("hidden", state.settingsTab !== "media");
+      $("cfgPaneLyrics").classList.toggle("hidden", state.settingsTab !== "lyrics");
       $("cfgPaneDirector").classList.toggle("hidden", state.settingsTab !== "director");
       $("cfgPaneFx").classList.toggle("hidden", state.settingsTab !== "fx");
     };
+
+    $("inpTitle").oninput = updateTitleCounter;
+
+    // Banner / Custom Album Cover Controls
+    $("btnUploadBanner").onclick = () => $("bannerFileInput").click();
+    $("bannerFileInput").onchange = async (e) => {
+      const f = e.target.files && e.target.files[0];
+      e.target.value = "";
+      if (!f || !state.project) return;
+      showToast("Subiendo imagen y extrayendo colores principales...");
+      try {
+        const res = await fetch(`/api/projects/${encodeURIComponent(state.project.id)}/banner/upload`, {
+          method: "POST",
+          body: f,
+        });
+        const d = await res.json();
+        if (!d.ok) throw new Error(d.error || "Error subiendo imagen");
+        state.project.banner = d.banner;
+        $("inpColorPrimary").value = d.banner.primaryColor || "#3b82f6";
+        $("inpColorSecondary").value = d.banner.secondaryColor || "#00e5ff";
+        $("imgBannerPreview").src = `/api/projects/${encodeURIComponent(state.project.id)}/banner?v=${Date.now()}`;
+        showToast("Portada y colores principales actualizados en FNF.");
+      } catch (err) {
+        showToast(err.message, true);
+      }
+    };
+    $("btnApplyBanner").onclick = async () => {
+      if (!state.project) return;
+      showToast("Generando álbum oficial y colores de Freeplay...");
+      try {
+        const res = await fetch(`/api/projects/${encodeURIComponent(state.project.id)}/banner/update`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            title: $("inpBannerTitle").value.trim(),
+            subtitle: $("inpBannerSub").value.trim(),
+            primaryColor: $("inpColorPrimary").value,
+            secondaryColor: $("inpColorSecondary").value,
+            customColors: true,
+          }),
+        });
+        const d = await res.json();
+        if (!d.ok) throw new Error(d.error || "Error actualizando portada");
+        state.project.banner = d.banner;
+        $("imgBannerPreview").src = `/api/projects/${encodeURIComponent(state.project.id)}/banner?v=${Date.now()}`;
+        showToast("Portada y paleta guardadas en FNF. Pulsa F5 en el juego.");
+      } catch (err) {
+        showToast(err.message, true);
+      }
+    };
+
+    // TV-Head Video Attachment Controls
+    $("btnAttachTvUrl").onclick = async () => {
+      if (!state.project) return;
+      const url = $("inpTvUrl").value.trim();
+      if (!url) { showToast("Pega una URL de YouTube válida.", true); return; }
+      try {
+        const res = await fetch(`/api/projects/${encodeURIComponent(state.project.id)}/video/attach-url`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ url }),
+        });
+        const d = await res.json();
+        if (!d.ok) throw new Error(d.error || "Error iniciando descarga de video");
+        showToast("Descargando video 480p silencioso para TV-Head Rival...");
+        pollJob(d.jobId);
+      } catch (err) {
+        showToast(err.message, true);
+      }
+    };
+    $("btnUploadTvVideo").onclick = () => $("tvFileInput").click();
+    $("tvFileInput").onchange = async (e) => {
+      const f = e.target.files && e.target.files[0];
+      e.target.value = "";
+      if (!f || !state.project) return;
+      showToast(`Procesando ${f.name} para pantalla TV-Head...`);
+      try {
+        const res = await fetch(`/api/projects/${encodeURIComponent(state.project.id)}/video/upload`, {
+          method: "POST",
+          body: f,
+        });
+        const d = await res.json();
+        if (!d.ok) throw new Error(d.error || "Error procesando video");
+        state.project.hasVideo = true;
+        updateTvStatusUI(true);
+        await refreshStatus();
+        showToast("Video TV-Head sincronizado e instalado en FNF.");
+      } catch (err) {
+        showToast(err.message, true);
+      }
+    };
+    $("btnRemoveTvVideo").onclick = async () => {
+      if (!state.project) return;
+      if (!confirm("¿Quitar el video TV-Head de esta canción?")) return;
+      const res = await fetch(`/api/projects/${encodeURIComponent(state.project.id)}/video`, { method: "DELETE" });
+      const d = await res.json();
+      if (d.ok) {
+        state.project.hasVideo = false;
+        updateTvStatusUI(false);
+        await refreshStatus();
+        showToast("Video TV-Head removido.");
+      }
+    };
+
+    // Exact Synced Lyrics Controls (LRCLIB + Manual Editor)
+    $("btnFetchLyrics").onclick = async () => {
+      if (!state.project) return;
+      $("btnFetchLyrics").disabled = true;
+      showToast("Buscando letra exacta en LRCLIB y alineando con la voz...");
+      try {
+        const res = await fetch(`/api/projects/${encodeURIComponent(state.project.id)}/lyrics/fetch`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            title: $("inpTitle").value.trim() || state.project.title,
+            artist: $("inpArtist").value.trim() || state.project.artist,
+          }),
+        });
+        const d = await res.json();
+        if (!d.ok) throw new Error(d.error || "No se encontró letra");
+        state.project.syncedLyrics = d.lines || [];
+        state.project.lyricsSource = d.source || "none";
+        state.project.lrcText = d.lrcText || "";
+        $("txtLyricsLrc").value = state.project.lrcText;
+        updateLyricsSourceBadge(state.project.lyricsSource, state.project.syncedLyrics.length);
+        showToast(
+          d.source === "lrclib_synced"
+            ? `Letra exacta sincronizada (${d.lines.length} líneas, ajuste ${d.offsetApplied}s) y guardada en FNF.`
+            : `Letra encontrada (${d.lines.length} líneas) y sincronizada con el audio.`
+        );
+      } catch (err) {
+        showToast(err.message, true);
+      } finally {
+        $("btnFetchLyrics").disabled = false;
+      }
+    };
+    $("btnImportLyricsUrl").onclick = async () => {
+      if (!state.project) return;
+      const url = ($("inpLyricsUrl").value || "").trim();
+      if (!url) { showToast("Pega primero el enlace (URL) de la página con la letra.", true); return; }
+      $("btnImportLyricsUrl").disabled = true;
+      showToast("Extrayendo letra exacta desde la URL y alineando con la voz...");
+      try {
+        const res = await fetch(`/api/projects/${encodeURIComponent(state.project.id)}/lyrics/import-url`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            url,
+            applyTurns: Boolean($("chkApplyLyricTurns") && $("chkApplyLyricTurns").checked),
+          }),
+        });
+        const d = await res.json();
+        if (!d.ok) throw new Error(d.error || "No se pudo extraer la letra de esa página");
+        state.project.syncedLyrics = d.lines || [];
+        state.project.lyricsSource = "url_aligned";
+        state.project.lrcText = d.lrcText || "";
+        $("txtLyricsLrc").value = state.project.lrcText;
+        updateLyricsSourceBadge("manual", d.count || 0);
+        if (d.sectionsUpdated && d.project) {
+          applyLoadedProject(d.project);
+          showToast(`Letra importada (${d.count} líneas) y turnos 1v1 actualizados en FNF.`);
+        } else {
+          showToast(`Letra importada y alineada (${d.count} líneas exactas, ${d.matchedAnchors || 0} anclas de voz) en FNF.`);
+        }
+      } catch (err) {
+        showToast(err.message, true);
+      } finally {
+        $("btnImportLyricsUrl").disabled = false;
+      }
+    };
+
+    const saveOrAlignLyrics = async (forceRealign) => {
+      if (!state.project) return;
+      const rawTxt = $("txtLyricsLrc").value || "";
+      if (!rawTxt.trim()) { showToast("Pega o busca una letra primero.", true); return; }
+      $("btnSaveLyrics").disabled = true;
+      $("btnForceAlignLyrics").disabled = true;
+      showToast(forceRealign ? "Re-alineando tu letra exacta palabra por palabra con la voz..." : "Sincronizando y guardando subtítulos exactos en FNF...");
+      try {
+        const res = await fetch(`/api/projects/${encodeURIComponent(state.project.id)}/lyrics/save`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            lrcText: rawTxt,
+            forceRealign: Boolean(forceRealign),
+            applyTurns: Boolean($("chkApplyLyricTurns") && $("chkApplyLyricTurns").checked),
+          }),
+        });
+        const d = await res.json();
+        if (!d.ok) throw new Error(d.error || "Error guardando letra");
+        state.project.syncedLyrics = d.lines || [];
+        state.project.lyricsSource = "manual";
+        state.project.lrcText = d.lrcText || "";
+        $("txtLyricsLrc").value = state.project.lrcText;
+        updateLyricsSourceBadge("manual", d.count || 0);
+        if (d.sectionsUpdated && d.project) {
+          applyLoadedProject(d.project);
+          showToast(`Letra sincronizada (${d.count} líneas, ${d.matchedAnchors || 0} anclas) y turnos 1v1 actualizados en FNF.`);
+        } else {
+          showToast(`Subtítulos exactos sincronizados (${d.count} líneas, ${d.matchedAnchors || 0} anclas de voz) y guardados en FNF.`);
+        }
+      } catch (err) {
+        showToast(err.message, true);
+      } finally {
+        $("btnSaveLyrics").disabled = false;
+        $("btnForceAlignLyrics").disabled = false;
+      }
+    };
+    $("btnForceAlignLyrics").onclick = () => saveOrAlignLyrics(true);
+    $("btnSaveLyrics").onclick = () => saveOrAlignLyrics(false);
+
+    // Interactive Guide Modal
+    const openGuide = () => $("guideModal").classList.remove("hidden");
+    $("btnGuide").onclick = openGuide;
+    $("btnEmptyGuide").onclick = openGuide;
+    $("btnCloseGuide").onclick = () => $("guideModal").classList.add("hidden");
+    $("guideModal").onclick = (e) => { if (e.target === $("guideModal")) $("guideModal").classList.add("hidden"); };
 
     // AI Director controls & quick order chips
     $("rngDirDensity").oninput = (e) => {
@@ -2260,23 +2644,31 @@
       setDifficulty(btn.dataset.diff);
     };
 
-    // Lower Editor Tabs (Sections vs 8-Lane Piano Roll)
+    // Top Workspace Switcher (Estudio IA | Editor Pro | Playlists)
+    if ($("workspaceNav")) {
+      $("workspaceNav").onclick = (e) => {
+        const btn = e.target.closest("button");
+        if (!btn) return;
+        setWorkspaceView(btn.dataset.view);
+      };
+    }
+
+    // Lower Editor Tabs (Sections vs Dedicated Pro Chart Editor)
     $("editorTabGroup").onclick = (e) => {
       const btn = e.target.closest("button");
       if (!btn) return;
-      state.activeTab = btn.dataset.tab;
-      document.querySelectorAll("#editorTabGroup button").forEach((b) => b.classList.toggle("active", b === btn));
-      const isNotes = state.activeTab === "notes";
-      $("sectionsView").classList.toggle("hidden", isNotes);
-      $("notesView").classList.toggle("hidden", !isNotes);
-      $("sectionTools").classList.toggle("hidden", isNotes);
-      $("noteTools").classList.toggle("hidden", !isNotes);
-      $("sectionsLegend").classList.toggle("hidden", isNotes);
-      $("noteEditingDiffTag").classList.toggle("hidden", !isNotes);
-      if (isNotes && state.zoom < 4) {
-        state.zoom = 4;
-        document.querySelectorAll("#zoomGroup button").forEach((b) => b.classList.toggle("active", b.dataset.zoom === "4"));
+      if (btn.dataset.tab === "notes") {
+        setWorkspaceView("chart");
+        return;
       }
+      state.activeTab = "sections";
+      document.querySelectorAll("#editorTabGroup button").forEach((b) => b.classList.toggle("active", b.dataset.tab === "sections"));
+      $("sectionsView").classList.remove("hidden");
+      $("notesView").classList.add("hidden");
+      $("sectionTools").classList.remove("hidden");
+      $("noteTools").classList.add("hidden");
+      $("sectionsLegend").classList.remove("hidden");
+      $("noteEditingDiffTag").classList.add("hidden");
     };
 
     $("selNoteSnap").onchange = (e) => { state.noteSnap = parseInt(e.target.value, 10) || 0; };
@@ -2411,6 +2803,11 @@
       // Priority 1: Live DFJK / Arrow Recording Keys
       if (state.liveRec && !e.ctrlKey && !e.metaKey && !e.altKey && handleLiveRecKeyDown(e)) return;
 
+      // Priority 2: Dedicated Pro Vertical Chart Editor shortcuts
+      if (state.workspaceView === "chart" && window.ChartEditorPro && window.ChartEditorPro.handleKeyDown) {
+        if (window.ChartEditorPro.handleKeyDown(e)) return;
+      }
+
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") {
         e.preventDefault();
         if (state.customDirty) $("btnSaveCustomNotes").click();
@@ -2461,8 +2858,74 @@
   function setMixMode(mode) {
     state.mixMode = mode;
     document.querySelectorAll("#mixGroup button").forEach((b) => b.classList.toggle("active", b.dataset.mix === mode));
+    document.querySelectorAll("#ceMixGroup button").forEach((b) => b.classList.toggle("active", b.dataset.mix === mode));
     applyMixGains();
   }
+
+  function performUndo() {
+    if (!state.undoStack.length || !state.project) return false;
+    const last = state.undoStack.pop();
+    const curSnap = JSON.stringify(state.project.chart.notes[last.diff] || []);
+    state.redoStack.push({ diff: last.diff, snap: curSnap });
+    state.project.chart.notes[last.diff] = JSON.parse(last.snap);
+    markCustomDirty(true);
+    updateDifficultyPills();
+    showToast("↶ Cambio deshecho.");
+    return true;
+  }
+
+  function performRedo() {
+    if (!state.redoStack.length || !state.project) return false;
+    const nxt = state.redoStack.pop();
+    const curSnap = JSON.stringify(state.project.chart.notes[nxt.diff] || []);
+    state.undoStack.push({ diff: nxt.diff, snap: curSnap });
+    state.project.chart.notes[nxt.diff] = JSON.parse(nxt.snap);
+    markCustomDirty(true);
+    updateDifficultyPills();
+    showToast("↷ Cambio rehecho.");
+    return true;
+  }
+
+  function saveCustomNotesNow() {
+    if (!state.project || !state.project.chart) return;
+    runRebuild(false, { saveCustomNotesOnly: true, customNotes: state.project.chart.notes });
+  }
+
+  // Expose clean shared API for chart_editor_pro.js & playlists_ui.js
+  window.StudioBridge = {
+    state,
+    ALL_DIFFS,
+    DIFF_LABELS,
+    DEFAULT_SPEEDS,
+    SEC_META,
+    LANE_COLORS,
+    LANE_ANGLES,
+    showToast,
+    fmtTime,
+    fmtShort,
+    escapeHtml,
+    drawArrow,
+    getCurrentTime,
+    startAudio,
+    stopAudio,
+    seekTo,
+    setMixMode,
+    setDifficulty,
+    setWorkspaceView,
+    toggleLiveRec,
+    pushUndo,
+    undo: performUndo,
+    redo: performRedo,
+    markCustomDirty,
+    dedupeSortNotes,
+    updateDifficultyPills,
+    saveCustomNotes: saveCustomNotesNow,
+    playHitsound,
+    ensureAudioCtx,
+    refreshStatus,
+    openProject,
+    findSectionAt,
+  };
 
   bindEvents();
   refreshStatus().then(() => {

@@ -124,3 +124,81 @@ def extract_block_embeddings(voc_st: np.ndarray, blocks: list, sr: int = 44100) 
         if emb is not None:
             out[idx] = emb
     return out
+
+
+def extract_sliding_embeddings(
+    voc_st: np.ndarray,
+    voc_active: np.ndarray,
+    step_s: float = 0.25,
+    sr: int = 44100,
+    win_s: float = 2.4,
+    hop_s: float = 0.75,
+):
+    """
+    Fine-grained sliding-window CAM++ 3D-Speaker voiceprint extractor for v6 Rap Battle & Duet Diarization!
+    Computes 192-dim speaker embeddings every `hop_s` seconds across voiced audio, and derives a
+    per-grid speaker-change novelty curve `cam_change` (cosine distance between left & right 3.0s context)
+    BEFORE slicing blocks so two rappers NEVER get mixed into the same block!
+    Returns `(times, embs_array, cam_change_on_grid)`.
+    """
+    n_grid = len(voc_active)
+    cam_change = np.zeros(n_grid, dtype=np.float32)
+    sess_tuple = get_speaker_session()
+    if sess_tuple is None or n_grid < 8:
+        return np.array([], dtype=np.float32), np.zeros((0, 192), dtype=np.float32), cam_change
+
+    voc_mono = voc_st.mean(axis=1).astype(np.float32)
+    dur_s = len(voc_mono) / float(sr)
+    v16 = librosa.resample(voc_mono, orig_sr=sr, target_sr=16000).astype(np.float32)
+
+    hop_rms = 320  # 20ms at 16 kHz
+    n_f = len(v16) // hop_rms
+    if n_f < 25:
+        return np.array([], dtype=np.float32), np.zeros((0, 192), dtype=np.float32), cam_change
+    rms = np.sqrt(np.mean(v16[: n_f * hop_rms].reshape(-1, hop_rms) ** 2, axis=1))
+    thr = max(0.009, float(np.percentile(rms, 85)) * 0.20)
+
+    times = []
+    embs = []
+    half_w = win_s * 0.5
+    t = half_w
+    while t <= dur_s - 0.5:
+        k_center = min(n_grid - 1, max(0, int(t / step_s)))
+        ka = max(0, int((t - half_w) / step_s))
+        kb = min(n_grid, int((t + half_w) / step_s))
+        if kb > ka and np.mean(voc_active[ka:kb]) >= 0.35:
+            fa = max(0, int((t - half_w) * 50))
+            fb = min(n_f, int((t + half_w) * 50))
+            act = np.where(rms[fa:fb] >= thr)[0]
+            if len(act) >= 32:  # >= 0.64s of voiced speech
+                seg = np.concatenate([v16[(fa + i) * hop_rms : (fa + i + 1) * hop_rms] for i in act])
+                if len(seg) >= 8000:
+                    emb = _compute_embedding(sess_tuple, seg)
+                    if emb is not None:
+                        times.append(float(t))
+                        embs.append(emb)
+        t += hop_s
+
+    if len(embs) < 4:
+        return np.asarray(times, dtype=np.float32), np.zeros((0, 192), dtype=np.float32), cam_change
+
+    t_arr = np.asarray(times, dtype=np.float32)
+    E = np.stack(embs, axis=0).astype(np.float32)
+
+    # Compute left-vs-right 3.2s context cosine distance at every sliding timestamp -> project onto step_s grid
+    ctx_s = 3.2
+    for i in range(len(t_arr)):
+        ti = float(t_arr[i])
+        left_mask = (t_arr >= ti - ctx_s - 0.4) & (t_arr < ti - 0.35)
+        right_mask = (t_arr > ti + 0.35) & (t_arr <= ti + ctx_s + 0.4)
+        if np.any(left_mask) and np.any(right_mask):
+            ml = np.mean(E[left_mask], axis=0)
+            ml /= (np.linalg.norm(ml) + 1e-8)
+            mr = np.mean(E[right_mask], axis=0)
+            mr /= (np.linalg.norm(mr) + 1e-8)
+            dist = float(max(0.0, 1.0 - float(np.dot(ml, mr))))
+            gk0 = max(0, int((ti - hop_s * 0.6) / step_s))
+            gk1 = min(n_grid, int((ti + hop_s * 0.6) / step_s) + 1)
+            cam_change[gk0:gk1] = np.maximum(cam_change[gk0:gk1], dist)
+
+    return t_arr, E, cam_change

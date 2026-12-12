@@ -12,4 +12,5 @@ pretty-midi
 resampy
 mir-eval
 yt-dlp
+Pillow
 beat-this @ https://github.com/CPJKU/beat_this/archive/main.zip
