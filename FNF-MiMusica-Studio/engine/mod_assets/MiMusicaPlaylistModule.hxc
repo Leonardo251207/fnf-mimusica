@@ -966,15 +966,42 @@ class MiMusicaPlaylistModule extends Module
         }
         catch (e:Dynamic) {}
 
+        try
+        {
+          if (FlxG.sound.music != null)
+          {
+            FlxG.sound.music.volume = 0;
+            FlxG.sound.music.stop();
+          }
+        }
+        catch (e:Dynamic) {}
+        try
+        {
+          if (PlayState.instance != null)
+          {
+            if (PlayState.instance.vocals != null)
+            {
+              PlayState.instance.vocals.volume = 0;
+              PlayState.instance.vocals.stop();
+            }
+            PlayState.instance.mayPauseGame = false;
+            PlayState.instance.isInCountdown = false;
+            PlayState.instance.startingSong = true;
+          }
+        }
+        catch (e:Dynamic) {}
+
         PlayStatePlaylist.isStoryMode = false;
         trace('[MiMusicaPlaylist] Loading track ' + (sessionIndex + 1) + '/' + sessionQueue.length + ': ' + sid + ' (' + resolved.diff + ')');
+        // CRITICAL: Pass shouldStopMusic = false so LoadingState does NOT null FlxG.sound.music
+        // mid-frame while PlayState.update() still runs line 1172 (if (FlxG.sound.music.playing))!
         LoadingState.loadPlayState({
           targetSong: song,
           targetDifficulty: resolved.diff,
           targetVariation: resolved.variation,
           practiceMode: isPractice,
           botPlayMode: isBot
-        }, true);
+        }, false);
         return true;
       }
 

@@ -2,6 +2,10 @@
 
 All notable changes to **FNF MiMusica Studio** are documented here.
 
+## [v7.0.2] — Hotfix: Mid-Battle `[F8]` Skip & `[F1–F5]` Difficulty Switch Crash
+### Fixed
+- **Mid-Battle `PlayState.hx#1172` Null Object Reference on `[F8]` / `[F1–F5]`:** Calling `LoadingState.loadPlayState(..., true)` from `Module.onUpdate()` nulled `FlxG.sound.music` mid-frame while `PlayState.update()` still executed `if (FlxG.sound.music.playing)`. Switched both `MiMusicaPlaylistModule.hxc` and `MiMusicaPauseModule.hxc` (`engine/banner_gen.py`) to cleanly mute/stop audio and pass `shouldStopMusic = false` (matching official V-Slice `PlayState.hx`), eliminating the crash completely.
+
 ## [v7.0.1] — Hotfix: Freeplay Playlist Menu (`[P]`) Freeze Fix
 ### Fixed
 - **Freeplay Playlist Modal Freeze (`[P]`):** Replaced plain `flixel.FlxSubState` with `funkin.ui.MusicBeatSubState` in `MiMusicaPlaylistModule.hxc` so FNF V-Slice `v0.8.6` continues dispatching `UpdateScriptEvent` to modules every frame while the Playlist modal is open (previously `onUpdate` stopped firing and froze Freeplay input).

@@ -1070,13 +1070,24 @@ class MiMusicaPauseModule extends Module
       try { isPractice = PlayState.instance.isPracticeMode; } catch (e:Dynamic) {}
       try { isBot = PlayState.instance.isBotPlayMode; } catch (e:Dynamic) {}
 
+      try { if (FlxG.sound.music != null) { FlxG.sound.music.volume = 0; FlxG.sound.music.stop(); } } catch (e:Dynamic) {}
+      try
+      {
+        if (PlayState.instance.vocals != null) { PlayState.instance.vocals.volume = 0; PlayState.instance.vocals.stop(); }
+        PlayState.instance.mayPauseGame = false;
+        PlayState.instance.isInCountdown = false;
+        PlayState.instance.startingSong = true;
+      }
+      catch (e:Dynamic) {}
+
+      // Pass shouldStopMusic = false so FlxG.sound.music is NOT nulled mid-frame before PlayState.hx#1172!
       LoadingState.loadPlayState({
         targetSong: song,
         targetDifficulty: diffId,
         targetVariation: varId,
         practiceMode: isPractice,
         botPlayMode: isBot
-      }, true);
+      }, false);
     }
     catch (e:Dynamic)
     {
