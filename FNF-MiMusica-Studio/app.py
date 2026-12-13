@@ -12,7 +12,7 @@ import uuid
 import webbrowser
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import urlparse, parse_qs, unquote
+from urllib.parse import urlparse, parse_qs, unquote, quote
 
 from engine.config import (
     MI_MUSICA_DIR,
@@ -290,6 +290,103 @@ def start_reanalyze_job(song_id: str, payload: dict):
     return job_id
 
 
+EXPORTS_CACHE = {}
+EXPORTS_LOCK = threading.Lock()
+
+
+def _prune_old_exports(max_age_sec: float = 1200.0):
+    now = time.time()
+    stale = []
+    with EXPORTS_LOCK:
+        for tok, info in list(EXPORTS_CACHE.items()):
+            if now - float(info.get("createdAt", 0.0)) > max_age_sec:
+                stale.append(info.get("path"))
+                EXPORTS_CACHE.pop(tok, None)
+    for p in stale:
+        if p and os.path.isfile(p):
+            try:
+                os.remove(p)
+            except OSError:
+                pass
+
+
+def start_zip_export_job(kind: str, params: dict) -> str:
+    """Build Android or Psych ZIP asynchronously with live progress + instant cached download URL."""
+    _prune_old_exports()
+    job_id = uuid.uuid4().hex[:10]
+    kind = "psych" if str(kind or "").lower() == "psych" else "android"
+    label = "Psych Engine ZIP" if kind == "psych" else "Android ZIP"
+    with JOBS_LOCK:
+        JOBS[job_id] = {
+            "id": job_id,
+            "kind": kind,
+            "status": "running",
+            "percent": 4,
+            "stage": f"Iniciando empaquetado de {label}...",
+            "songId": params.get("song_id"),
+            "downloadUrl": None,
+            "filename": None,
+            "sizeBytes": 0,
+            "sizeMB": 0.0,
+            "songs": 0,
+            "error": None,
+            "createdAt": time.time(),
+            "updatedAt": time.time(),
+        }
+
+    def worker():
+        try:
+            def on_p(pct, msg):
+                update_job(job_id, percent=int(pct), stage=str(msg))
+
+            sid = (params.get("song_id") or "").strip() or None
+            if kind == "psych":
+                zip_path, dl_name, stats = build_psych_mod_zip(song_id=sid, progress_cb=on_p)
+            else:
+                zip_path, dl_name, stats = build_android_mod_zip(
+                    song_id=sid,
+                    include_videos=bool(params.get("include_videos", True)),
+                    lite_video=bool(params.get("lite_video", True)),
+                    fnf_version=str(params.get("fnf_version") or "0.8.0"),
+                    progress_cb=on_p,
+                )
+            fsize = os.path.getsize(zip_path)
+            tok = uuid.uuid4().hex[:12]
+            with EXPORTS_LOCK:
+                EXPORTS_CACHE[tok] = {
+                    "path": zip_path,
+                    "filename": dl_name,
+                    "size": fsize,
+                    "sizeMB": stats.get("sizeMB", round(fsize / (1024 * 1024), 2)),
+                    "songs": stats.get("songs", 0),
+                    "createdAt": time.time(),
+                }
+            dl_url = f"/api/export-zip/file/{tok}/{quote(dl_name)}"
+            update_job(
+                job_id,
+                status="done",
+                percent=100,
+                stage=f"¡Listo! {dl_name} ({stats.get('sizeMB', 0)} MB)",
+                downloadUrl=dl_url,
+                filename=dl_name,
+                sizeBytes=fsize,
+                sizeMB=stats.get("sizeMB", 0.0),
+                songs=stats.get("songs", 0),
+            )
+        except Exception as exc:
+            traceback.print_exc()
+            update_job(
+                job_id,
+                status="error",
+                stage=f"Error al crear {label}",
+                error=str(exc),
+            )
+
+    t = threading.Thread(target=worker, daemon=True)
+    t.start()
+    return job_id
+
+
 class StudioHandler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
@@ -383,6 +480,35 @@ class StudioHandler(BaseHTTPRequestHandler):
                     "playlists": load_playlists(),
                     "activeJobs": active,
                 })
+                return
+
+            if path.startswith("/api/export-zip/file/"):
+                parts = path[len("/api/export-zip/file/"):].split("/", 1)
+                tok = parts[0].strip() if parts else ""
+                with EXPORTS_LOCK:
+                    info = EXPORTS_CACHE.get(tok)
+                if not info or not os.path.isfile(info["path"]):
+                    self._send_error_json("El archivo ZIP expiró o no existe. Pulsa descargar de nuevo.", HTTPStatus.NOT_FOUND)
+                    return
+                zip_path = info["path"]
+                dl_name = info["filename"]
+                file_size = os.path.getsize(zip_path)
+                self.send_response(HTTPStatus.OK)
+                self.send_header("Content-Type", "application/zip")
+                self.send_header("Content-Disposition", f'attachment; filename="{dl_name}"')
+                self.send_header("Content-Length", str(file_size))
+                self.send_header("Accept-Ranges", "none")
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                try:
+                    with open(zip_path, "rb") as f:
+                        while True:
+                            chunk = f.read(65536)
+                            if not chunk:
+                                break
+                            self.wfile.write(chunk)
+                except (BrokenPipeError, ConnectionResetError):
+                    pass
                 return
 
             if path == "/api/export-android-zip":
@@ -614,6 +740,13 @@ class StudioHandler(BaseHTTPRequestHandler):
                 chart_only = (qs.get("chartOnly", ["0"])[0] == "1") or bool(body.get("chartOnly", False))
                 proj = rebuild_project(sid, body, chart_only=chart_only)
                 self._send_json({"ok": True, "project": proj})
+                return
+
+            if path == "/api/export-zip/start":
+                body = self._read_json_body()
+                kind = str(body.get("kind") or "android").strip().lower()
+                job_id = start_zip_export_job(kind, body)
+                self._send_json({"ok": True, "jobId": job_id})
                 return
 
             if path.startswith("/api/projects/") and path.endswith("/banner/upload"):

@@ -320,11 +320,19 @@ end
 '''
 
 
-def build_psych_mod_zip(song_id: str = None) -> tuple[str, str, dict]:
+def build_psych_mod_zip(song_id: str = None, progress_cb=None) -> tuple[str, str, dict]:
     """
     Build a ready-to-install Psych Engine ZIP (`MiMusica-Psych/` + `LEEME_PSYCH.txt`).
     Returns `(zip_path, download_filename, stats_dict)`.
     """
+    def _prog(pct, msg):
+        if progress_cb:
+            try:
+                progress_cb(int(pct), str(msg))
+            except Exception:
+                pass
+
+    _prog(8, "Preparando estructura de mod para Psych Engine...")
     songs_data_root = os.path.join(MOD_DIR, "data", "songs")
     available_ids = []
     if os.path.isdir(songs_data_root):
@@ -365,7 +373,10 @@ def build_psych_mod_zip(song_id: str = None) -> tuple[str, str, dict]:
         zf.writestr("MiMusica-Psych/pack.json", json.dumps(pack_json, indent=2, ensure_ascii=False).encode("utf-8"))
         files_added += 2
 
-        for sid in selected_ids:
+        n_sel = max(1, len(selected_ids))
+        for idx_s, sid in enumerate(selected_ids):
+            base_pct = 16 + int((idx_s / float(n_sel)) * 74)
+            _prog(base_pct, f"Convirtiendo a Psych Engine ({idx_s + 1}/{n_sel}): {sid[:26]}...")
             sdata_dir = os.path.join(MOD_DIR, "data", "songs", sid)
             saud_dir = os.path.join(MOD_DIR, "songs", sid)
             meta_p = os.path.join(sdata_dir, f"{sid}-metadata.json")
@@ -442,14 +453,15 @@ def build_psych_mod_zip(song_id: str = None) -> tuple[str, str, dict]:
             zf.writestr(f"MiMusica-Psych/data/{psych_slug}/mimusica_hud.lua", lua_src.encode("utf-8"))
             files_added += 1
 
-            # Universal Audio: Inst.ogg + merged Voices.ogg
+            # Universal Audio: Inst.ogg + merged Voices.ogg (already compressed -> ZIP_STORED = 10x faster!)
             inst_p = os.path.join(saud_dir, "Inst.ogg")
             if os.path.isfile(inst_p):
-                zf.write(inst_p, f"MiMusica-Psych/songs/{psych_slug}/Inst.ogg")
+                zf.write(inst_p, f"MiMusica-Psych/songs/{psych_slug}/Inst.ogg", compress_type=zipfile.ZIP_STORED)
                 files_added += 1
+            _prog(min(93, base_pct + 4), f"Mezclando audio universal ({idx_s + 1}/{n_sel})...")
             merged_v = _ensure_merged_voices_ogg(sid, saud_dir)
             if merged_v and os.path.isfile(merged_v):
-                zf.write(merged_v, f"MiMusica-Psych/songs/{psych_slug}/Voices.ogg")
+                zf.write(merged_v, f"MiMusica-Psych/songs/{psych_slug}/Voices.ogg", compress_type=zipfile.ZIP_STORED)
                 files_added += 1
 
         # Write Psych Week JSON so all songs immediately show up in Freeplay & Story Mode!
@@ -472,6 +484,8 @@ def build_psych_mod_zip(song_id: str = None) -> tuple[str, str, dict]:
             json.dumps(week_json, indent=2, ensure_ascii=False).encode("utf-8"),
         )
         files_added += 1
+
+    _prog(98, "Finalizando archivo Psych Engine ZIP...")
 
     size_mb = round(os.path.getsize(zip_path) / (1024 * 1024), 2)
     return zip_path, dl_name, {

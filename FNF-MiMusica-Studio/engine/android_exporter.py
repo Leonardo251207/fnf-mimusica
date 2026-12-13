@@ -109,6 +109,7 @@ def build_android_mod_zip(
     include_videos: bool = True,
     lite_video: bool = True,
     fnf_version: str = "0.8.0",
+    progress_cb=None,
 ) -> tuple[str, str, dict]:
     """
     Build a ready-to-install Android ZIP containing `MiMusica/` + `LEEME_ANDROID.txt`.
@@ -116,6 +117,14 @@ def build_android_mod_zip(
     written cleanly into `MiMusica/_polymod_meta.json` inside the ZIP!
     Returns `(zip_path, download_filename, stats_dict)`.
     """
+    def _prog(pct, msg):
+        if progress_cb:
+            try:
+                progress_cb(int(pct), str(msg))
+            except Exception:
+                pass
+
+    _prog(8, "Preparando módulos táctiles y metadatos de FNF Mobile...")
     os.makedirs(MOD_DIR, exist_ok=True)
     # Guarantee latest touch-enabled in-game modules & polymod metadata exist before packing!
     ensure_polymod_meta()
@@ -221,7 +230,10 @@ def build_android_mod_zip(
                 files_added += 1
 
         # 5) Per-song data, audio stems, scripts, albums, banners, and optional mobile TV-Head video
-        for sid in selected_ids:
+        n_sel = max(1, len(selected_ids))
+        for idx_s, sid in enumerate(selected_ids):
+            base_pct = 18 + int((idx_s / float(n_sel)) * 74)
+            _prog(base_pct, f"Empaquetando canción {idx_s + 1}/{n_sel}: {sid[:26]}...")
             # data/songs/<sid>/*
             sd = os.path.join(MOD_DIR, "data", "songs", sid)
             if os.path.isdir(sd):
@@ -256,13 +268,16 @@ def build_android_mod_zip(
             ):
                 ap = os.path.join(MOD_DIR, rel_asset)
                 if os.path.isfile(ap):
-                    zf.write(ap, "MiMusica/" + rel_asset.replace("\\", "/"))
+                    ctype = zipfile.ZIP_STORED if ap.lower().endswith(".png") else zipfile.ZIP_DEFLATED
+                    zf.write(ap, "MiMusica/" + rel_asset.replace("\\", "/"), compress_type=ctype)
                     files_added += 1
 
             # TV-Head video (optional + mobile 360p transcode for smooth Android RAM!)
             if include_videos:
                 vp = os.path.join(MOD_DIR, "videos", "videos", f"mm-{sid}.mp4")
                 if os.path.isfile(vp):
+                    if lite_video:
+                        _prog(min(94, base_pct + 4), f"Optimizando video TV-Head 360p ({idx_s + 1}/{n_sel})...")
                     use_vp = _ensure_mobile_tv_video(vp, sid) if lite_video else vp
                     zf.write(
                         use_vp,
@@ -271,6 +286,8 @@ def build_android_mod_zip(
                     )
                     files_added += 1
                     videos_added += 1
+
+    _prog(98, "Finalizando archivo Android ZIP...")
 
     size_mb = round(os.path.getsize(zip_path) / (1024 * 1024), 2)
     stats = {

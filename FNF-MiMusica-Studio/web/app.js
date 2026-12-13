@@ -2636,6 +2636,8 @@
 
     // Android ZIP Export Modal
     const openAndroidModal = () => {
+      const hasSongs = (state.modSongs && state.modSongs.length > 0);
+      if ($("btnDownloadAndroidAll")) $("btnDownloadAndroidAll").disabled = !hasSongs;
       if ($("btnDownloadAndroidCur")) {
         $("btnDownloadAndroidCur").disabled = !state.project;
         $("btnDownloadAndroidCur").textContent = state.project
@@ -2644,60 +2646,120 @@
       }
       if ($("androidExportModal")) $("androidExportModal").classList.remove("hidden");
     };
-    // Reliable fetch -> Blob ZIP downloader (fixes Android Chrome 0.00kB/0.02kB DownloadManager errors on Colab/Cloudflare!)
-    const downloadZipSafe = async (url, fallbackFilename, label) => {
-      showToast(`Empaquetando ${label}... no cierres esta pestaña (puede tardar unos segundos).`);
-      try {
-        const res = await fetch(url, { credentials: "same-origin", cache: "no-store" });
-        if (!res.ok) {
-          let errMsg = `Error HTTP ${res.status}`;
-          try {
-            const ct = res.headers.get("content-type") || "";
-            if (ct.includes("application/json")) {
-              const j = await res.json();
-              if (j && j.error) errMsg = j.error;
-            } else {
-              const txt = (await res.text()).trim();
-              if (txt) errMsg = txt.slice(0, 180);
-            }
-          } catch (_) {}
-          showToast(`No se pudo generar el ZIP: ${errMsg}`, true);
-          return;
-        }
-        const blob = await res.blob();
-        if (!blob || blob.size < 256) {
-          showToast("El ZIP llegó vacío. Asegúrate de haber guardado al menos una canción primero.", true);
-          return;
-        }
-        let filename = fallbackFilename;
-        const disp = res.headers.get("content-disposition") || "";
-        const m = disp.match(/filename="?([^";]+)"?/i);
-        if (m && m[1]) filename = m[1];
 
-        const blobUrl = URL.createObjectURL(blob);
+    // Async 2-Step ZIP Export with Live Progress Bar + Instant Direct Save Button
+    // Fixes BOTH Cloudflare/Colab proxy timeouts AND Android Chrome blocked blob a.click()!
+    const runAsyncZipExport = async (kind, payload, ui) => {
+      const box = $(ui.box);
+      const stageEl = $(ui.stage);
+      const pctEl = $(ui.pct);
+      const barEl = $(ui.bar);
+      const readyBox = $(ui.ready);
+      const metaEl = $(ui.meta);
+      const linkEl = $(ui.link);
+      const btns = (ui.buttons || []).map((id) => $(id)).filter(Boolean);
+      const prevDisabled = btns.map((b) => b.disabled);
+      btns.forEach((b) => { b.disabled = true; });
+
+      const setProg = (pct, msg, isErr = false) => {
+        if (box) {
+          box.classList.remove("hidden");
+          box.classList.toggle("error", Boolean(isErr));
+        }
+        if (stageEl) stageEl.textContent = msg;
+        if (pctEl) pctEl.textContent = isErr ? "Error" : `${Math.max(0, Math.min(100, Math.round(pct)))}%`;
+        if (barEl) barEl.style.width = `${isErr ? 100 : Math.max(4, Math.min(100, Math.round(pct)))}%`;
+      };
+
+      if (readyBox) readyBox.classList.add("hidden");
+      setProg(5, "Iniciando empaquetado en el servidor...");
+
+      try {
+        const startRes = await fetch("/api/export-zip/start", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ kind, ...payload }),
+        });
+        const startData = await startRes.json();
+        if (!startRes.ok || !startData.ok || !startData.jobId) {
+          throw new Error((startData && startData.error) || `Error HTTP ${startRes.status}`);
+        }
+        const jid = startData.jobId;
+        let finalJob = null;
+        for (let i = 0; i < 360; i++) {
+          await new Promise((r) => setTimeout(r, 450));
+          const jr = await fetch(`/api/jobs/${encodeURIComponent(jid)}`, { cache: "no-store" });
+          const jd = await jr.json();
+          if (!jr.ok || !jd.ok || !jd.job) {
+            throw new Error((jd && jd.error) || "Se perdió el estado del empaquetado.");
+          }
+          const job = jd.job;
+          setProg(job.percent || 10, job.stage || "Empaquetando archivos...");
+          if (job.status === "done") {
+            finalJob = job;
+            break;
+          }
+          if (job.status === "error") {
+            throw new Error(job.error || job.stage || "Error generando el archivo ZIP.");
+          }
+        }
+        if (!finalJob || !finalJob.downloadUrl) {
+          throw new Error("Tiempo de espera agotado al empaquetar el ZIP.");
+        }
+
+        const fname = finalJob.filename || (kind === "psych" ? "MiMusica-PsychEngine.zip" : "MiMusica-Android.zip");
+        const mb = Number(finalJob.sizeMB || 0).toFixed(2);
+        const sCnt = Number(finalJob.songs || 0);
+        setProg(100, `¡Archivo ZIP listo para guardar! (${mb} MB)`);
+
+        if (metaEl) {
+          metaEl.textContent = `✅ ${fname} · ${mb} MB · ${sCnt} ${sCnt === 1 ? "canción" : "canciones"}`;
+        }
+        if (linkEl) {
+          linkEl.href = finalJob.downloadUrl;
+          linkEl.setAttribute("download", fname);
+          linkEl.textContent = `⬇ Guardar archivo ZIP (${mb} MB)`;
+        }
+        if (readyBox) readyBox.classList.remove("hidden");
+
+        // Trigger immediate native download (0 ms TTFB static file!) AND keep big tappable button visible for mobile Chrome!
         const a = document.createElement("a");
-        a.href = blobUrl;
-        a.download = filename;
+        a.href = finalJob.downloadUrl;
+        a.download = fname;
+        a.style.display = "none";
         document.body.appendChild(a);
         a.click();
         a.remove();
-        setTimeout(() => URL.revokeObjectURL(blobUrl), 25000);
-        const mb = (blob.size / (1024 * 1024)).toFixed(2);
-        showToast(`¡Descarga lista! ${filename} (${mb} MB) guardado en Descargas.`);
+        showToast(`¡Pack listo! ${fname} (${mb} MB). Si no baja solo, toca el botón dentro de la ventana.`);
       } catch (err) {
-        showToast(`Error de conexión al descargar ${label}: ${err.message || err}. Verifica que la pestaña de Colab siga abierta.`, true);
+        const msg = err && err.message ? err.message : String(err);
+        setProg(0, `No se pudo generar el ZIP: ${msg}`, true);
+        showToast(`Error al exportar ZIP: ${msg}`, true);
+      } finally {
+        btns.forEach((b, idx) => { b.disabled = prevDisabled[idx]; });
       }
     };
 
     const triggerAndroidDownload = (singleSong) => {
-      const incVid = $("chkAndroidIncludeVid") && $("chkAndroidIncludeVid").checked ? "1" : "0";
-      const liteVid = $("chkAndroidLiteVid") && $("chkAndroidLiteVid").checked ? "1" : "0";
+      const incVid = !($("chkAndroidIncludeVid") && !$("chkAndroidIncludeVid").checked);
+      const liteVid = !($("chkAndroidLiteVid") && !$("chkAndroidLiteVid").checked);
       const fnfVer = ($("selAndroidFnfVer") && $("selAndroidFnfVer").value) || "0.8.0";
-      const q = new URLSearchParams({ include_videos: incVid, lite_video: liteVid, fnf_version: fnfVer });
-      if (singleSong && state.project && state.project.id) q.set("song_id", state.project.id);
-      const fname = singleSong && state.project ? `MiMusica-${state.project.id}-Android.zip` : "MiMusica-Android.zip";
-      if ($("androidExportModal")) $("androidExportModal").classList.add("hidden");
-      downloadZipSafe(`/api/export-android-zip?${q.toString()}`, fname, fname);
+      const payload = {
+        include_videos: incVid,
+        lite_video: liteVid,
+        fnf_version: fnfVer,
+        song_id: singleSong && state.project ? state.project.id : "",
+      };
+      runAsyncZipExport("android", payload, {
+        box: "androidExportProg",
+        stage: "androidExportStage",
+        pct: "androidExportPct",
+        bar: "androidExportBar",
+        ready: "androidExportReady",
+        meta: "androidExportMeta",
+        link: "androidExportLink",
+        buttons: ["btnDownloadAndroidAll", "btnDownloadAndroidCur"],
+      });
     };
     if ($("btnAndroidModal")) $("btnAndroidModal").onclick = openAndroidModal;
     if ($("btnMobAndroid")) $("btnMobAndroid").onclick = openAndroidModal;
@@ -2724,11 +2786,19 @@
       if ($("psychExportModal")) $("psychExportModal").classList.remove("hidden");
     };
     const triggerPsychDownload = (singleSong) => {
-      const q = new URLSearchParams();
-      if (singleSong && state.project && state.project.id) q.set("song_id", state.project.id);
-      const fname = singleSong && state.project ? `MiMusica-${state.project.id}-PsychEngine.zip` : "MiMusica-PsychEngine.zip";
-      if ($("psychExportModal")) $("psychExportModal").classList.add("hidden");
-      downloadZipSafe(`/api/export-psych-zip${q.toString() ? "?" + q.toString() : ""}`, fname, fname);
+      const payload = {
+        song_id: singleSong && state.project ? state.project.id : "",
+      };
+      runAsyncZipExport("psych", payload, {
+        box: "psychExportProg",
+        stage: "psychExportStage",
+        pct: "psychExportPct",
+        bar: "psychExportBar",
+        ready: "psychExportReady",
+        meta: "psychExportMeta",
+        link: "psychExportLink",
+        buttons: ["btnDownloadPsychAll", "btnDownloadPsychCur"],
+      });
     };
     if ($("btnPsychModal")) $("btnPsychModal").onclick = openPsychModal;
     if ($("btnMobPsych")) $("btnMobPsych").onclick = openPsychModal;
