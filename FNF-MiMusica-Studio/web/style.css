@@ -1971,29 +1971,55 @@ kbd {
 .top-actions { flex-wrap: wrap; gap: 6px; }
 .top-actions .btn { padding: 6px 10px; font-size: 12px; }
 .android-dl-actions .btn { white-space: normal; text-align: center; line-height: 1.3; max-width: 100%; }
-@media (max-width: 768px) {
-  .song-heading { min-width: 0; flex: 1 1 100%; }
-  .welcome-steps { grid-template-columns: 1fr; }
-  .android-dl-actions { flex-direction: column; }
-  .android-dl-actions .btn { width: 100%; }
-}
 .android-export-body { padding: 4px 0 2px; }
 .android-opts-box {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  padding: 10px 12px;
+  gap: 10px;
+  padding: 12px;
   border-radius: 10px;
   background: var(--surface-2);
   border: 1px solid var(--border);
   margin-bottom: 12px;
 }
+.android-ver-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.android-ver-select {
+  width: auto !important;
+  min-width: 210px;
+  flex-shrink: 0;
+}
+.toggle-row {
+  display: flex !important;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+  border: 1px solid var(--border);
+  cursor: pointer;
+}
+.toggle-row input[type="checkbox"] {
+  margin-top: 3px;
+  accent-color: var(--accent);
+  flex-shrink: 0;
+  width: 16px;
+  height: 16px;
+}
+.toggle-row div { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.toggle-row strong { font-size: 12.5px; color: var(--text); font-weight: 600; }
+.toggle-row span { font-size: 11.5px; color: var(--muted); font-weight: 400; line-height: 1.38; }
+
 .android-dl-actions {
   display: flex;
   gap: 8px;
   flex-wrap: wrap;
 }
-.mobile-drawer-btn, .mobile-only { display: none; }
+.mobile-drawer-btn, .mobile-only, .mobile-bottom-dock { display: none; }
 .sidebar-backdrop {
   position: fixed;
   inset: 0;
@@ -2002,69 +2028,599 @@ kbd {
   backdrop-filter: blur(2px);
 }
 
+/* =========================================================================
+   MOBILE-FIRST RESPONSIVE EXPERIENCE (<= 920px · Phones & Tablets)
+   Unlocks full vertical touch scrolling, zero horizontal clipping,
+   sticky bottom Export + Navigation dock, and clean thumb-friendly cards.
+   ========================================================================= */
 @media (max-width: 920px) {
-  body { overflow-y: auto; height: auto; }
-  .app-shell {
-    grid-template-columns: 1fr;
-    height: auto;
-    min-height: 100vh;
-    overflow: visible;
+  html, body {
+    height: auto !important;
+    min-height: 100%;
+    width: 100%;
+    max-width: 100%;
+    overflow-x: clip !important;
+    overflow-y: auto !important;
+    -webkit-overflow-scrolling: touch;
   }
-  .mobile-drawer-btn, .mobile-only { display: inline-flex; align-items: center; justify-content: center; }
+
+  .app-shell {
+    display: block;
+    width: 100%;
+    max-width: 100%;
+    height: auto !important;
+    min-height: 100dvh;
+    overflow: visible !important;
+  }
+
+  .mobile-drawer-btn, .mobile-only {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  /* Slide-out Song Library & Import Drawer */
   .sidebar {
     position: fixed;
     top: 0;
     left: 0;
     bottom: 0;
-    width: min(86vw, 320px);
-    z-index: 100;
+    width: min(88vw, 330px);
+    height: 100dvh;
+    z-index: 120;
     transform: translateX(-105%);
     transition: transform 0.22s ease;
-    box-shadow: 10px 0 32px rgba(0, 0, 0, 0.65);
+    box-shadow: 12px 0 36px rgba(0, 0, 0, 0.72);
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+    padding-bottom: calc(18px + env(safe-area-inset-bottom));
   }
   .sidebar.mobile-open { transform: translateX(0); }
+  .sidebar .brand { justify-content: space-between; }
+  .sidebar .brand-text { flex: 1; min-width: 0; }
+  .sidebar .panel-library { min-height: 240px; }
+  .sidebar .url-bar input { min-width: 0; font-size: 14px; height: 38px; }
+  .sidebar .btn-url { height: 38px; padding: 0 12px; font-size: 12.5px; }
+  .sidebar .dropzone { padding: 11px 12px; }
+  .sidebar .song-item, .sidebar .file-item { padding: 10px; }
+
+  /* Main scrollable workspace with clearance for sticky mobile bottom dock */
   .workspace {
-    height: auto;
-    min-height: 100vh;
-    overflow: visible;
+    display: flex;
+    flex-direction: column;
+    width: 100%;
+    max-width: 100%;
+    height: auto !important;
+    min-height: 100dvh;
+    overflow: visible !important;
+    padding-bottom: calc(126px + env(safe-area-inset-bottom));
   }
-  .topbar { padding: 8px 10px; gap: 6px; }
-  .topbar-row1 { flex-direction: column; align-items: stretch; gap: 8px; }
-  .song-heading { width: 100%; }
-  .title-line h2 { font-size: 15px; }
+
+  /* Compact Top Header (scrolls away cleanly while Bottom Dock stays pinned!) */
+  .topbar {
+    position: relative;
+    z-index: 40;
+    background: var(--surface);
+    padding: 8px 10px 7px;
+    gap: 6px;
+    width: 100%;
+    max-width: 100%;
+  }
+  .topbar-row1 {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 6px;
+    width: 100%;
+    min-width: 0;
+  }
+  .song-heading {
+    min-width: 0 !important;
+    flex: 1 1 auto !important;
+    width: 100%;
+    max-width: 100%;
+  }
+  .title-line {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    width: 100%;
+    min-width: 0;
+  }
+  .mobile-drawer-btn {
+    width: 36px;
+    height: 36px;
+    flex-shrink: 0;
+    font-size: 17px;
+    background: var(--surface-2);
+    border-color: var(--border-strong);
+  }
+  .title-line h2 {
+    font-size: 14.5px;
+    flex: 1;
+    min-width: 0;
+  }
+  #pillEngine { display: none; }
+  .mob-add-pill {
+    flex-shrink: 0;
+    height: 32px;
+    padding: 0 10px;
+    font-size: 12px;
+    border-radius: 8px;
+  }
+  .meta-pills {
+    gap: 4px;
+    margin-top: 4px;
+    flex-wrap: wrap;
+  }
+  .meta-chip { font-size: 10.5px; padding: 1px 6px; }
+
+  /* Hide desktop-only buttons now cleanly promoted to the Sticky Bottom Dock */
   .top-actions {
     width: 100%;
+    display: flex;
     flex-wrap: wrap;
     gap: 6px;
     justify-content: flex-start;
   }
-  .action-divider { display: none; }
-  .workspace-nav { width: 100%; display: grid; grid-template-columns: repeat(3, 1fr); }
-  .workspace-nav button { justify-content: center; padding: 7px 6px; font-size: 12px; }
-  .top-actions .btn { padding: 7px 10px; font-size: 12px; }
-  .topbar-row2 { flex-direction: column; align-items: stretch; gap: 6px; }
-  .diff-bar { overflow-x: auto; padding-bottom: 2px; }
-  .telemetry-pills { flex-wrap: wrap; }
+  .top-actions .workspace-nav,
+  .top-actions .action-divider,
+  #btnShortcuts,
+  #btnSaveMod,
+  #btnAndroidModal,
+  #btnPsychModal {
+    display: none !important;
+  }
+  .top-actions .btn {
+    flex: 1 1 auto;
+    height: 32px;
+    padding: 0 9px;
+    font-size: 11.5px;
+  }
+  #btnGuide { flex: 0 0 auto; }
 
-  /* Studio main split -> stacked on phone */
-  .editor-workspace { overflow: visible; padding: 8px; gap: 10px; }
-  .main-split { grid-template-columns: 1fr; height: auto; gap: 10px; }
-  .stage-card { min-height: 360px; }
-  .settings-card { min-height: 380px; max-height: none; }
-  .transport-bar { flex-wrap: wrap; gap: 6px; padding: 8px; }
-  .timeline-card { min-height: 220px; }
+  /* Difficulty Strip (horizontal swipe, zero page overflow) */
+  .topbar-row2 {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 6px;
+    width: 100%;
+    max-width: 100%;
+  }
+  .diff-bar {
+    display: flex;
+    width: 100%;
+    max-width: 100%;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    gap: 4px;
+    padding: 3px;
+  }
+  .diff-bar::-webkit-scrollbar { display: none; }
+  .diff-btn {
+    flex: 0 0 auto;
+    padding: 6px 9px;
+    font-size: 11.5px;
+    gap: 5px;
+  }
+  .diff-telemetry {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    width: 100%;
+  }
+  .stat-chip { font-size: 10.5px; padding: 2px 7px; }
 
-  /* Pro Chart Editor -> mobile vertical stack */
-  .chart-pro-workspace { height: auto; min-height: 82vh; padding: 8px; }
-  .ce-toolbar { flex-wrap: wrap; gap: 6px; }
-  .ce-body { grid-template-columns: 1fr; height: auto; gap: 10px; }
-  .ce-grid-card { min-height: 460px; }
-  .ce-left-rail, .ce-right-rail { max-height: none; }
+  .inapp-banner {
+    margin: 8px 10px 0;
+    font-size: 12px;
+    padding: 9px 11px;
+  }
+  .job-banner { padding: 9px 10px; }
+
+  /* Empty 0-songs Welcome Onboarding */
+  .empty-state {
+    flex: none;
+    display: block;
+    padding: 12px 10px 20px;
+    overflow: visible;
+  }
+  .empty-card {
+    padding: 18px 14px;
+    border-radius: 12px;
+  }
+  .empty-card h3 { font-size: 18px; line-height: 1.28; }
+  .welcome-sub { font-size: 13px; margin-bottom: 16px; }
+  .welcome-steps { grid-template-columns: 1fr; gap: 8px; }
+  .welcome-grid { grid-template-columns: 1fr; gap: 8px; margin-bottom: 18px; }
+  .welcome-cta { flex-direction: column; gap: 8px; }
+  .welcome-cta .btn { width: 100%; height: 42px; font-size: 13.5px; }
+
+  /* ==================== ESTUDIO IA WORKSPACE (MOBILE STACK) ==================== */
+  .editor-body {
+    flex: none;
+    height: auto !important;
+    overflow: visible !important;
+    padding: 10px 10px 14px;
+    gap: 10px;
+    width: 100%;
+    max-width: 100%;
+  }
+  .upper-grid {
+    grid-template-columns: 1fr !important;
+    gap: 10px;
+    width: 100%;
+    min-width: 0;
+  }
+  .card {
+    width: 100%;
+    max-width: 100%;
+    overflow: visible;
+  }
+  .card-head {
+    flex-wrap: wrap;
+    gap: 6px;
+    padding: 8px 10px;
+  }
+  .stage-head-right {
+    gap: 8px;
+    margin-left: auto;
+  }
+  #btnLiveRec, #ceBtnRec { display: none; }
+
+  .highway-card { min-height: 0; overflow: hidden; }
+  .highway-wrap {
+    flex: none;
+    height: 220px;
+    min-height: 200px;
+    width: 100%;
+  }
+  .lyric-bar {
+    font-size: 12px;
+    padding: 4px 10px;
+    max-width: 94%;
+  }
+  .transport-bar {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+    padding: 9px 10px;
+  }
+  .transport-left {
+    justify-content: center;
+    gap: 6px;
+  }
+  .transport-left .btn-mini { height: 36px; min-width: 38px; font-size: 12px; }
+  .transport-left .btn-play { flex: 1; max-width: 165px; height: 38px; font-size: 13px; }
+  .transport-mid {
+    justify-content: space-between;
+    gap: 6px;
+  }
+  .transport-mid .seg-group { flex: 1 1 100%; display: flex; }
+  .transport-mid .seg-group button { flex: 1; padding: 7px 6px; font-size: 12px; }
+  .transport-mid .mini-select { flex: 1; height: 34px; font-size: 12px; }
+
+  /* 5-Tab Settings Card (horizontal scrollable tab bar, full-width inputs) */
+  .settings-card {
+    max-height: none !important;
+    overflow: visible;
+  }
+  .settings-head {
+    padding: 8px 8px;
+    overflow: hidden;
+  }
+  #settingsTabGroup.seg-group.seg-full {
+    display: flex;
+    width: 100%;
+    max-width: 100%;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    gap: 3px;
+    padding: 3px;
+  }
+  #settingsTabGroup::-webkit-scrollbar { display: none; }
+  #settingsTabGroup button {
+    flex: 0 0 auto;
+    padding: 7px 12px;
+    font-size: 12px;
+  }
+  .settings-form {
+    overflow: visible !important;
+    padding: 12px 11px;
+    gap: 11px;
+  }
+  .settings-form input[type="text"],
+  .settings-form input[type="number"],
+  .settings-form input[type="url"],
+  .settings-form select,
+  .settings-form textarea,
+  .modal-card input[type="text"],
+  .modal-card input[type="url"],
+  .modal-card select {
+    font-size: 14px;
+    min-height: 38px;
+    padding: 8px 10px;
+  }
+  .field-2col,
+  .field-3col-dir,
+  .banner-editor-card,
+  .guide-grid {
+    grid-template-columns: 1fr !important;
+  }
+  .speeds-grid { grid-template-columns: repeat(2, 1fr); gap: 8px; }
+  .banner-thumb-wrap { align-items: center; }
+  #imgBannerPreview { width: 136px; height: 136px; }
+  .banner-thumb-wrap .btn { width: 100%; height: 36px; }
+  .tv-head-row { flex-wrap: wrap; }
+  .tv-attach-row, .lyrics-url-row, .url-probe-row {
+    display: flex;
+    gap: 6px;
+    width: 100%;
+  }
+  .tv-attach-row input, .lyrics-url-row input, .url-probe-row input {
+    flex: 1;
+    min-width: 0;
+  }
+  .tv-attach-row .btn, .lyrics-url-row .btn, .url-probe-row .btn {
+    flex-shrink: 0;
+    height: 38px;
+  }
+  .lyrics-top-row, .lyrics-actions {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 6px;
+  }
+  .lyrics-actions-btns { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+  .lyrics-actions-btns .btn { width: 100%; height: 36px; }
+
+  /* Lower Timeline / Sections Card */
+  .timeline-card { overflow: hidden; }
+  .legend {
+    margin-left: 0;
+    flex-wrap: wrap;
+    gap: 6px 10px;
+    width: 100%;
+  }
+  .timeline-tools {
+    width: 100%;
+    justify-content: flex-start;
+  }
+  .timeline-scroll {
+    width: 100%;
+    max-width: 100%;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+  .section-inspector {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+    padding: 10px;
+  }
+  .insp-group { flex-wrap: wrap; }
+  .insp-types { display: flex; flex-wrap: wrap; gap: 5px; }
+  .insp-types button { height: 32px; padding: 0 10px; font-size: 12px; }
+
+  /* ==================== EDITOR PRO 8 CARRILES (MOBILE STACK) ==================== */
+  .chart-pro-workspace {
+    flex: none;
+    height: auto !important;
+    min-height: 0;
+    padding: 10px;
+    overflow: visible !important;
+  }
+  .ce-shell { height: auto; }
+  .ce-toolbar {
+    padding: 8px;
+    gap: 7px;
+  }
+  .ce-tb-right { margin-left: 0; width: 100%; justify-content: flex-start; }
+  .ce-body {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    height: auto;
+    overflow: visible;
+  }
+  /* Show the 8-Column Grid FIRST on phones so user sees notes immediately! */
+  .ce-center {
+    order: -1;
+    height: 460px;
+    min-height: 420px;
+    width: 100%;
+    max-width: 100%;
+  }
+  .ce-grid-header {
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .ce-hdr-ruler { width: 42px; font-size: 9px; }
   .ce-hdr-side { width: 132px; }
   .ce-hdr-lanes { grid-template-columns: repeat(4, 33px); }
+  .ce-lh { font-size: 11px; }
+  .ce-lh em { display: none; }
+  .ce-hdr-lyric { display: none; }
+  .ce-grid-spacer { min-width: 100%; }
+  .ce-left, .ce-right {
+    overflow: visible !important;
+    max-height: none !important;
+  }
+  .ce-sections-box { max-height: 240px; }
+  .ce-statusbar { flex-wrap: wrap; gap: 4px; font-size: 10px; }
 
-  /* Playlists -> mobile vertical stack */
-  .playlists-workspace { grid-template-columns: 1fr; height: auto; padding: 8px; gap: 10px; }
-  .pl-body-split { grid-template-columns: 1fr; }
-  .pl-list-card, .pl-editor-card { max-height: none; }
+  /* ==================== PLAYLISTS SPOTIFY WORKSPACE (MOBILE STACK) ==================== */
+  .playlists-workspace {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 10px;
+    height: auto !important;
+    overflow: visible !important;
+  }
+  .pl-sidebar, .pl-main, .pl-detail-shell {
+    overflow: visible !important;
+    height: auto !important;
+    max-height: none !important;
+  }
+  .pl-list { max-height: 240px; }
+  .pl-hero {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+    padding: 12px;
+  }
+  .pl-hero-cover { width: 56px; height: 56px; font-size: 26px; }
+  .pl-hero-row1 { width: 100%; }
+  .pl-hero-row1 input[type="text"] { min-width: 0; font-size: 15px; }
+  .pl-hero-controls { gap: 8px; }
+  .pl-hero-actions {
+    margin-left: 0;
+    width: 100%;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 6px;
+  }
+  .pl-hero-actions .btn { width: 100%; height: 36px; }
+  .pl-columns {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 10px;
+    overflow: visible !important;
+  }
+  .pl-col-head { flex-wrap: wrap; gap: 6px; }
+  #plCatalogSearch { width: 100%; max-width: none; height: 34px; font-size: 13px; }
+  .pl-track-list { max-height: 300px; }
+
+  /* ==================== MODALS & TOASTS ON MOBILE ==================== */
+  .modal {
+    padding: 10px;
+    align-items: flex-end;
+  }
+  .modal-card {
+    max-width: 100% !important;
+    max-height: 88dvh;
+    padding: 16px 14px calc(16px + env(safe-area-inset-bottom));
+    border-radius: 16px 16px 12px 12px;
+  }
+  .modal-actions { flex-direction: column-reverse; gap: 8px; }
+  .modal-actions .btn { width: 100%; height: 42px; font-size: 14px; }
+  .android-ver-row {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 7px;
+  }
+  .android-ver-select {
+    width: 100% !important;
+    min-width: 0;
+  }
+  .android-dl-actions { flex-direction: column; }
+  .android-dl-actions .btn { width: 100%; min-height: 44px; font-size: 13.5px; }
+
+  .toast {
+    left: 10px;
+    right: 10px;
+    bottom: calc(122px + env(safe-area-inset-bottom));
+    max-width: none;
+    text-align: center;
+    font-size: 13px;
+  }
+
+  /* ==================== STICKY BOTTOM MOBILE EXPORT + NAV DOCK ==================== */
+  .mobile-bottom-dock {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 85;
+    background: rgba(12, 15, 24, 0.97);
+    backdrop-filter: blur(14px);
+    border-top: 1px solid var(--border-strong);
+    padding: 7px 10px calc(7px + env(safe-area-inset-bottom));
+    box-shadow: 0 -10px 28px rgba(0, 0, 0, 0.55);
+  }
+  .mob-dock-actions {
+    display: flex;
+    gap: 6px;
+    width: 100%;
+  }
+  .mob-act-btn {
+    flex: 1;
+    min-width: 0;
+    height: 38px;
+    border-radius: 9px;
+    font-family: var(--font-ui);
+    font-size: 12.5px;
+    font-weight: 700;
+    color: #ffffff;
+    cursor: pointer;
+    border: 1px solid transparent;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    padding: 0 8px;
+  }
+  .mob-act-btn:disabled { opacity: 0.42; cursor: not-allowed; }
+  .mob-act-save {
+    background: var(--accent);
+    border-color: rgba(147, 197, 253, 0.4);
+  }
+  .mob-act-android {
+    background: linear-gradient(135deg, #16a34a, #15803d);
+    border-color: rgba(74, 222, 128, 0.5);
+  }
+  .mob-act-android.pulse-cloud {
+    box-shadow: 0 0 0 2px rgba(74, 222, 128, 0.4), 0 0 14px rgba(34, 197, 94, 0.45);
+  }
+  .mob-act-psych {
+    background: linear-gradient(135deg, #7c3aed, #6d28d9);
+    border-color: rgba(196, 181, 253, 0.5);
+  }
+  .mob-dock-tabs {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 4px;
+    width: 100%;
+  }
+  .mob-tab-btn {
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: 8px;
+    color: var(--muted);
+    font-family: var(--font-ui);
+    font-size: 10.5px;
+    font-weight: 600;
+    padding: 4px 2px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 1px;
+    cursor: pointer;
+    min-height: 44px;
+  }
+  .mob-tab-btn .mob-ico { font-size: 15px; line-height: 1.1; }
+  .mob-tab-btn .mob-cnt {
+    font-style: normal;
+    font-family: var(--font-mono);
+    font-size: 9.5px;
+    padding: 0 4px;
+    border-radius: 99px;
+    background: rgba(255, 255, 255, 0.12);
+    color: var(--text);
+    margin-left: 2px;
+  }
+  .mob-tab-btn.active {
+    background: var(--accent-soft);
+    border-color: rgba(59, 130, 246, 0.45);
+    color: #93c5fd;
+  }
 }

@@ -1571,6 +1571,7 @@
     if ($("btnAndroidModal") && state.runtime.isCloud) {
       $("btnAndroidModal").classList.add("pulse-cloud");
     }
+    syncMobileDockState();
 
     populateStagesSelect($("selStage"));
     populateStagesSelect($("modSelStage"));
@@ -1617,9 +1618,23 @@
     }
   }
 
+  function syncMobileDockState() {
+    const isCloud = Boolean(state.runtime && state.runtime.isCloud);
+    const mobSave = $("btnMobSave");
+    const mobAnd = $("btnMobAndroid");
+    if (mobSave) {
+      mobSave.classList.toggle("hidden", isCloud);
+      mobSave.disabled = Boolean($("btnSaveMod") && $("btnSaveMod").disabled);
+    }
+    if (mobAnd) {
+      mobAnd.classList.toggle("pulse-cloud", isCloud);
+    }
+  }
+
   function renderModSongs() {
     const box = $("modSongList");
     $("modCountBadge").textContent = state.modSongs.length;
+    if ($("mobSongCount")) $("mobSongCount").textContent = state.modSongs.length;
     const q = state.sidebarQuery.trim().toLowerCase();
     const list = q
       ? state.modSongs.filter((s) => (s.title || "").toLowerCase().includes(q) || (s.artist || "").toLowerCase().includes(q))
@@ -1733,6 +1748,9 @@
     document.querySelectorAll("#workspaceNav button").forEach((b) => {
       b.classList.toggle("active", b.dataset.view === view);
     });
+    document.querySelectorAll("#mobileBottomDock [data-mobview]").forEach((b) => {
+      b.classList.toggle("active", b.dataset.mobview === view);
+    });
     const hasProj = Boolean(state.project);
     $("emptyState").classList.toggle("hidden", view !== "studio" || hasProj);
     $("editorBody").classList.toggle("hidden", view !== "studio" || !hasProj);
@@ -1762,7 +1780,7 @@
 
     const has5 = Boolean(p.chart && p.chart.notes && p.chart.notes.erect && p.chart.notes.nightmare);
     $("pillEngine").textContent = has5
-      ? (p.effectiveSource === "melody" ? "IA v6 · Electrónica" : "IA v6 · 5 Dificultades")
+      ? (p.effectiveSource === "melody" ? "IA v8.5 · Puro Ritmo" : "IA v8.5 · 5 Dificultades")
       : "IA anterior · Pulsa Re-analizar";
 
     const ai = p.analysisInfo || {};
@@ -1779,6 +1797,7 @@
     $("btnUpgradeAI").disabled = !canEdit;
     $("btnQuickPreview").disabled = !canEdit;
     $("btnSaveMod").disabled = !canEdit;
+    syncMobileDockState();
 
     const cfg = p.settings || {};
     $("inpTitle").value = p.title || "";
@@ -2001,6 +2020,7 @@
     $("btnQuickPreview").disabled = true;
     $("btnSaveMod").disabled = true;
     $("btnUpgradeAI").disabled = true;
+    syncMobileDockState();
     showToast(
       extra.saveCustomNotesOnly
         ? "Guardando tus notas manuales en FNF..."
@@ -2035,6 +2055,7 @@
       $("btnQuickPreview").disabled = !can;
       $("btnSaveMod").disabled = !can;
       $("btnUpgradeAI").disabled = !can;
+      syncMobileDockState();
     }
   }
 
@@ -2065,7 +2086,7 @@
     $("modTvRow").classList.add("hidden");
     $("modInpTitle").value = filename.replace(/\.[^.]+$/, "");
     $("modInpArtist").value = "Mi Música";
-    $("btnConfirmImport").textContent = "Procesar con IA v6";
+    $("btnConfirmImport").textContent = "Procesar con IA v8.5";
     $("importModal").classList.remove("hidden");
   }
 
@@ -2081,7 +2102,7 @@
     $("modInpUrl").value = (initialUrl || "").trim();
     $("modInpTitle").value = "";
     $("modInpArtist").value = "";
-    $("btnConfirmImport").textContent = "Descargar e integrar con IA v6";
+    $("btnConfirmImport").textContent = "Descargar e integrar con IA v8.5";
     $("importModal").classList.remove("hidden");
     if ($("modInpUrl").value) {
       probeUrlInModal($("modInpUrl").value);
@@ -2581,8 +2602,30 @@
       if ($("sidebarBackdrop")) $("sidebarBackdrop").classList.remove("hidden");
     };
     if ($("btnMobileDrawer")) $("btnMobileDrawer").onclick = openMobileDrawer;
+    if ($("btnMobSongsTab")) $("btnMobSongsTab").onclick = openMobileDrawer;
+    if ($("btnMobileAdd")) {
+      $("btnMobileAdd").onclick = () => {
+        openMobileDrawer();
+        const sb = $("appSidebar");
+        if (sb) sb.scrollTop = 0;
+        const urlInp = $("inpUrlQuick");
+        if (urlInp) setTimeout(() => urlInp.focus(), 220);
+      };
+    }
     if ($("btnCloseSidebar")) $("btnCloseSidebar").onclick = closeMobileDrawer;
     if ($("sidebarBackdrop")) $("sidebarBackdrop").onclick = closeMobileDrawer;
+    document.querySelectorAll("#mobileBottomDock [data-mobview]").forEach((btn) => {
+      btn.onclick = () => {
+        closeMobileDrawer();
+        setWorkspaceView(btn.dataset.mobview);
+        window.scrollTo({ top: 0, behavior: "smooth" });
+      };
+    });
+    if ($("btnMobSave")) {
+      $("btnMobSave").onclick = () => {
+        if ($("btnSaveMod") && !$("btnSaveMod").disabled) $("btnSaveMod").click();
+      };
+    }
     if ($("modSongList")) {
       $("modSongList").addEventListener("click", (e) => {
         if (window.innerWidth <= 920 && e.target.closest(".song-item") && !e.target.closest("button")) {
@@ -2657,6 +2700,7 @@
       downloadZipSafe(`/api/export-android-zip?${q.toString()}`, fname, fname);
     };
     if ($("btnAndroidModal")) $("btnAndroidModal").onclick = openAndroidModal;
+    if ($("btnMobAndroid")) $("btnMobAndroid").onclick = openAndroidModal;
     if ($("btnCloseAndroidModal")) $("btnCloseAndroidModal").onclick = () => $("androidExportModal").classList.add("hidden");
     if ($("androidExportModal")) {
       $("androidExportModal").onclick = (e) => {
@@ -2687,6 +2731,7 @@
       downloadZipSafe(`/api/export-psych-zip${q.toString() ? "?" + q.toString() : ""}`, fname, fname);
     };
     if ($("btnPsychModal")) $("btnPsychModal").onclick = openPsychModal;
+    if ($("btnMobPsych")) $("btnMobPsych").onclick = openPsychModal;
     if ($("btnClosePsychModal")) $("btnClosePsychModal").onclick = () => $("psychExportModal").classList.add("hidden");
     if ($("psychExportModal")) {
       $("psychExportModal").onclick = (e) => {

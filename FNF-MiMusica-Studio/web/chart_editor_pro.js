@@ -305,12 +305,15 @@
     const p = getProject();
     if (!sc || !canvas || !p) return;
 
+    const lm = getLayoutMetrics();
+    const minGridW = Math.max(310, Math.ceil((lm.endX || 312) + 6));
     const dpr = window.devicePixelRatio || 1;
-    const vw = Math.max(540, sc.clientWidth || 540);
+    const vw = Math.max(minGridW, sc.clientWidth || minGridW);
     const vh = Math.max(260, sc.clientHeight || 420);
     if (canvas.width !== Math.round(vw * dpr) || canvas.height !== Math.round(vh * dpr)) {
       canvas.width = Math.round(vw * dpr);
       canvas.height = Math.round(vh * dpr);
+      canvas.style.width = `${vw}px`;
       canvas.style.height = `${vh}px`;
     }
 
@@ -322,7 +325,6 @@
     const dur = Math.max(1, Number(p.duration) || 60);
     const pps = pxPerSec();
     const spb = secPerBeat();
-    const lm = getLayoutMetrics();
     const rulerW = lm.rulerW;
     const cw = lm.cw;
     const sepX = lm.sepX;

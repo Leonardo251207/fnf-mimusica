@@ -2,6 +2,25 @@
 
 All notable changes to **FNF MiMusica Studio** are documented here.
 
+## [v8.2.0] — True Mobile-First Studio UI & Clean Public Repo
+### Added
+- **Sticky Mobile Bottom Dock (`<= 920px`):** Always-accessible thumb bar with **Guardar FNF**, **Android ZIP** (green), **Psych ZIP** (purple) and 4-tab navigation (`Canciones`, `Estudio IA`, `Editor Pro`, `Playlists`) plus quick **`+ Canción`** top pill — no more switching to "Desktop Site" mode on phones!
+- **Pixel-Aligned 8-Column Mobile Chart Editor (`chart_editor_pro.js`):** Automatically scales the 8-lane canvas (`←↓↑→ | ←↓↑→`) to fit `360px+` phones with 0px misalignment and 0px horizontal clipping.
+
+### Fixed
+- **Mobile Vertical Scroll Lock (`style.css`):** Unlocked `html, body` vertical touch scrolling and replaced outdated mobile layout selectors so `Estudio IA`, `Portada & TV`, `Editor Pro`, `Playlists`, and all export modals scroll smoothly with zero right-edge cutoff (`0 px` horizontal overflow verified at `360×800`).
+- **Clean Public Repository:** Removed personal laptop-sync batch scripts (`Subir_Cambios_GitHub.bat`, `Actualizar_Desde_GitHub.bat`) from `main`.
+
+## [v8.1.0] — Charting Pro IA v8.5 & Pure Rhythm / Instrumental (No-Vocals) Mode
+### Added
+- **Hard Musical Grid Lock (`charter.py`):** Strict BPM grid quantization (with double-time support for `< 95 BPM`), elimination of `< 70ms` micro-gaps, anti-robotic 2-lane trill breaking, and 2-bar motif memory.
+- **Pure Rhythm / Instrumental Auto-Charter (`diarizer.py` + `charter.py`):** Automatic detection of songs without vocals (`< 14%` vocal coverage), fusing MIDI `36..96` pitch melody with `inst_punch_100` drum/bass hits into playable Rival ↔ Boyfriend ↔ Duet battles across all 5 difficulties.
+
+## [v8.0.0 / v8.0.1] — Psych Engine Exporter, FNF 0.8.9 Support & Android Download Fix
+### Added
+- **Psych Engine ZIP Exporter (`psych_exporter.py` + `Psych ZIP` modal):** 1-click export for Psych Engine `0.6.3 / 0.7.3 / 1.0` (PC & Android) with `pack.json`, `weeks/mimusica.json`, 5 native difficulties, `Inst.ogg` + `Voices.ogg`, and `mimusica_hud.lua` synced subtitles.
+- **FNF Mobile `0.8.6–0.8.9+` Polymod selector + `fetch() -> Blob` ZIP download fix** preventing `0.00 kB` Android Chrome download errors on Colab tunnels, hardened `.bat` launchers, and 3-step 0-songs onboarding card.
+
 ## [v7.1.0] — Mobile & Android Support + 1-Click Free Google Colab GPU
 ### Added
 - **1-Click Google Colab GPU Notebook (`colab/FNF_MiMusica_Studio_Mobile_Colab.ipynb`):** Run FNF MiMusica Studio completely from an Android/iOS phone browser with **zero PC and \$0 server cost** using Google Colab's free NVIDIA T4 GPU and instant `cloudflared` HTTPS tunnel (zero signup/token).
