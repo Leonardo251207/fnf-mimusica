@@ -25,6 +25,7 @@ from engine.config import (
     get_runtime_info,
 )
 from engine.android_exporter import build_android_mod_zip
+from engine.psych_exporter import build_psych_mod_zip
 from engine.mod_manager import (
     list_mi_musica_files,
     list_mod_songs,
@@ -389,13 +390,46 @@ class StudioHandler(BaseHTTPRequestHandler):
                 sid = (qs.get("song_id", [""])[0] or "").strip() or None
                 inc_vid = (qs.get("include_videos", ["1"])[0] != "0")
                 lite_vid = (qs.get("lite_video", ["1"])[0] != "0")
+                fnf_ver = (qs.get("fnf_version", ["0.8.0"])[0] or "0.8.0").strip()
                 zip_path = None
                 try:
                     zip_path, dl_name, stats = build_android_mod_zip(
                         song_id=sid,
                         include_videos=inc_vid,
                         lite_video=lite_vid,
+                        fnf_version=fnf_ver,
                     )
+                    file_size = os.path.getsize(zip_path)
+                    self.send_response(HTTPStatus.OK)
+                    self.send_header("Content-Type", "application/zip")
+                    self.send_header("Content-Disposition", f'attachment; filename="{dl_name}"')
+                    self.send_header("Content-Length", str(file_size))
+                    self.send_header("X-MiMusica-Songs", str(stats["songs"]))
+                    self.send_header("X-MiMusica-SizeMB", str(stats["sizeMB"]))
+                    self.send_header("Cache-Control", "no-store")
+                    self.end_headers()
+                    with open(zip_path, "rb") as f:
+                        while True:
+                            chunk = f.read(65536)
+                            if not chunk:
+                                break
+                            self.wfile.write(chunk)
+                except (FileNotFoundError, ValueError) as exc:
+                    self._send_error_json(str(exc), HTTPStatus.BAD_REQUEST)
+                finally:
+                    if zip_path and os.path.isfile(zip_path):
+                        try:
+                            os.remove(zip_path)
+                        except OSError:
+                            pass
+                return
+
+            if path == "/api/export-psych-zip":
+                qs = parse_qs(parsed.query)
+                sid = (qs.get("song_id", [""])[0] or "").strip() or None
+                zip_path = None
+                try:
+                    zip_path, dl_name, stats = build_psych_mod_zip(song_id=sid)
                     file_size = os.path.getsize(zip_path)
                     self.send_response(HTTPStatus.OK)
                     self.send_header("Content-Type", "application/zip")

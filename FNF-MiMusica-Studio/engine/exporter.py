@@ -1241,23 +1241,33 @@ class {cls_name} extends Song
 """
 
 
-def ensure_polymod_meta():
-    """Auto-create mods/MiMusica/_polymod_meta.json on fresh installs so FNF v0.8.6 loads the mod immediately!"""
+def ensure_polymod_meta(api_version: str = None):
+    """Auto-create mods/MiMusica/_polymod_meta.json on fresh installs so FNF v0.8.6 - v0.8.9+ loads the mod immediately!"""
     os.makedirs(MOD_DIR, exist_ok=True)
     meta_path = os.path.join(MOD_DIR, "_polymod_meta.json")
     if not os.path.exists(meta_path):
         meta = {
             "title": "Mi Musica Mod Pack",
-            "description": "Mod generado con FNF MiMusica Studio v7 para FNF v0.8.6 (V-Slice): 5 dificultades (Easy a Nightmare), batallas 1v1, subtítulos exactos, TV-Head, Editor Pro 8 carriles y Playlists tipo Spotify.",
+            "description": "Mod generado con FNF MiMusica Studio v8 para FNF v0.8.6 - v0.8.9+ (V-Slice): 5 dificultades (Easy a Nightmare), charting IA v8 con memoria de motivos, batallas 1v1, subtítulos exactos, TV-Head, Editor Pro 8 carriles y Playlists tipo Spotify.",
             "author": "FNF MiMusica Studio",
             "homepage": "https://github.com/Leonardo251207/fnf-mimusica",
             "contributors": [{"name": "FNF MiMusica Studio", "role": "Auto-Charter AI"}],
-            "api_version": "0.8.0",
-            "mod_version": "7.0.0",
+            "api_version": (api_version or "0.8.0"),
+            "mod_version": "8.0.0",
             "license": "MIT",
         }
         with open(meta_path, "w", encoding="utf-8") as f:
             json.dump(meta, f, indent=2, ensure_ascii=False)
+    elif api_version:
+        try:
+            with open(meta_path, "r", encoding="utf-8") as f:
+                meta = json.load(f)
+            meta["api_version"] = api_version
+            meta["mod_version"] = "8.0.0"
+            with open(meta_path, "w", encoding="utf-8") as f:
+                json.dump(meta, f, indent=2, ensure_ascii=False)
+        except Exception:
+            pass
 
 
 def register_song_in_level(song_id: str):

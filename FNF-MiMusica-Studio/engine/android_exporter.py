@@ -22,36 +22,53 @@ from .playlist_manager import ensure_playlist_module
 
 
 LEEME_ANDROID = """================================================================
-  FNF MiMusica Studio v7.1 — Instalacion en Android (FNF Mobile)
+  FNF MiMusica Studio v8.0 — Instalacion en Android (FNF Mobile)
 ================================================================
 
-COMPATIBLE CON: Friday Night Funkin' v0.8.6 (V-Slice / Polymod 0.8.0)
+COMPATIBLE CON: Friday Night Funkin' Mobile oficial v0.8.6 - v0.8.9+
+(V-Slice / Polymod — NOTA: NO es para Psych Engine; para Psych Engine
+ usa el boton "Psych ZIP" en el Studio!)
+
+REQUISITO PREVIO:
+- Debes tener instalado Friday Night Funkin' Mobile oficial (gratis en
+  Google Play Store) y haberlo abierto al menos 1 vez para que cree su
+  carpeta interna `mods/`.
+- Este ZIP solo contiene TU mod (`MiMusica/`), NO el juego base.
 
 PASOS EN TU CELULAR ANDROID (1 minuto):
-1. Abre la app "ZArchiver" (gratis en Play Store) o tu Gestor de Archivos.
-2. Busca este archivo `MiMusica-Android.zip` en tu carpeta `Descargas` (Downloads).
-3. Extrae la carpeta `MiMusica` completa dentro de la carpeta `mods` de tu FNF Mobile:
-   - Ruta habitual en FNF Mobile oficial / V-Slice Android:
+1. Instala "ZArchiver" (gratis en Play Store) si aun no la tienes.
+2. Busca este archivo `MiMusica-Android.zip` en tu carpeta `Descargas`
+   y extrae la carpeta `MiMusica` ahi mismo en `Descargas`.
+3. Mueve o copia la carpeta `MiMusica` dentro de `mods/`:
+   - METODO FACIL (RECOMENDADO PARA ANDROID 13 / 14 / 15):
+     Si ZArchiver te bloquea el acceso a `Android/data/`, abre
+     Friday Night Funkin' Mobile -> entra a **Options** -> toca
+     **"Open Data Folder"** (eso abre la carpeta del juego con permiso
+     oficial sin necesitar root ni PC). Usa el menu lateral para copiar
+     `MiMusica/` desde Descargas y pegala dentro de `mods/`.
+   - METODO DIRECTO (Android 10-12 o ZArchiver con permisos):
+     Extrae `MiMusica/` directamente en:
      `Android/data/me.funkin.fnf/files/mods/MiMusica/`
-     (En algunos ports de Android puede estar en `Documents/Funkin/mods/MiMusica/`
-      o en la carpeta `mods/` del propio juego).
-4. Abre Friday Night Funkin' en tu celular -> entra a **Freeplay** ->
-   veras tus canciones con su portada, colores y dificultades Easy -> Nightmare!
+4. Cierra y vuelve a abrir Friday Night Funkin' Mobile -> entra a
+   **Freeplay** -> veras tus canciones con portada, colores, luces disco,
+   TV-Head ligero 360p y dificultades Easy -> Nightmare!
+
+SI USAS FNF v0.8.9 (o futura 0.8.x) Y NO APARECE EL MOD:
+- En el Studio puedes elegir tu version exacta (0.8.0 Universal, 0.8.6
+  o 0.8.9) antes de descargar el ZIP, o abrir `MiMusica/_polymod_meta.json`
+  y ajustar `"api_version"` a tu version exacta de FNF Mobile.
 
 CONTROLES TACTILES INCLUIDOS EN EL MOD:
 - En Freeplay (abajo a la derecha):
-  * Toca `PLAYLISTS` -> abre tus sesiones continuas tipo Spotify (toca `> JUGAR`,
-    `DIFF`, `SHF`, `LOOP`, `^ / v` o `X CERRAR`).
+  * Toca `PLAYLISTS` -> sesiones continuas tipo Spotify (`> JUGAR`,
+    `DIFF`, `SHF`, `LOOP`, `^ / v`, `X CERRAR`).
   * Toca `+COLA` -> agrega o quita la cancion seleccionada a tu Cola Rapida.
 - Durante la batalla (arriba a la izquierda, en modo Playlist):
   * Toca `SIG >` para saltar a la siguiente cancion al instante.
   * Toca `X` para detener la playlist al terminar la cancion actual.
 - En Pausa (abajo):
-  * Toca directamente `EASY`, `NORMAL`, `HARD`, `ERECT` o `NIGHTMARE` para cambiar
-    de dificultad sin salir a Freeplay.
-
-CONSEJO: Si agregas canciones nuevas mas tarde, solo descarga el nuevo ZIP
-y vuelve a extraerlo reemplazando los archivos en `mods/MiMusica/`.
+  * Toca directamente `EASY`, `NORMAL`, `HARD`, `ERECT` o `NIGHTMARE`
+    para cambiar de dificultad sin salir a Freeplay.
 
 Proyecto Open-Source: https://github.com/Leonardo251207/fnf-mimusica
 """
@@ -91,9 +108,12 @@ def build_android_mod_zip(
     song_id: str = None,
     include_videos: bool = True,
     lite_video: bool = True,
+    fnf_version: str = "0.8.0",
 ) -> tuple[str, str, dict]:
     """
     Build a ready-to-install Android ZIP containing `MiMusica/` + `LEEME_ANDROID.txt`.
+    Supports selecting `fnf_version` ("0.8.0" universal 0.8.x, "0.8.6", or "0.8.9")
+    written cleanly into `MiMusica/_polymod_meta.json` inside the ZIP!
     Returns `(zip_path, download_filename, stats_dict)`.
     """
     os.makedirs(MOD_DIR, exist_ok=True)
@@ -102,6 +122,10 @@ def build_android_mod_zip(
     ensure_freeplay_theme_module()
     ensure_pause_difficulty_module()
     ensure_playlist_module()
+
+    target_api = str(fnf_version or "0.8.0").strip()
+    if target_api not in ("0.8.0", "0.8.6", "0.8.7", "0.8.8", "0.8.9"):
+        target_api = "0.8.0"
 
     song_filter = str(song_id or "").strip() or None
     songs_data_root = os.path.join(MOD_DIR, "data", "songs")
@@ -133,12 +157,22 @@ def build_android_mod_zip(
     with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as zf:
         zf.writestr("LEEME_ANDROID.txt", LEEME_ANDROID.encode("utf-8"))
 
-        # 1) Root polymod metadata & icon
-        for root_file in ("_polymod_meta.json", "_polymod_icon.png"):
-            p = os.path.join(MOD_DIR, root_file)
-            if os.path.isfile(p):
-                zf.write(p, f"MiMusica/{root_file}")
-                files_added += 1
+        # 1) Root polymod metadata (with selected FNF API version!) & icon
+        meta_path = os.path.join(MOD_DIR, "_polymod_meta.json")
+        if os.path.isfile(meta_path):
+            try:
+                with open(meta_path, "r", encoding="utf-8") as mf:
+                    meta_obj = json.load(mf)
+            except Exception:
+                meta_obj = {"title": "Mi Musica Mod Pack", "author": "FNF MiMusica Studio", "license": "MIT"}
+            meta_obj["api_version"] = target_api
+            meta_obj["mod_version"] = "8.0.0"
+            zf.writestr("MiMusica/_polymod_meta.json", json.dumps(meta_obj, indent=2, ensure_ascii=False).encode("utf-8"))
+            files_added += 1
+        icon_path = os.path.join(MOD_DIR, "_polymod_icon.png")
+        if os.path.isfile(icon_path):
+            zf.write(icon_path, "MiMusica/_polymod_icon.png")
+            files_added += 1
 
         # 2) All 3 Touch-enabled in-game modules
         mod_scripts_dir = os.path.join(MOD_DIR, "scripts", "modules")

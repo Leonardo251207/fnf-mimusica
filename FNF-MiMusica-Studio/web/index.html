@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>FNF MiMusica Studio v7 — Pro Auto-Charter, Chart Editor & Playlists</title>
+  <title>FNF MiMusica Studio v8 — Auto-Charter IA v8, Psych Engine, Android & Playlists</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
@@ -22,9 +22,9 @@
         <div class="brand-text">
           <div class="brand-title-row">
             <h1>MiMusica Studio</h1>
-            <span class="ver-badge">v7.1</span>
+            <span class="ver-badge">v8.0</span>
           </div>
-          <p>FNF v0.8.6 · PC &amp; Android</p>
+          <p>FNF 0.8.6–0.8.9+ · Psych · Android</p>
         </div>
         <button id="btnCloseSidebar" class="btn-icon mobile-only" title="Cerrar menú">✕</button>
       </div>
@@ -114,7 +114,8 @@
             <button id="btnQuickPreview" class="btn btn-secondary" disabled title="Recalcula las 5 dificultades en menos de 1s sin escribir aún en FNF">Vista previa</button>
             <button id="btnUpgradeAI" class="btn btn-secondary" disabled title="Vuelve a ejecutar el análisis de voces, turnos 1v1, drops y letra exacta">Re-analizar IA</button>
             <button id="btnSaveMod" class="btn btn-primary" disabled title="Exporta Easy, Normal, Hard, Erect, Nightmare, portada, subtítulos y audio directo a FNF (Ctrl+S)">Guardar en FNF</button>
-            <button id="btnAndroidModal" class="btn btn-android" title="Empaqueta tu mod con controles táctiles listo para FNF Android (Google Colab / Celular)">Android ZIP</button>
+            <button id="btnAndroidModal" class="btn btn-android" title="Empaqueta tu mod con controles táctiles listo para FNF Mobile Android (0.8.6 - 0.8.9+)">Android ZIP</button>
+            <button id="btnPsychModal" class="btn btn-psych" title="Convierte y descarga tu mod listo para Psych Engine 0.6.3 / 0.7.3 / 1.0 (PC y Android)">Psych ZIP</button>
           </div>
         </div>
 
@@ -148,10 +149,15 @@
         </div>
       </header>
 
+      <!-- TIKTOK / INSTAGRAM IN-APP BROWSER DOWNLOAD WARNING -->
+      <div id="inAppBrowserBanner" class="inapp-banner hidden">
+        <strong>Aviso móvil:</strong> Estás en el navegador interno de TikTok/Instagram y las descargas <code>.zip</code> pueden bloquearse. Toca el menú <strong>(⋮)</strong> arriba a la derecha y elige <strong>"Abrir en Chrome"</strong>.
+      </div>
+
       <!-- LIVE JOB PROGRESS BANNER -->
       <div id="jobBanner" class="job-banner hidden">
         <div class="job-info">
-          <strong id="jobStage">Procesando con IA v6...</strong>
+          <strong id="jobStage">Procesando con IA v8...</strong>
           <span id="jobPct">0%</span>
         </div>
         <div class="progress-track">
@@ -159,33 +165,58 @@
         </div>
       </div>
 
-      <!-- EMPTY WELCOME STATE -->
+      <!-- EMPTY WELCOME STATE (0 SONGS QUICK-START ONBOARDING) -->
       <div id="emptyState" class="empty-state">
         <div class="empty-card">
-          <span class="welcome-kicker">FRIDAY NIGHT FUNKIN' v0.8.6 STUDIO</span>
-          <h3>Crea mods de nivel profesional con cualquier canción</h3>
-          <p class="welcome-sub">Sube un MP3/WAV o pega una URL de YouTube. La IA separa voz e instrumental, alinea cada flecha con la voz real, divide batallas de rap 1v1, busca la letra exacta y genera tu portada personalizada.</p>
+          <span class="welcome-kicker">FNF MIMUSICA STUDIO v8.0 · V-SLICE (0.8.6–0.8.9+) &amp; PSYCH ENGINE</span>
+          <h3>Empieza en 3 pasos — mete cualquier canción a Friday Night Funkin'</h3>
+          <p class="welcome-sub">Este repositorio viene limpio (0 canciones con copyright) para que agregues únicamente tu propia música. Compatible con <strong>PC Windows</strong>, <strong>FNF Mobile Android</strong> y <strong>Psych Engine</strong>.</p>
+
+          <div class="welcome-steps">
+            <div class="ws-step">
+              <span class="ws-num">1</span>
+              <div>
+                <strong>Sube tu canción</strong>
+                <span>Pega un enlace de YouTube o sube un MP3/WAV desde el panel izquierdo.</span>
+              </div>
+            </div>
+            <div class="ws-step">
+              <span class="ws-num">2</span>
+              <div>
+                <strong>La IA v8 arma tu chart</strong>
+                <span>Separa voces 1v1, memoriza coros repetidos y crea Easy → Nightmare + letra exacta.</span>
+              </div>
+            </div>
+            <div class="ws-step">
+              <span class="ws-num">3</span>
+              <div>
+                <strong>Exporta y juega</strong>
+                <span>Guarda en FNF PC, descarga <em>Android ZIP</em> (0.8.6–0.8.9+) o <em>Psych ZIP</em>.</span>
+              </div>
+            </div>
+          </div>
+
           <div class="welcome-grid">
             <div class="wg-item">
-              <strong>Auto-Charter v6 + Patrones 4K</strong>
-              <span>Escaleras, rolls, trinos, minijacks y holds bloqueados al ataque exacto de la voz en 5 dificultades.</span>
+              <strong>Auto-Charter v8 + Memoria de Motivos</strong>
+              <span>Cuantización musical estricta a la rejilla del BPM, coros repetidos consistentes y Editor Pro de 8 carriles para afinar a mano.</span>
             </div>
             <div class="wg-item">
-              <strong>Batallas Rap 1v1 Fieles a Cada Voz</strong>
-              <span>Detecta el cambio exacto entre dos voces para que Rival y Boyfriend nunca se mezclen a mitad de verso.</span>
+              <strong>Compatible con V-Slice y Psych Engine</strong>
+              <span>Exporta nativo para FNF oficial 0.8.6–0.8.9+ (PC y Android) o en formato Psych Engine (0.6.3 / 0.7.3 / 1.0) con subtítulos en Lua.</span>
             </div>
             <div class="wg-item">
-              <strong>Portada, Subtítulos Exactos y Cronómetro</strong>
-              <span>Cada canción obtiene su álbum en Freeplay, colores dinámicos, barra de progreso y letras sincronizadas.</span>
+              <strong>Batallas Rap 1v1 + Portada + Cronómetro</strong>
+              <span>Separa automáticamente Rival vs Boyfriend, genera portada en Freeplay, barra de progreso y letras sincronizadas.</span>
             </div>
             <div class="wg-item">
-              <strong>TV-Head Rival con Video en Vivo</strong>
-              <span>Las canciones de YouTube o con MP4 reproducen el video en tiempo real en la pantalla del rival durante la batalla.</span>
+              <strong>TV-Head en Vivo + Playlists Spotify</strong>
+              <span>Reproduce el video real en la cabeza de Daddy Dearest (con modo ligero 360p en móvil) y juega sesiones continuas con controles táctiles.</span>
             </div>
           </div>
           <div class="welcome-cta">
-            <button id="btnEmptyUpload" class="btn btn-primary btn-lg">Subir MP3 / WAV</button>
-            <button id="btnEmptyUrl" class="btn btn-secondary btn-lg">Importar desde YouTube</button>
+            <button id="btnEmptyUpload" class="btn btn-primary btn-lg">＋ Subir MP3 / WAV</button>
+            <button id="btnEmptyUrl" class="btn btn-secondary btn-lg">Pegar enlace de YouTube</button>
             <button id="btnEmptyGuide" class="btn btn-ghost btn-lg">Ver guía rápida</button>
           </div>
         </div>
@@ -1164,10 +1195,10 @@
 
   <!-- ==================== ANDROID MOD EXPORT MODAL ==================== -->
   <div id="androidExportModal" class="modal hidden">
-    <div class="modal-card modal-guide" style="max-width: 620px;">
+    <div class="modal-card modal-guide" style="max-width: 640px;">
       <div class="modal-head">
         <div>
-          <h3>Exportar Mod para FNF Android (Móvil)</h3>
+          <h3>Exportar Mod para FNF Mobile (Android v0.8.6 – v0.8.9+)</h3>
           <p class="modal-sub" style="margin:2px 0 0">Incluye controles táctiles en pantalla para Playlists, +Cola, Siguiente y Dificultad en Pausa</p>
         </div>
         <button id="btnCloseAndroidModal" class="btn-icon" title="Cerrar">✕</button>
@@ -1175,6 +1206,17 @@
 
       <div class="android-export-body">
         <div class="android-opts-box">
+          <div class="field-row" style="align-items:center; justify-content:space-between; gap:10px;">
+            <div>
+              <strong style="font-size:12.5px; display:block;">Versión de tu FNF Mobile (Polymod API)</strong>
+              <span style="font-size:11.5px; color:var(--text-3);">Elige 0.8.9 si tu juego de Play Store es la versión reciente.</span>
+            </div>
+            <select id="selAndroidFnfVer" class="input" style="width:auto; min-width:195px;">
+              <option value="0.8.0" selected>0.8.0 (Universal 0.8.6–0.8.9+)</option>
+              <option value="0.8.6">0.8.6 (FNF oficial estándar)</option>
+              <option value="0.8.9">0.8.9 (FNF Mobile reciente)</option>
+            </select>
+          </div>
           <label class="toggle-row">
             <input id="chkAndroidIncludeVid" type="checkbox" checked />
             <div>
@@ -1193,7 +1235,7 @@
 
         <div class="android-dl-actions">
           <button id="btnDownloadAndroidAll" class="btn btn-android" style="flex:1; padding:10px 14px;">
-            Descargar Pack Completo (MiMusica-Android.zip)
+            Descargar Pack Android (.zip)
           </button>
           <button id="btnDownloadAndroidCur" class="btn btn-secondary" style="padding:10px 14px;">
             Solo canción actual
@@ -1201,12 +1243,51 @@
         </div>
 
         <div class="guide-card" style="margin-top:12px;">
-          <h4>Cómo instalarlo en tu celular Android (1 minuto)</h4>
+          <h4>Cómo instalarlo en Android (incluye truco para Android 13 / 14 / 15)</h4>
           <p>
-            <strong>1.</strong> Descarga el <code>.zip</code> arriba (se guarda en tu carpeta <em>Descargas</em>).<br/>
-            <strong>2.</strong> Abre <strong>ZArchiver</strong> (o tu Gestor de Archivos) y extrae la carpeta <code>MiMusica</code> dentro de:<br/>
-            <code>Android/data/me.funkin.fnf/files/mods/MiMusica/</code> <em>(o la carpeta <code>mods/</code> de tu FNF v0.8.6 Mobile)</em>.<br/>
-            <strong>3.</strong> Abre FNF Mobile → <strong>Freeplay</strong> → toca <strong>PLAYLISTS</strong> o <strong>+COLA</strong> abajo a la derecha, o toca cualquier canción con su portada oficial y las 5 dificultades.
+            <strong>0. Requisito:</strong> Ten instalado <strong>Friday Night Funkin' Mobile oficial</strong> (gratis en Google Play) y ábrelo una vez.<br/>
+            <strong>1.</strong> Descarga el <code>.zip</code> arriba y extrae la carpeta <code>MiMusica</code> en tu carpeta <em>Descargas</em> con <strong>ZArchiver</strong>.<br/>
+            <strong>2. Truco Android 13/14/15:</strong> Si Android bloquea <code>Android/data/</code>, abre FNF Mobile → <strong>Options</strong> → toca <strong>"Open Data Folder"</strong> y copia <code>MiMusica/</code> dentro de <code>mods/</code> (sin root ni PC).<br/>
+            <strong>3.</strong> En Android 10–12 también puedes pegarla directo en <code>Android/data/me.funkin.fnf/files/mods/MiMusica/</code> y reiniciar el juego.
+          </p>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== PSYCH ENGINE MOD EXPORT MODAL ==================== -->
+  <div id="psychExportModal" class="modal hidden">
+    <div class="modal-card modal-guide" style="max-width: 640px;">
+      <div class="modal-head">
+        <div>
+          <h3>Exportar Mod para Psych Engine (PC y Android)</h3>
+          <p class="modal-sub" style="margin:2px 0 0">Compatible con Psych Engine 0.6.3, 0.7.3 y 1.0 — 5 dificultades + audio universal + subtítulos en Lua</p>
+        </div>
+        <button id="btnClosePsychModal" class="btn-icon" title="Cerrar">✕</button>
+      </div>
+
+      <div class="android-export-body">
+        <div class="android-opts-box">
+          <div style="font-size:12.5px; color:var(--text-2); line-height:1.5;">
+            Empaqueta tu carpeta lista <code>MiMusica-Psych/</code> con <code>pack.json</code>, <code>weeks/mimusica.json</code>, los 5 charts convertidos al formato nativo de Psych Engine (<code>sectionNotes</code> con enfoque de cámara exacto), <code>Inst.ogg</code> + <code>Voices.ogg</code> y el script <code>mimusica_hud.lua</code> con subtítulos sincronizados.
+          </div>
+        </div>
+
+        <div class="android-dl-actions">
+          <button id="btnDownloadPsychAll" class="btn btn-psych" style="flex:1; padding:10px 14px;">
+            Descargar Pack Psych (.zip)
+          </button>
+          <button id="btnDownloadPsychCur" class="btn btn-secondary" style="padding:10px 14px;">
+            Solo canción actual
+          </button>
+        </div>
+
+        <div class="guide-card" style="margin-top:12px;">
+          <h4>Cómo instalarlo en Psych Engine (PC o Android)</h4>
+          <p>
+            <strong>En PC:</strong> Extrae la carpeta <code>MiMusica-Psych</code> dentro de <code>PsychEngine/mods/</code>.<br/>
+            <strong>En Psych Engine Android:</strong> Extrae <code>MiMusica-Psych</code> dentro de la carpeta <code>mods/</code> de tu Psych Engine (<code>.PsychEngine/mods/</code> o <code>Android/data/.../files/mods/</code>).<br/>
+            <strong>Listo:</strong> Abre Psych Engine → entra a <strong>Mods</strong> → activa <em>Mi Musica Mod Pack</em> → entra a <strong>Freeplay</strong> y juega!
           </p>
         </div>
       </div>

@@ -1,0 +1,481 @@
+"""
+Psych Engine Mod Pack ZIP Exporter (Compatible with Psych Engine 0.6.3, 0.7.3 & 1.0 — PC & Android).
+
+Converts songs saved in `mods/MiMusica/` (FNF V-Slice format) into a ready-to-drop
+`MiMusica-Psych/` mod folder inside `MiMusica-PsychEngine.zip`, including:
+- `pack.json` & `weeks/mimusica.json` (appears immediately in Story Mode & Freeplay with custom colors!)
+- All 5 difficulties (`Easy, Normal, Hard, Erect, Nightmare`) accurately mapped to Psych `sectionNotes`
+  with exact per-section `mustHitSection` camera focus & lane flipping (0..3 vs 4..7)!
+- Universal `Inst.ogg` + merged `Voices.ogg` (works on Psych 0.6.3, 0.7.3, 1.0 & Psych Android!)
+- Lightweight `mimusica_hud.lua` script for exact synced subtitles & subtle camera note tilt!
+- Clear Spanish install guide (`LEEME_PSYCH.txt`) for both PC and Psych Engine Android.
+"""
+
+import json
+import math
+import os
+import re
+import subprocess
+import tempfile
+import unicodedata
+import zipfile
+
+from .config import MOD_DIR, PROJECTS_DIR
+
+
+LEEME_PSYCH = """================================================================
+  FNF MiMusica Studio v8.0 — Instalacion en Psych Engine (PC/Android)
+================================================================
+
+COMPATIBLE CON: Psych Engine 0.6.3, 0.7.3 y 1.0 (PC Windows y Android!)
+
+PASOS EN PC (Windows):
+1. Abre la carpeta donde tienes tu Psych Engine (`PsychEngine.exe`).
+2. Extrae la carpeta `MiMusica-Psych` completa dentro de `mods/`:
+   Debe quedar asi: `PsychEngine/mods/MiMusica-Psych/pack.json`
+3. Abre Psych Engine -> entra a **Mods** y asegurate de que
+   `Mi Musica Mod Pack` este ACTIVADO -> entra a **Freeplay** y juega!
+
+PASOS EN CELULAR (Psych Engine Android):
+1. Instala "ZArchiver" (gratis en Play Store).
+2. Extrae la carpeta `MiMusica-Psych` dentro de la carpeta `mods/`
+   de tu Psych Engine Android (normalmente en `.PsychEngine/mods/` o
+   `Android/data/.../files/mods/` segun el port que uses).
+3. Abre Psych Engine -> activa el mod en **Mods** -> entra a **Freeplay**!
+
+QUE INCLUYE ESTE PACK:
+- Las 5 dificultades generadas por IA v8: Easy, Normal, Hard, Erect y Nightmare.
+- Audio completo universal (`Inst.ogg` + `Voices.ogg`) compatible con todas las versiones.
+- Script Lua integrado (`mimusica_hud.lua`) con subtitulos sincronizados y camara dinamica.
+
+NOTA: Si quieres TV-Head (video en la cabeza del rival), Playlists tipo Spotify
+y luces disco completas de V-Slice, recuerda que tambien puedes usar Friday Night Funkin'
+oficial v0.8.6 - v0.8.9+ (gratis en funkin.me y Google Play) con el boton "Android ZIP" o "Guardar en FNF".
+
+Proyecto Open-Source: https://github.com/Leonardo251207/fnf-mimusica
+"""
+
+
+def _format_psych_display_and_slug(raw_name: str, fallback_id: str) -> tuple[str, str]:
+    """
+    Guarantee `Paths.formatToSongPath(display_name) == psych_slug` in Psych Engine!
+    Strips accents & special punctuation that differ between Psych 0.6.3 and 0.7.3.
+    """
+    txt = unicodedata.normalize("NFKD", str(raw_name or fallback_id))
+    txt = "".join(ch for ch in txt if not unicodedata.combining(ch))
+    txt = re.sub(r"[^A-Za-z0-9\s\-]", "", txt).strip()
+    txt = re.sub(r"\s+", " ", txt)
+    if not txt:
+        txt = re.sub(r"[^A-Za-z0-9]+", " ", fallback_id).strip() or "Custom Song"
+    slug = re.sub(r"[^a-z0-9]+", "-", txt.lower()).strip("-")
+    if not slug:
+        slug = "custom-song"
+    return txt, slug
+
+
+def _hex_to_rgb_list(hex_str: str, fallback=(0, 210, 255)) -> list[int]:
+    s = str(hex_str or "").strip().lstrip("#")
+    if len(s) == 8:
+        s = s[2:]
+    if len(s) == 6:
+        try:
+            return [int(s[0:2], 16), int(s[2:4], 16), int(s[4:6], 16)]
+        except ValueError:
+            pass
+    return list(fallback)
+
+
+def _ensure_merged_voices_ogg(song_id: str, aud_dir: str) -> str | None:
+    """Merge `Voices-bf.ogg` + `Voices-dad.ogg` into a universal Psych `Voices.ogg` (cached)."""
+    v_bf = os.path.join(aud_dir, "Voices-bf.ogg")
+    v_op = os.path.join(aud_dir, "Voices-dad.ogg")
+    if not os.path.isfile(v_bf) and not os.path.isfile(v_op):
+        return None
+    if os.path.isfile(v_bf) and not os.path.isfile(v_op):
+        return v_bf
+    if os.path.isfile(v_op) and not os.path.isfile(v_bf):
+        return v_op
+
+    proj_dir = os.path.join(PROJECTS_DIR, song_id)
+    os.makedirs(proj_dir, exist_ok=True)
+    cached = os.path.join(proj_dir, "psych_voices_merged.ogg")
+    latest_src = max(os.path.getmtime(v_bf), os.path.getmtime(v_op))
+    if os.path.isfile(cached) and os.path.getmtime(cached) >= latest_src and os.path.getsize(cached) > 2048:
+        return cached
+
+    try:
+        subprocess.run(
+            [
+                "ffmpeg", "-y", "-v", "error",
+                "-i", v_bf,
+                "-i", v_op,
+                "-filter_complex", "[0:a][1:a]amix=inputs=2:duration=longest:normalize=0,alimiter=limit=0.95[aout]",
+                "-map", "[aout]",
+                "-c:a", "libvorbis", "-q:a", "5",
+                cached,
+            ],
+            check=True,
+            timeout=90,
+        )
+        if os.path.isfile(cached) and os.path.getsize(cached) > 2048:
+            return cached
+    except Exception:
+        pass
+    return v_bf
+
+
+def _convert_vslice_to_psych_chart(
+    display_name: str,
+    bpm: float,
+    scroll_speed: float,
+    vslice_notes: list,
+    focus_events: list,
+) -> dict:
+    """
+    Convert a V-Slice note array (`d` 0..3 = BF, 4..7 = Dad) into native Psych Engine JSON.
+    CRITICAL: In Psych Engine `sectionNotes`:
+      - When `mustHitSection == True` (BF focus): lanes 0..3 = BF, lanes 4..7 = Opponent (Dad).
+      - When `mustHitSection == False` (Dad focus): lanes 0..3 = Opponent (Dad), lanes 4..7 = BF.
+    """
+    bpm = max(40.0, float(bpm or 120.0))
+    speed = max(1.2, min(4.2, float(scroll_speed or 2.6)))
+    sec_ms = 4.0 * (60000.0 / bpm)
+
+    max_t = 0.0
+    for n in vslice_notes:
+        t = float(n.get("t", 0.0))
+        l = float(n.get("l", 0.0) or 0.0)
+        if t + l > max_t:
+            max_t = t + l
+    n_secs = max(4, int(math.ceil((max_t + 1500.0) / sec_ms)) + 1)
+
+    # Sort FocusCamera events by timestamp
+    focs = []
+    for ev in (focus_events or []):
+        if ev.get("e") == "FocusCamera":
+            v = ev.get("v")
+            ch = v.get("char", 0) if isinstance(v, dict) else v
+            try:
+                focs.append((float(ev.get("t", 0.0)), int(ch)))
+            except Exception:
+                pass
+    focs.sort(key=lambda x: x[0])
+
+    # Pre-bucket notes per section to infer focus if no FocusCamera event exists
+    buckets = [[] for _ in range(n_secs)]
+    for n in sorted(vslice_notes, key=lambda x: (float(x.get("t", 0.0)), int(x.get("d", 0)))):
+        t = max(0.0, float(n.get("t", 0.0)))
+        d = int(n.get("d", 0))
+        if not (0 <= d <= 7):
+            continue
+        hold = max(0.0, float(n.get("l", 0.0) or 0.0))
+        sidx = min(n_secs - 1, max(0, int(t // sec_ms)))
+        buckets[sidx].append((t, d, hold))
+
+    sections = []
+    f_ptr = 0
+    cur_char = 1  # default opponent first
+    for sidx in range(n_secs):
+        sec_t = sidx * sec_ms
+        while f_ptr < len(focs) and focs[f_ptr][0] <= sec_t + sec_ms * 0.25:
+            cur_char = focs[f_ptr][1]
+            f_ptr += 1
+
+        raw_ns = buckets[sidx]
+        if focs:
+            # V-Slice char: 0=BF, 1=Dad, 2=GF/Duet
+            must_hit = (cur_char != 1)
+        else:
+            bf_c = sum(1 for _, d, _ in raw_ns if d < 4)
+            op_c = sum(1 for _, d, _ in raw_ns if d >= 4)
+            must_hit = (bf_c >= op_c)
+
+        sec_notes = []
+        for t, d, hold in raw_ns:
+            is_bf = (d < 4)
+            base_lane = d if is_bf else (d - 4)
+            if must_hit:
+                psych_lane = base_lane if is_bf else (base_lane + 4)
+            else:
+                psych_lane = (base_lane + 4) if is_bf else base_lane
+            sec_notes.append([round(t, 2), int(psych_lane), round(hold, 2)])
+
+        sections.append({
+            "sectionNotes": sec_notes,
+            "sectionBeats": 4,
+            "lengthInSteps": 16,
+            "mustHitSection": bool(must_hit),
+            "gfSection": False,
+            "bpm": round(bpm, 2),
+            "changeBPM": False,
+            "altAnim": False,
+        })
+
+    return {
+        "song": {
+            "song": display_name,
+            "notes": sections,
+            "events": [],
+            "bpm": round(bpm, 2),
+            "needsVoices": True,
+            "speed": round(speed, 2),
+            "player1": "bf",
+            "player2": "dad",
+            "gfVersion": "gf",
+            "stage": "stage",
+            "validScore": True,
+        }
+    }
+
+
+def _lua_escape(s: str) -> str:
+    return (
+        str(s or "")
+        .replace("\\", "\\\\")
+        .replace('"', '\\"')
+        .replace("\r", "")
+        .replace("\n", " / ")
+    )
+
+
+def _build_psych_lua_hud(display_name: str, artist: str, lyrics_lines: list) -> str:
+    """Generate a clean, lightweight Psych Engine 0.6.3/0.7.3/1.0 Lua script for synced subtitles & camera tilt."""
+    rows = []
+    for ln in (lyrics_lines or []):
+        t0 = int(round(float(ln.get("t0", 0))))
+        t1 = int(round(float(ln.get("t1", t0 + 1500))))
+        txt = _lua_escape(ln.get("txt", ""))
+        who = str(ln.get("who", "bf"))
+        col = "00F0FF" if who == "bf" else ("FF2E93" if who == "opp" else "F9CF51")
+        if txt:
+            rows.append(f'  {{{t0}, {t1}, "{txt}", "{col}"}},')
+    lyrics_lua = "\n".join(rows)
+
+    safe_title = _lua_escape(display_name)
+    safe_artist = _lua_escape(artist or "MiMusica Studio v8")
+
+    return f'''-- FNF MiMusica Studio v8.0 — Psych Engine Subtitles & Dynamic Camera HUD
+local mmLyrics = {{
+{lyrics_lua}
+}}
+local lastIdx = -1
+
+function onCreatePost()
+  makeLuaText("mmCredit", "{safe_title} - {safe_artist}  |  MiMusica Studio v8", 900, 190, 12)
+  setTextSize("mmCredit", 16)
+  setTextAlignment("mmCredit", "center")
+  setTextColor("mmCredit", "F9CF51")
+  setTextBorder("mmCredit", 1.5, "000000")
+  setObjectCamera("mmCredit", "hud")
+  addLuaText("mmCredit")
+
+  if #mmLyrics > 0 then
+    makeLuaSprite("mmSubBg", "", 160, 540)
+    makeGraphic("mmSubBg", 960, 56, "070A12")
+    setProperty("mmSubBg.alpha", 0.0)
+    setObjectCamera("mmSubBg", "hud")
+    addLuaSprite("mmSubBg", true)
+
+    makeLuaText("mmSubText", "", 920, 180, 554)
+    setTextSize("mmSubText", 22)
+    setTextAlignment("mmSubText", "center")
+    setTextColor("mmSubText", "FFFFFF")
+    setTextBorder("mmSubText", 2, "000000")
+    setObjectCamera("mmSubText", "hud")
+    addLuaText("mmSubText")
+  end
+end
+
+function onUpdatePost(elapsed)
+  if #mmLyrics == 0 then return end
+  local pos = getSongPosition()
+  local found = 0
+  for i = 1, #mmLyrics do
+    local row = mmLyrics[i]
+    if pos >= row[1] and pos <= row[2] then
+      found = i
+      break
+    end
+  end
+  if found ~= lastIdx then
+    lastIdx = found
+    if found > 0 then
+      setTextString("mmSubText", mmLyrics[found][3])
+      setTextColor("mmSubText", mmLyrics[found][4])
+      setProperty("mmSubBg.alpha", 0.68)
+    else
+      setTextString("mmSubText", "")
+      setProperty("mmSubBg.alpha", 0.0)
+    end
+  end
+end
+
+function goodNoteHit(id, direction, noteType, isSustainNote)
+  if not isSustainNote then
+    local ang = (direction == 0 and -0.6) or (direction == 3 and 0.6) or 0.0
+    setProperty("camGame.angle", ang)
+    doTweenAngle("mmCamRet", "camGame", 0, 0.22, "quadOut")
+  end
+end
+'''
+
+
+def build_psych_mod_zip(song_id: str = None) -> tuple[str, str, dict]:
+    """
+    Build a ready-to-install Psych Engine ZIP (`MiMusica-Psych/` + `LEEME_PSYCH.txt`).
+    Returns `(zip_path, download_filename, stats_dict)`.
+    """
+    songs_data_root = os.path.join(MOD_DIR, "data", "songs")
+    available_ids = []
+    if os.path.isdir(songs_data_root):
+        available_ids = sorted(
+            d for d in os.listdir(songs_data_root)
+            if os.path.isdir(os.path.join(songs_data_root, d))
+        )
+
+    song_filter = str(song_id or "").strip() or None
+    if song_filter:
+        if song_filter not in available_ids:
+            raise FileNotFoundError(f"La canción '{song_filter}' aún no está guardada en el mod.")
+        selected_ids = [song_filter]
+        dl_name = f"MiMusica-{song_filter}-PsychEngine.zip"
+    else:
+        selected_ids = available_ids
+        dl_name = "MiMusica-PsychEngine.zip"
+
+    if not selected_ids:
+        raise ValueError("Aún no hay canciones guardadas en el mod. Crea o guarda al menos una canción primero.")
+
+    tmp_fd, zip_path = tempfile.mkstemp(prefix="mimusica_psych_", suffix=".zip")
+    os.close(tmp_fd)
+
+    files_added = 0
+    week_songs = []
+    used_slugs = set()
+
+    with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as zf:
+        zf.writestr("LEEME_PSYCH.txt", LEEME_PSYCH.encode("utf-8"))
+        pack_json = {
+            "name": "Mi Musica Mod Pack (Studio v8)",
+            "description": "Canciones creadas con FNF MiMusica Studio v8 para Psych Engine (0.6.3 / 0.7.3 / 1.0 - PC y Android).",
+            "restart": False,
+            "runsGlobally": False,
+            "color": [0, 210, 255],
+        }
+        zf.writestr("MiMusica-Psych/pack.json", json.dumps(pack_json, indent=2, ensure_ascii=False).encode("utf-8"))
+        files_added += 2
+
+        for sid in selected_ids:
+            sdata_dir = os.path.join(MOD_DIR, "data", "songs", sid)
+            saud_dir = os.path.join(MOD_DIR, "songs", sid)
+            meta_p = os.path.join(sdata_dir, f"{sid}-metadata.json")
+            chart_p = os.path.join(sdata_dir, f"{sid}-chart.json")
+            chart_e_p = os.path.join(sdata_dir, f"{sid}-chart-erect.json")
+
+            if not os.path.isfile(meta_p) or not os.path.isfile(chart_p):
+                continue
+
+            meta = json.load(open(meta_p, "r", encoding="utf-8"))
+            chart_std = json.load(open(chart_p, "r", encoding="utf-8"))
+            chart_ere = json.load(open(chart_e_p, "r", encoding="utf-8")) if os.path.isfile(chart_e_p) else None
+
+            raw_name = meta.get("songName") or sid
+            artist = meta.get("artist") or "MiMusica Studio v8"
+            tcs = meta.get("timeChanges") or []
+            bpm = float(tcs[0].get("bpm", 120.0)) if tcs else 120.0
+
+            display_name, psych_slug = _format_psych_display_and_slug(raw_name, sid)
+            if psych_slug in used_slugs:
+                k = 2
+                while f"{psych_slug}-{k}" in used_slugs:
+                    k += 1
+                display_name = f"{display_name} {k}"
+                psych_slug = f"{psych_slug}-{k}"
+            used_slugs.add(psych_slug)
+
+            # Read accent color from project.json if available
+            color_rgb = [0, 210, 255]
+            proj_json_p = os.path.join(PROJECTS_DIR, sid, "project.json")
+            if os.path.isfile(proj_json_p):
+                try:
+                    pj = json.load(open(proj_json_p, "r", encoding="utf-8"))
+                    bc = (pj.get("settings") or {}).get("bannerPrimaryColor") or pj.get("primaryColor")
+                    if bc:
+                        color_rgb = _hex_to_rgb_list(bc)
+                except Exception:
+                    pass
+            week_songs.append([display_name, "dad", color_rgb])
+
+            # Export all 5 difficulties cleanly into `MiMusica-Psych/data/<psych_slug>/`
+            notes_std = chart_std.get("notes") or {}
+            speeds_std = chart_std.get("scrollSpeed") or {}
+            evts_std = chart_std.get("events") or []
+
+            notes_ere = (chart_ere.get("notes") or {}) if chart_ere else {}
+            speeds_ere = (chart_ere.get("scrollSpeed") or {}) if chart_ere else {}
+            evts_ere = (chart_ere.get("events") or evts_std) if chart_ere else evts_std
+
+            diff_specs = [
+                ("easy",      f"{psych_slug}-easy.json",      notes_std.get("easy") or notes_std.get("normal") or [], speeds_std.get("easy", 2.0), evts_std),
+                ("normal",    f"{psych_slug}.json",           notes_std.get("normal") or notes_std.get("hard") or [], speeds_std.get("normal", 2.4), evts_std),
+                ("hard",      f"{psych_slug}-hard.json",      notes_std.get("hard") or [],                            speeds_std.get("hard", 2.8), evts_std),
+                ("erect",     f"{psych_slug}-erect.json",     notes_ere.get("erect") or notes_std.get("hard") or [],  speeds_ere.get("erect", 3.1), evts_ere),
+                ("nightmare", f"{psych_slug}-nightmare.json", notes_ere.get("nightmare") or notes_ere.get("erect") or notes_std.get("hard") or [], speeds_ere.get("nightmare", 3.3), evts_ere),
+            ]
+            for _, fname, nlist, spd, evs in diff_specs:
+                pj_chart = _convert_vslice_to_psych_chart(display_name, bpm, spd, nlist, evs)
+                zf.writestr(
+                    f"MiMusica-Psych/data/{psych_slug}/{fname}",
+                    json.dumps(pj_chart, separators=(",", ":"), ensure_ascii=False).encode("utf-8"),
+                )
+                files_added += 1
+
+            # Synced subtitles & camera Lua HUD script
+            lyrics_lines = []
+            lyr_p = os.path.join(sdata_dir, "lyrics.json")
+            if os.path.isfile(lyr_p):
+                try:
+                    lyrics_lines = json.load(open(lyr_p, "r", encoding="utf-8")).get("lines") or []
+                except Exception:
+                    lyrics_lines = []
+            lua_src = _build_psych_lua_hud(display_name, artist, lyrics_lines)
+            zf.writestr(f"MiMusica-Psych/data/{psych_slug}/mimusica_hud.lua", lua_src.encode("utf-8"))
+            files_added += 1
+
+            # Universal Audio: Inst.ogg + merged Voices.ogg
+            inst_p = os.path.join(saud_dir, "Inst.ogg")
+            if os.path.isfile(inst_p):
+                zf.write(inst_p, f"MiMusica-Psych/songs/{psych_slug}/Inst.ogg")
+                files_added += 1
+            merged_v = _ensure_merged_voices_ogg(sid, saud_dir)
+            if merged_v and os.path.isfile(merged_v):
+                zf.write(merged_v, f"MiMusica-Psych/songs/{psych_slug}/Voices.ogg")
+                files_added += 1
+
+        # Write Psych Week JSON so all songs immediately show up in Freeplay & Story Mode!
+        week_json = {
+            "songs": week_songs,
+            "hiddenUntilUnlocked": False,
+            "hideFreeplay": False,
+            "weekBackground": "stage",
+            "difficulties": "Easy, Normal, Hard, Erect, Nightmare",
+            "weekCharacters": ["dad", "bf", "gf"],
+            "storyName": "FNF MiMusica Studio v8",
+            "weekName": "MiMusica",
+            "freeplayColor": [0, 210, 255],
+            "hideStoryMode": False,
+            "weekBefore": "tutorial",
+            "startUnlocked": True,
+        }
+        zf.writestr(
+            "MiMusica-Psych/weeks/mimusica.json",
+            json.dumps(week_json, indent=2, ensure_ascii=False).encode("utf-8"),
+        )
+        files_added += 1
+
+    size_mb = round(os.path.getsize(zip_path) / (1024 * 1024), 2)
+    return zip_path, dl_name, {
+        "songs": len(week_songs),
+        "files": files_added,
+        "sizeMB": size_mb,
+    }

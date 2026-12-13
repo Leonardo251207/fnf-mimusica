@@ -1,13 +1,15 @@
 <div align="center">
 
-# 🎤 FNF MiMusica Studio v7.1
-### Crea mods completos de **Friday Night Funkin' v0.8.6 (PC & Android Mobile)** desde cualquier **URL de YouTube o MP3** — con **Editor Pro de 8 Carriles**, **Playlists tipo Spotify**, **TV-Head en vivo** e **IA Gratis (PC o Celular vía Google Colab)**
+# 🎤 FNF MiMusica Studio v8.0
+### Crea mods completos para **Friday Night Funkin' v0.8.6–v0.8.9+ (V-Slice)** y **Psych Engine (PC & Android)** desde cualquier **URL de YouTube o MP3** — con **Auto-Charter IA v8**, **Editor Pro de 8 Carriles**, **Playlists tipo Spotify** y **TV-Head en vivo**
 
-[![Descargar Release v7.1.0](https://img.shields.io/badge/%E2%AC%87%EF%B8%8F%20Descargar%20v7.1.0-Windows%201--Clic-12fa05?style=for-the-badge&logoColor=black)](https://github.com/Leonardo251207/fnf-mimusica/releases/latest)
+[![Descargar Release v8.0.0](https://img.shields.io/badge/%E2%AC%87%EF%B8%8F%20Descargar%20v8.0.0-Windows%201--Clic-12fa05?style=for-the-badge&logoColor=black)](https://github.com/Leonardo251207/fnf-mimusica/releases/latest)
 [![Open In Colab (Móvil / Sin PC)](https://img.shields.io/badge/%F0%9F%93%B1%20Usar%20en%20Celular%20(Sin%20PC)-Google%20Colab%20GPU%20Gratis-f9ab00?style=for-the-badge&logo=googlecolab&logoColor=black)](https://colab.research.google.com/github/Leonardo251207/fnf-mimusica/blob/main/colab/FNF_MiMusica_Studio_Mobile_Colab.ipynb)
-[![FNF V-Slice](https://img.shields.io/badge/Friday%20Night%20Funkin'-v0.8.6%20V--Slice-ff2e93?style=for-the-badge)](https://github.com/FunkinCrew/Funkin)
-[![Dificultades](https://img.shields.io/badge/Dificultades-Easy%20%E2%86%92%20Nightmare%20(5)-f9cf51?style=for-the-badge&logoColor=black)](#-las-5-dificultades-oficiales-de-fnf-easy--nightmare)
-[![License: MIT](https://img.shields.io/badge/Licencia-MIT%20Gratis-a855f7?style=for-the-badge)](LICENSE)
+[![FNF V-Slice](https://img.shields.io/badge/FNF%20Oficial-v0.8.6%20%E2%80%93%20v0.8.9%2B-ff2e93?style=for-the-badge)](https://github.com/FunkinCrew/Funkin)
+[![Psych Engine](https://img.shields.io/badge/Psych%20Engine-0.6.3%20%2F%200.7.3%20%2F%201.0-7c3aed?style=for-the-badge)](#-exportar-para-psych-engine-pc-y-android)
+[![License: MIT](https://img.shields.io/badge/Licencia-MIT%20Gratis-00d4ff?style=for-the-badge&logoColor=black)](LICENSE)
+
+> 📱 **¿Vienes desde TikTok o Instagram en celular?** Si no te deja descargar el archivo, toca los **3 puntos (⋮)** arriba a la derecha y elige **"Abrir en Chrome"** (el navegador interno de TikTok bloquea descargas `.zip`).
 
 **Pega cualquier enlace de YouTube o arrastra un MP3/WAV → en minutos obtienes una canción lista para jugar en Friday Night Funkin' con las 5 dificultades oficiales (`Easy`, `Normal`, `Hard`, `Erect`, `Nightmare`), batallas 1v1 fieles a cada voz, patrones 4K aprendibles, subtítulos exactos, portada de álbum con colores dinámicos, pantalla TV-Head con el video en vivo, un Editor Pro vertical de 8 carriles y Playlists continuas tipo Spotify dentro del propio juego.**
 
@@ -29,8 +31,8 @@
 >
 > | Requisito / Detalle | Qué necesitas saber |
 > | :--- | :--- |
-> | **💻 Sistema Operativo** | **PC:** Windows 10 / 11 de 64-bit · **Celular (Sin PC):** Android (FNF v0.8.6 Mobile) usando el botón **Google Colab GPU Gratis** desde tu navegador. |
-> | **🎮 Juego Base Requerido** | **Friday Night Funkin' `v0.8.6` oficial** (motor V-Slice / Polymod API `0.8.0`). **No viene incluido** en este repo: descárgalo gratis desde [FunkinCrew GitHub](https://github.com/FunkinCrew/Funkin/releases) o [itch.io](https://ninja-muffin24.itch.io/funkin) y colócalo en `funkin-windows-64bit/Funkin.exe`. *(Si en el futuro sale FNF v0.9+, verifica compatibilidad antes de actualizar).* |
+> | **💻 Sistema Operativo** | **PC:** Windows 10 / 11 de 64-bit · **Celular (Sin PC):** Android usando el botón **Google Colab GPU Gratis** desde Chrome. |
+> | **🎮 Juego Base Requerido** | **Opción 1 (Recomendada):** **Friday Night Funkin' oficial `v0.8.6 – v0.8.9+`** (V-Slice en PC o Google Play Android) con TV-Head, Playlists, luces disco y controles táctiles.<br/>**Opción 2 (Nuevo v8.0):** **Psych Engine `0.6.3 / 0.7.3 / 1.0`** (PC o Psych Android) usando el botón morado **`Psych ZIP`** del Studio.<br/>*(El juego base NO viene incluido por derechos de autor; descárgalo gratis aparte).* |
 > | **💾 Espacio en Disco** | El ZIP del Studio pesa solo **~2 MB**, pero la **primera vez** que ejecutas `Abrir_FNF_Studio.bat` se descargan Python 3.12, FFmpeg y los 6 modelos de IA locales (**~3.5 – 4.5 GB libres recomendados**). |
 > | **🧠 Memoria RAM y GPU** | **8 GB de RAM mínimo** (16 GB recomendados para procesar canciones largas rápido). **No requiere tarjeta gráfica (GPU)**: toda la IA corre 100 % en CPU. |
 > | **🌐 Conexión a Internet** | Necesaria **solo la primera vez** (para instalar librerías/pesos IA) y cuando importes desde **YouTube** o busques letras online. Para tus **MP3 / WAV locales funciona 100 % offline**. |
@@ -42,8 +44,8 @@
 
 ## ⚡ Instalación Rápida en 3 Pasos (Windows 64-bit)
 
-### 1. Descarga el Studio (~2 MB)
-- **Opción A (Sin Git — Recomendada):** Descarga **`FNF-MiMusica-Studio-v7.0.0-Windows.zip`** desde [**Releases → Última versión**](https://github.com/Leonardo251207/fnf-mimusica/releases/latest) y descomprímelo en una carpeta sin acentos raros.
+### 1. Descarga el Studio (~2 MB) y **DESCOMPRÍMELO**
+- **Opción A (Sin Git — Recomendada):** Descarga **`FNF-MiMusica-Studio-v8.0.0-Windows.zip`** desde [**Releases → Última versión**](https://github.com/Leonardo251207/fnf-mimusica/releases/latest), haz clic derecho → **"Extraer todo..."** en una carpeta normal *(no abras el `.bat` desde dentro del ZIP sin extraer!)*.
 - **Opción B (Con Git):**
   ```bash
   git clone https://github.com/Leonardo251207/fnf-mimusica.git
@@ -63,15 +65,27 @@ Descarga **Friday Night Funkin' `v0.8.6` (Windows 64-bit)** desde [GitHub Releas
 
 ## 📱 Cómo Usarlo en Celular Android (¡Sin PC y Gratis!)
 
-¿No tienes PC? Ahora puedes crear tus canciones desde el navegador de tu teléfono usando la **GPU T4 gratuita de Google Colab** (~25 segundos por canción) y jugarlas directo en **Friday Night Funkin' v0.8.6 Mobile (Android)** con **botones táctiles en pantalla**:
+¿No tienes PC? Crea tus canciones desde **Chrome en tu teléfono** usando la **GPU T4 gratuita de Google Colab** (~25 segundos por canción) y juégalas en **Friday Night Funkin' Mobile oficial (`v0.8.6 – v0.8.9+`, gratis en Google Play)** o en **Psych Engine Android**:
 
-1. **Abre el cuaderno en tu celular (1 toque):**
+1. **Abre el cuaderno en Chrome (NO desde el navegador interno de TikTok):**
    [![Abrir en Google Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/Leonardo251207/fnf-mimusica/blob/main/colab/FNF_MiMusica_Studio_Mobile_Colab.ipynb)
 2. *(Opcional recomendado)* En el menú superior elige **Entorno de ejecución → Cambiar tipo de entorno → GPU T4** para que la IA vaya 8× más rápido.
-3. Toca **▶ Play** en la celda principal y espera ~90 segundos la primera vez. Cuando salga el botón verde **`📱 ABRIR FNF MIMUSICA STUDIO →`**, tócalo para abrir el Studio táctil en tu teléfono.
-4. Pega un enlace de YouTube o sube un MP3 desde tu celular, edita tu portada/TV-Head/Playlists y toca el botón verde **`Android ZIP`** (arriba a la derecha) para descargar **`MiMusica-Android.zip`** (con videos TV-Head ligeros en `360p` y controles táctiles incluidos).
-5. Con **ZArchiver** (o tu gestor de archivos), extrae la carpeta `MiMusica` dentro de `mods/` de tu FNF Android (habitualmente `Android/data/me.funkin.fnf/files/mods/MiMusica/`), abre el juego y ¡a jugar!
-   - **Botones táctiles dentro de FNF Android:** toca **`PLAYLISTS`** o **`+COLA`** abajo a la derecha en Freeplay, **`SIG >`** / **`X`** arriba a la izquierda en batalla, y toca cualquiera de las **5 dificultades (`Easy` → `Nightmare`)** en el menú de Pausa.
+3. Toca **▶ Play** en la celda principal y espera ~90 segundos la primera vez. Cuando salga el botón verde **`📱 ABRIR FNF MIMUSICA STUDIO →`**, tócalo para abrir el Studio táctil.
+4. Pega un enlace de YouTube o sube un MP3 desde tu celular, afina tu chart si quieres en el **Editor Pro** y toca **`Android ZIP`** (puedes elegir tu versión **`0.8.0` Universal**, **`0.8.6`** o **`0.8.9`**) o **`Psych ZIP`** si juegas en Psych Engine Android.
+5. **Cómo instalar el ZIP en Android (incluye truco Android 13 / 14 / 15):**
+   - Extrae la carpeta `MiMusica` en tu carpeta **Descargas** con **ZArchiver**.
+   - **En Android 13 / 14 / 15** *(cuando Android bloquea `Android/data/`)*: abre **FNF Mobile oficial** → entra a **Options** → toca **"Open Data Folder"** → copia la carpeta `MiMusica/` desde Descargas dentro de `mods/` (sin root ni PC).
+   - **En Android 10–12**: puedes copiarla directo a `Android/data/me.funkin.fnf/files/mods/MiMusica/`.
+   - **Botones táctiles incluidos en FNF Mobile:** toca **`PLAYLISTS`** o **`+COLA`** abajo a la derecha en Freeplay, **`SIG >`** / **`X`** arriba a la izquierda en batalla, y toca cualquiera de las **5 dificultades (`Easy` → `Nightmare`)** en el menú de Pausa.
+
+---
+
+## 💜 Exportar para Psych Engine (PC y Android)
+
+¿Prefieres jugar en **Psych Engine `0.6.3`, `0.7.3` o `1.0`** (PC o Android)?
+1. Procesa tu canción normalmente en el Studio (en PC o en Google Colab móvil).
+2. Haz clic en el botón morado **`Psych ZIP`** arriba a la derecha y descarga **`MiMusica-PsychEngine.zip`**.
+3. Extrae la carpeta **`MiMusica-Psych/`** dentro de la carpeta **`mods/`** de tu Psych Engine, activa el mod en el menú **Mods** y juega en **Freeplay** con las **5 dificultades (`Easy → Nightmare`)**, audio universal (`Inst.ogg` + `Voices.ogg`) y subtítulos sincronizados en Lua (`mimusica_hud.lua`).
 
 ---
 

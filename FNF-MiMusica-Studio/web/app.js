@@ -2604,7 +2604,8 @@
     const triggerAndroidDownload = (singleSong) => {
       const incVid = $("chkAndroidIncludeVid") && $("chkAndroidIncludeVid").checked ? "1" : "0";
       const liteVid = $("chkAndroidLiteVid") && $("chkAndroidLiteVid").checked ? "1" : "0";
-      const q = new URLSearchParams({ include_videos: incVid, lite_video: liteVid });
+      const fnfVer = ($("selAndroidFnfVer") && $("selAndroidFnfVer").value) || "0.8.0";
+      const q = new URLSearchParams({ include_videos: incVid, lite_video: liteVid, fnf_version: fnfVer });
       if (singleSong && state.project && state.project.id) q.set("song_id", state.project.id);
       showToast("Empaquetando MiMusica-Android.zip... la descarga comenzará en unos segundos.");
       const a = document.createElement("a");
@@ -2624,6 +2625,46 @@
     }
     if ($("btnDownloadAndroidAll")) $("btnDownloadAndroidAll").onclick = () => triggerAndroidDownload(false);
     if ($("btnDownloadAndroidCur")) $("btnDownloadAndroidCur").onclick = () => triggerAndroidDownload(true);
+
+    // Psych Engine ZIP Export Modal (0.6.3 / 0.7.3 / 1.0 PC & Android)
+    const openPsychModal = () => {
+      const hasSongs = (state.modSongs && state.modSongs.length > 0);
+      const hasCur = Boolean(state.project && state.project.id);
+      if ($("btnDownloadPsychAll")) $("btnDownloadPsychAll").disabled = !hasSongs;
+      if ($("btnDownloadPsychCur")) {
+        $("btnDownloadPsychCur").disabled = !hasCur;
+        $("btnDownloadPsychCur").textContent = hasCur
+          ? `Solo "${(state.project.title || state.project.id).slice(0, 22)}"`
+          : "Solo canción actual";
+      }
+      if ($("psychExportModal")) $("psychExportModal").classList.remove("hidden");
+    };
+    const triggerPsychDownload = (singleSong) => {
+      const q = new URLSearchParams();
+      if (singleSong && state.project && state.project.id) q.set("song_id", state.project.id);
+      showToast("Convirtiendo y empaquetando MiMusica-PsychEngine.zip...");
+      const a = document.createElement("a");
+      a.href = `/api/export-psych-zip${q.toString() ? "?" + q.toString() : ""}`;
+      a.download = singleSong && state.project ? `MiMusica-${state.project.id}-PsychEngine.zip` : "MiMusica-PsychEngine.zip";
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      if ($("psychExportModal")) $("psychExportModal").classList.add("hidden");
+    };
+    if ($("btnPsychModal")) $("btnPsychModal").onclick = openPsychModal;
+    if ($("btnClosePsychModal")) $("btnClosePsychModal").onclick = () => $("psychExportModal").classList.add("hidden");
+    if ($("psychExportModal")) {
+      $("psychExportModal").onclick = (e) => {
+        if (e.target === $("psychExportModal")) $("psychExportModal").classList.add("hidden");
+      };
+    }
+    if ($("btnDownloadPsychAll")) $("btnDownloadPsychAll").onclick = () => triggerPsychDownload(false);
+    if ($("btnDownloadPsychCur")) $("btnDownloadPsychCur").onclick = () => triggerPsychDownload(true);
+
+    // Detect TikTok / Instagram in-app WebView where .zip downloads often fail silently
+    if ($("inAppBrowserBanner") && /TikTok|musical_ly|BytedanceWebview|Instagram|FBAN|FBAV/i.test(navigator.userAgent || "")) {
+      $("inAppBrowserBanner").classList.remove("hidden");
+    }
 
     // AI Director controls & quick order chips
     $("rngDirDensity").oninput = (e) => {

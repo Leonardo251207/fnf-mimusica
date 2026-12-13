@@ -21,13 +21,15 @@ def snap_to_beat_grid(
     t_s: float,
     beats: list,
     bpm: float,
-    max_snap_s: float = 0.028,
+    max_snap_s: float = 0.044,
     min_allowed_t: float = None,
 ) -> float:
     """
-    Lock onset onto Beat This! true musical subdivisions (1/4, 1/8, 1/16, 1/12).
-    STRICT CAUSAL GUARD: if `min_allowed_t` is provided, NEVER snaps backwards into silence
-    before the voice actually starts!
+    v8 Musical Grid Quantizer:
+    Lock onset tightly onto Beat This! true musical subdivisions (1/4, 1/8, 1/16, 1/12)
+    with a musical-hierarchy preference (downbeat/quarter > eighth > sixteenth > triplet)
+    so expressive vocal phrasing lands crisply on-beat like a human-charted FNF mod.
+    STRICT CAUSAL GUARD: if `min_allowed_t` is provided, NEVER snaps backwards into silence!
     """
     cands = []
     if beats and len(beats) >= 2:
@@ -37,27 +39,30 @@ def snap_to_beat_grid(
             base = round((t_s - b0) / (blen / 4.0))
             for k in (base - 1, base, base + 1):
                 q = b0 + k * (blen / 4.0)
-                cands.append((q, 0.002))
+                pen = 0.0 if (k % 4 == 0) else (0.003 if (k % 2 == 0) else 0.008)
+                cands.append((q, pen))
         elif idx >= len(beats) - 1:
             b0, blen = beats[-1], beats[-1] - beats[-2]
             base = round((t_s - b0) / (blen / 4.0))
             for k in (base - 1, base, base + 1):
                 q = b0 + k * (blen / 4.0)
-                cands.append((q, 0.002))
+                pen = 0.0 if (k % 4 == 0) else (0.003 if (k % 2 == 0) else 0.008)
+                cands.append((q, pen))
         else:
             b0, b1 = beats[idx], beats[idx + 1]
             blen = b1 - b0
             if 0.20 <= blen <= 1.50:
                 for sub, pen in (
-                    (0.0, 0.0), (0.5, 0.002), (0.25, 0.004), (0.75, 0.004),
-                    (1.0, 0.0), (1.0 / 3.0, 0.007), (2.0 / 3.0, 0.007),
+                    (0.0, 0.0), (0.5, 0.003), (0.25, 0.008), (0.75, 0.008),
+                    (1.0, 0.0), (1.0 / 3.0, 0.014), (2.0 / 3.0, 0.014),
                 ):
                     cands.append((b0 + sub * blen, pen))
     if not cands:
         step = (60.0 / max(40.0, float(bpm))) / 4.0
         base = round(t_s / step)
         for k in (base - 1, base, base + 1):
-            cands.append((k * step, 0.002))
+            pen = 0.0 if (k % 4 == 0) else (0.003 if (k % 2 == 0) else 0.008)
+            cands.append((k * step, pen))
 
     best_q = t_s
     best_score = max_snap_s
@@ -1516,6 +1521,159 @@ def _apply_motif_memory(active_secs: list, by_sec: dict, is_hard: bool):
             templates.append((sid, ns))
 
 
+def _apply_bar_motif_memory(active_secs: list, by_sec: dict, bpm: float, is_hard: bool):
+    """
+    v8 Sub-Phrase Bar-Window Motif Memory:
+    Even inside a single long 30-45s rock/pop section (like 'Let's Go'), repeated 2-bar hooks
+    and choruses must replay the EXACT SAME canonical arrow motif — just like human FNF charters!
+    """
+    beat_s = 60.0 / max(50.0, float(bpm or 120.0))
+    win_s = max(2.2, min(6.4, 8.0 * beat_s))  # 2 musical bars (8 beats)
+    bar_templates = []
+
+    for sec in active_secs:
+        sid = sec["id"]
+        ns = by_sec.get(sid) or []
+        if len(ns) < 8:
+            continue
+        t_start = ns[0]["t"]
+        t_end = ns[-1]["t"]
+        # Partition section notes into contiguous 2-bar chunks
+        chunks = []
+        cur_t = t_start
+        idx = 0
+        while idx < len(ns):
+            c_end = cur_t + win_s
+            grp_idxs = []
+            while idx < len(ns) and ns[idx]["t"] < c_end:
+                grp_idxs.append(idx)
+                idx += 1
+            if grp_idxs:
+                chunks.append(grp_idxs)
+            cur_t = ns[idx]["t"] if idx < len(ns) else t_end + 1.0
+
+        updated = [dict(x) for x in ns]
+        for grp_idxs in chunks:
+            if len(grp_idxs) < 4:
+                continue
+            phrase = [updated[i] for i in grp_idxs]
+            r0 = phrase[0]["t"]
+            best_tmpl = None
+            best_score = 0.0
+            for t_ph in bar_templates:
+                if abs(len(t_ph) - len(phrase)) > max(2, int(0.30 * len(phrase))):
+                    continue
+                c0 = t_ph[0]["t"]
+                matched = 0
+                pitch_ok = 0
+                for rn in phrase:
+                    rel = rn["t"] - r0
+                    cand = min(t_ph, key=lambda cn: abs((cn["t"] - c0) - rel))
+                    if abs((cand["t"] - c0) - rel) <= 0.095:
+                        matched += 1
+                        if abs(cand["midi"] - rn["midi"]) <= 2:
+                            pitch_ok += 1
+                ratio_r = matched / float(len(phrase))
+                ratio_p = pitch_ok / float(max(1, matched))
+                score = 0.55 * ratio_r + 0.45 * ratio_p
+                if ratio_r >= 0.72 and ratio_p >= 0.65 and score > best_score:
+                    best_score = score
+                    best_tmpl = t_ph
+
+            if best_tmpl is not None:
+                c0 = best_tmpl[0]["t"]
+                prev_l = updated[grp_idxs[0] - 1]["lane"] if grp_idxs[0] > 0 else None
+                prev_t = updated[grp_idxs[0] - 1]["t"] if grp_idxs[0] > 0 else -10.0
+                for gi in grp_idxs:
+                    rn = updated[gi]
+                    rel = rn["t"] - r0
+                    cand = min(best_tmpl, key=lambda cn: abs((cn["t"] - c0) - rel))
+                    if abs((cand["t"] - c0) - rel) <= 0.095 and abs(cand["midi"] - rn["midi"]) <= 2:
+                        l = int(cand["lane"])
+                        if prev_l == l and (rn["t"] - prev_t) < 0.135:
+                            l = (l + 2) % 4
+                        rn["lane"] = l
+                        if is_hard and cand.get("chord_lane") is not None and rn["dur"] < 0.21:
+                            if int(cand["chord_lane"]) != l:
+                                rn["chord_lane"] = int(cand["chord_lane"])
+                    prev_l, prev_t = rn["lane"], rn["t"]
+            else:
+                bar_templates.append([dict(updated[i]) for i in grp_idxs])
+
+        by_sec[sid] = updated
+
+
+def _polish_human_ergonomics(clean: list, diff: str) -> list:
+    """
+    v8 Human Ergonomics Post-Pass:
+    1) Deduplicates accidental same-lane micro-overlaps (<38ms).
+    2) Trims sustain holds cleanly >=68ms before the next note on the same lane & drops micro-holds (<155ms).
+    3) Eliminates accidental same-lane single-note jacks (<115ms on Easy/Normal/Hard, <95ms on Erect)
+       by shifting to the opposite-hand complementary lane (0<->2, 1<->3) for fluid 4K hand flow.
+    """
+    if not clean:
+        return clean
+
+    # Group by side (BF 0..3 vs Opp 4..7) to enforce crisp ergonomic hand flow independently
+    min_jack_ms = 125.0 if diff in ("easy", "normal") else (112.0 if diff == "hard" else (92.0 if diff == "erect" else 74.0))
+    polished = []
+    for side_off in (0, 4):
+        side = sorted(
+            [dict(n) for n in clean if (0 <= n["d"] < 4 if side_off == 0 else n["d"] >= 4)],
+            key=lambda x: (x["t"], x["d"]),
+        )
+        # 1) Deduplicate micro-collisions on exact same lane (<38ms)
+        dedup = []
+        last_d_t = {}
+        for n in side:
+            d = n["d"]
+            if d in last_d_t and (n["t"] - last_d_t[d]) < 38.0:
+                continue
+            last_d_t[d] = n["t"]
+            dedup.append(n)
+
+        # 2) Break accidental single-note rapid jacks while keeping chords intact
+        t_counts = {}
+        for n in dedup:
+            t_counts[n["t"]] = t_counts.get(n["t"], 0) + 1
+
+        prev_n = None
+        for n in dedup:
+            if (
+                prev_n is not None
+                and t_counts.get(n["t"], 1) == 1
+                and t_counts.get(prev_n["t"], 1) == 1
+                and n["d"] == prev_n["d"]
+                and (n["t"] - prev_n["t"]) < min_jack_ms
+            ):
+                base_l = n["d"] - side_off
+                alt_l = (base_l + 2) % 4  # opposite-hand complementary lane (0<->2, 1<->3)
+                n["d"] = side_off + alt_l
+            prev_n = n
+
+        # 3) Sustain hold tail clearance (>=68ms before next note on same lane) & remove micro-holds (<155ms)
+        for i, n in enumerate(dedup):
+            if "l" not in n:
+                continue
+            hl = float(n["l"])
+            # Find next note on same lane
+            for j in range(i + 1, len(dedup)):
+                if dedup[j]["d"] == n["d"]:
+                    max_hl = (dedup[j]["t"] - n["t"]) - 68.0
+                    if hl > max_hl:
+                        hl = max_hl
+                    break
+            if hl < 155.0:
+                n.pop("l", None)
+            else:
+                n["l"] = round(hl, 2)
+
+        polished.extend(dedup)
+
+    polished.sort(key=lambda x: (x["t"], x["d"]))
+    return polished
+
+
 def _apply_call_response_symmetry(call_notes, resp_notes, sym_mode="echo"):
     """
     Symmetrical Call-and-Response between Opponent -> Boyfriend:
@@ -1669,8 +1827,10 @@ def generate_chart(feats: dict, sections: list, bpm: float, settings: dict = Non
                 inst_punch_100=inst_punch_100, ai_dir=ai_dir, beats=beats,
             )
 
-        # Repeated chorus/verse motif memory FIRST, then symmetrical Opponent -> BF call-and-response!
+        # Repeated chorus/verse motif memory FIRST (whole-section + v8 2-bar sub-phrase hooks!),
+        # then symmetrical Opponent -> BF call-and-response!
         _apply_motif_memory(active_secs, by_sec, is_hard=is_hard_plus)
+        _apply_bar_motif_memory(active_secs, by_sec, bpm=bpm, is_hard=is_hard_plus)
         for i in range(1, len(active_secs)):
             ps, cs = active_secs[i - 1], active_secs[i]
             if ps["type"] == "opp" and cs["type"] == "bf" and (cs["t0"] - ps["t1"]) <= 1.5:
@@ -1768,7 +1928,7 @@ def generate_chart(feats: dict, sections: list, bpm: float, settings: dict = Non
                     clean.append(n)
                     last_t_per_d[d_col] = t_cur
                     kept_here += 1
-        return clean
+        return _polish_human_ergonomics(clean, diff)
 
     notes_easy = build_diff("easy")
     notes_normal = build_diff("normal")
