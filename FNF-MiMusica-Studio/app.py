@@ -973,9 +973,14 @@ class StudioHandler(BaseHTTPRequestHandler):
             self._send_error_json(str(exc), HTTPStatus.INTERNAL_SERVER_ERROR)
 
 
+class ReusableThreadingHTTPServer(ThreadingHTTPServer):
+    allow_reuse_address = True
+
+
 def find_free_port(preferred: int = 8765, host: str = "127.0.0.1") -> int:
     for port in range(preferred, preferred + 15):
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+            s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
             try:
                 s.bind((host, port))
                 return port
@@ -999,10 +1004,10 @@ def main():
 
     port = find_free_port(args.port, host=bind_host)
     url = f"http://127.0.0.1:{port}"
-    server = ThreadingHTTPServer((bind_host, port), StudioHandler)
+    server = ReusableThreadingHTTPServer((bind_host, port), StudioHandler)
     rt = get_runtime_info()
     print(f"====================================================")
-    print(f"  FNF MiMusica Studio v7.1 activo en: {url} (bind {bind_host}:{port})")
+    print(f"  FNF MiMusica Studio v8.2 activo en: {url} (bind {bind_host}:{port})")
     print(f"  Motor IA:          {rt['device']}")
     print(f"  Modo Nube/Móvil:   {'SI (Google Colab / Cloud)' if (args.cloud or rt['isCloud']) else 'PC Local'}")
     print(f"  Carpeta de musica: {MI_MUSICA_DIR}")
