@@ -5,9 +5,41 @@ import unicodedata
 STUDIO_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 WORKSPACE_DIR = os.path.dirname(STUDIO_DIR)
 MI_MUSICA_DIR = os.path.join(WORKSPACE_DIR, "Mi Musica")
-MOD_DIR = os.path.join(WORKSPACE_DIR, "funkin-windows-64bit", "mods", "MiMusica")
+_PC_FUNKIN_DIR = os.path.join(WORKSPACE_DIR, "funkin-windows-64bit")
+_ENV_MOD_DIR = os.environ.get("FNF_MOD_DIR", "").strip()
+IS_CLOUD_MODE = bool(
+    os.environ.get("FNF_CLOUD_MODE", "").strip() in ("1", "true", "yes")
+    or os.path.exists("/content")
+)
+HAS_LOCAL_FNF = os.path.isfile(os.path.join(_PC_FUNKIN_DIR, "Funkin.exe"))
+if _ENV_MOD_DIR:
+    MOD_DIR = _ENV_MOD_DIR
+elif os.path.isdir(_PC_FUNKIN_DIR) or not IS_CLOUD_MODE:
+    MOD_DIR = os.path.join(_PC_FUNKIN_DIR, "mods", "MiMusica")
+else:
+    MOD_DIR = os.path.join(STUDIO_DIR, "android_mod", "MiMusica")
 PROJECTS_DIR = os.path.join(STUDIO_DIR, "projects")
 WEB_DIR = os.path.join(STUDIO_DIR, "web")
+
+
+def get_runtime_info() -> dict:
+    """Return runtime environment info (PC vs Google Colab Cloud, GPU CUDA vs CPU)."""
+    has_cuda = False
+    gpu_name = ""
+    try:
+        import torch
+        has_cuda = bool(torch.cuda.is_available())
+        if has_cuda:
+            gpu_name = str(torch.cuda.get_device_name(0))
+    except Exception:
+        pass
+    return {
+        "isCloud": IS_CLOUD_MODE,
+        "hasLocalFnf": HAS_LOCAL_FNF,
+        "hasCuda": has_cuda,
+        "device": f"GPU CUDA ({gpu_name})" if has_cuda else "CPU Local",
+        "modDir": MOD_DIR,
+    }
 
 SR = 44100
 ANA_SR = 22050
@@ -192,6 +224,7 @@ def clean_fnf_display_title(raw_title: str, raw_artist: str = "", max_len: int =
 def ensure_dirs():
     os.makedirs(PROJECTS_DIR, exist_ok=True)
     os.makedirs(MI_MUSICA_DIR, exist_ok=True)
+    os.makedirs(MOD_DIR, exist_ok=True)
 
 
 def slugify_song_id(name: str) -> str:

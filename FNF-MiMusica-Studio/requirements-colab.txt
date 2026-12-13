@@ -1,0 +1,14 @@
+# Dependencias para Google Colab / Linux con GPU CUDA (usa el PyTorch CUDA preinstalado de Colab)
+demucs
+librosa
+scipy
+soundfile
+numpy
+onnxruntime
+faster-whisper
+pretty-midi
+resampy
+mir-eval
+yt-dlp
+Pillow
+beat-this @ https://github.com/CPJKU/beat_this/archive/main.zip

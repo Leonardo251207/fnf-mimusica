@@ -22,7 +22,9 @@ from engine.config import (
     STAGES,
     AUDIO_EXTS,
     ensure_dirs,
+    get_runtime_info,
 )
+from engine.android_exporter import build_android_mod_zip
 from engine.mod_manager import (
     list_mi_musica_files,
     list_mod_songs,
@@ -373,12 +375,50 @@ class StudioHandler(BaseHTTPRequestHandler):
                     "ok": True,
                     "miMusicaDir": MI_MUSICA_DIR,
                     "modDir": MOD_DIR,
+                    "runtime": get_runtime_info(),
                     "stages": STAGES,
                     "miMusica": list_mi_musica_files(),
                     "modSongs": list_mod_songs(),
                     "playlists": load_playlists(),
                     "activeJobs": active,
                 })
+                return
+
+            if path == "/api/export-android-zip":
+                qs = parse_qs(parsed.query)
+                sid = (qs.get("song_id", [""])[0] or "").strip() or None
+                inc_vid = (qs.get("include_videos", ["1"])[0] != "0")
+                lite_vid = (qs.get("lite_video", ["1"])[0] != "0")
+                zip_path = None
+                try:
+                    zip_path, dl_name, stats = build_android_mod_zip(
+                        song_id=sid,
+                        include_videos=inc_vid,
+                        lite_video=lite_vid,
+                    )
+                    file_size = os.path.getsize(zip_path)
+                    self.send_response(HTTPStatus.OK)
+                    self.send_header("Content-Type", "application/zip")
+                    self.send_header("Content-Disposition", f'attachment; filename="{dl_name}"')
+                    self.send_header("Content-Length", str(file_size))
+                    self.send_header("X-MiMusica-Songs", str(stats["songs"]))
+                    self.send_header("X-MiMusica-SizeMB", str(stats["sizeMB"]))
+                    self.send_header("Cache-Control", "no-store")
+                    self.end_headers()
+                    with open(zip_path, "rb") as f:
+                        while True:
+                            chunk = f.read(65536)
+                            if not chunk:
+                                break
+                            self.wfile.write(chunk)
+                except (FileNotFoundError, ValueError) as exc:
+                    self._send_error_json(str(exc), HTTPStatus.BAD_REQUEST)
+                finally:
+                    if zip_path and os.path.isfile(zip_path):
+                        try:
+                            os.remove(zip_path)
+                        except OSError:
+                            pass
                 return
 
             if path == "/api/playlists":
@@ -899,11 +939,11 @@ class StudioHandler(BaseHTTPRequestHandler):
             self._send_error_json(str(exc), HTTPStatus.INTERNAL_SERVER_ERROR)
 
 
-def find_free_port(preferred: int = 8765) -> int:
+def find_free_port(preferred: int = 8765, host: str = "127.0.0.1") -> int:
     for port in range(preferred, preferred + 15):
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
             try:
-                s.bind(("127.0.0.1", port))
+                s.bind((host, port))
                 return port
             except OSError:
                 continue
@@ -912,23 +952,32 @@ def find_free_port(preferred: int = 8765) -> int:
 
 def main():
     ensure_dirs()
-    parser = argparse.ArgumentParser(description="FNF MiMusica Studio Local Server")
-    parser.add_argument("--port", type=int, default=8765)
+    parser = argparse.ArgumentParser(description="FNF MiMusica Studio Local / Cloud Server")
+    parser.add_argument("--host", type=str, default="", help="Host bind (ej. 127.0.0.1 o 0.0.0.0)")
+    parser.add_argument("--port", type=int, default=int(os.environ.get("FNF_PORT", "8765")))
     parser.add_argument("--open", action="store_true", help="Abrir navegador automáticamente")
+    parser.add_argument("--cloud", action="store_true", help="Modo Nube / Google Colab (escucha en 0.0.0.0)")
     args = parser.parse_args()
 
-    port = find_free_port(args.port)
+    if args.cloud:
+        os.environ["FNF_CLOUD_MODE"] = "1"
+    bind_host = args.host.strip() or ("0.0.0.0" if args.cloud else os.environ.get("FNF_HOST", "127.0.0.1"))
+
+    port = find_free_port(args.port, host=bind_host)
     url = f"http://127.0.0.1:{port}"
-    server = ThreadingHTTPServer(("127.0.0.1", port), StudioHandler)
+    server = ThreadingHTTPServer((bind_host, port), StudioHandler)
+    rt = get_runtime_info()
     print(f"====================================================")
-    print(f"  FNF MiMusica Studio activo en: {url}")
+    print(f"  FNF MiMusica Studio v7.1 activo en: {url} (bind {bind_host}:{port})")
+    print(f"  Motor IA:          {rt['device']}")
+    print(f"  Modo Nube/Móvil:   {'SI (Google Colab / Cloud)' if (args.cloud or rt['isCloud']) else 'PC Local'}")
     print(f"  Carpeta de musica: {MI_MUSICA_DIR}")
     print(f"  Mod destino:       {MOD_DIR}")
     print(f"  (Deja esta ventana abierta mientras usas el editor)")
     print(f"====================================================")
     sys.stdout.flush()
 
-    if args.open:
+    if args.open and not args.cloud:
         threading.Timer(0.7, lambda: webbrowser.open(url)).start()
 
     try:

@@ -56,13 +56,23 @@ def separate_stems(src_path: str, stems_dir: str, progress_cb=None):
         shutil.rmtree(tmp_out, ignore_errors=True)
     os.makedirs(tmp_out, exist_ok=True)
 
+    demucs_dev = "cpu"
+    try:
+        import torch
+        if torch.cuda.is_available():
+            demucs_dev = "cuda"
+    except Exception:
+        pass
+
     if progress_cb:
-        progress_cb(10, "Separando voz e instrumental con IA (HTDemucs)...")
+        dev_tag = "GPU CUDA" if demucs_dev == "cuda" else "CPU"
+        progress_cb(10, f"Separando voz e instrumental con IA (HTDemucs · {dev_tag})...")
 
     cmd = [
         sys.executable, "-m", "demucs",
         "--two-stems=vocals",
         "-n", "htdemucs",
+        "-d", demucs_dev,
         "-o", tmp_out,
         src_wav,
     ]

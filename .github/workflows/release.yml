@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag (e.g. v7.0.0)"
+        description: "Release tag (e.g. v7.1.0)"
         required: true
-        default: "v7.0.0"
+        default: "v7.1.0"
 
 permissions:
   contents: write
@@ -44,7 +44,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.meta.outputs.tag }}
-          name: "🎤 FNF MiMusica Studio ${{ steps.meta.outputs.tag }} (Editor Pro 8C + Playlists Spotify + TV-Head + IA v7)"
+          name: "🎤 FNF MiMusica Studio ${{ steps.meta.outputs.tag }} (Android Mobile + Colab GPU + Editor Pro 8C + Playlists)"
           draft: false
           prerelease: false
           generate_release_notes: true
@@ -61,9 +61,9 @@ jobs:
             4. Pega **cualquier URL de YouTube** o arrastra un **MP3/WAV** — el Studio crea automáticamente `mods/MiMusica/` con todos los módulos in-game y genera **Easy, Normal, Hard, Erect y Nightmare**.
 
             ### ✨ Novedades en ${{ steps.meta.outputs.tag }}
-            - **🎹 Nuevo Editor Pro Vertical de 8 Carriles:** Cuadrícula vertical estilo FNF Chart Editor oficial con onda de voz detrás, letra sincronizada, Holds arrastrables (`Q`/`E`), selección por caja, `Ctrl+C/X/V`, `1–8` en cursor, metrónomo, sellos 4K y Mini-Highway en vivo.
-            - **♫ Nuevas Playlists tipo Spotify dentro de FNF:** Crea listas en Studio o al vuelo en Freeplay (`[P]` Playlists · `[Q]` Cola Rápida · `[F8]` Siguiente) y juega canción tras canción automáticamente.
-            - **🥊 Batallas 1v1 con misma voz + Patrones 4K Pro:** Separa turnos 1v1 incluso cuando un solo cantante interpreta a ambos personajes, elimina esperas de 1–2 min y genera escaleras, olas, crossovers DFJK, jumpstreams y Hold+Tap en Erect/Nightmare.
-            - **📺 TV-Head Rival + Portadas + Letras Exactas (URL / DP):** Video en tiempo real en Daddy Dearest, álbum oficial en Freeplay con paleta dinámica, cronómetro, cambio rápido de dificultad (`1–5`/`F1–F5`) y alineación exacta de letras sin borrar tu texto.
+            - **📱 Soporte Móvil / Android + Google Colab GPU Gratis (Sin PC):** Abre el Studio desde tu celular con 1 clic en [Google Colab](https://colab.research.google.com/github/Leonardo251207/fnf-mimusica/blob/main/colab/FNF_MiMusica_Studio_Mobile_Colab.ipynb), crea tus canciones en ~25s con GPU T4 gratis, descarga **`MiMusica-Android.zip`** (con TV-Head ligero `360p` y botones táctiles) y juega directo en **FNF v0.8.6 Android**.
+            - **👆 Controles Táctiles In-Game:** Botones táctiles en pantalla dentro de FNF para **Playlists**, **+Cola**, **Siguiente (`SIG >`)** en batalla y las **5 dificultades (`Easy` → `Nightmare`)** en el menú de Pausa.
+            - **🎹 Editor Pro Vertical de 8 Carriles (PC & Táctil):** Cuadrícula vertical estilo FNF Chart Editor oficial con onda de voz detrás, letra sincronizada, Holds arrastrables (`Q`/`E`), selección por caja, `Ctrl+C/X/V`, `1–8` en cursor, metrónomo, sellos 4K y Mini-Highway en vivo.
+            - **♫ Playlists tipo Spotify + TV-Head + Letras Exactas + Motor IA v7:** Batallas 1v1 fieles incluso con la misma voz, patrones 4K aprendibles, portadas oficiales y video real en Daddy Dearest.
           files: |
             dist/FNF-MiMusica-Studio-*-Windows.zip

@@ -1899,3 +1899,109 @@ kbd {
   .ce-hdr-lanes { grid-template-columns: repeat(4, 42px); }
   .playlists-workspace { grid-template-columns: 245px 1fr; }
 }
+
+/* ==================== ANDROID ZIP BUTTON & MOBILE RESPONSIVE UI ==================== */
+.btn-android {
+  background: linear-gradient(135deg, #16a34a, #15803d);
+  color: #ffffff;
+  border: 1px solid rgba(74, 222, 128, 0.45);
+  font-weight: 600;
+}
+.btn-android:hover {
+  background: linear-gradient(135deg, #22c55e, #16a34a);
+  box-shadow: 0 0 14px rgba(34, 197, 94, 0.35);
+}
+.btn-android.pulse-cloud {
+  box-shadow: 0 0 0 2px rgba(74, 222, 128, 0.45), 0 0 18px rgba(34, 197, 94, 0.4);
+}
+.android-export-body { padding: 4px 0 2px; }
+.android-opts-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  margin-bottom: 12px;
+}
+.android-dl-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.mobile-drawer-btn, .mobile-only { display: none; }
+.sidebar-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(5, 8, 17, 0.72);
+  z-index: 90;
+  backdrop-filter: blur(2px);
+}
+
+@media (max-width: 920px) {
+  body { overflow-y: auto; height: auto; }
+  .app-shell {
+    grid-template-columns: 1fr;
+    height: auto;
+    min-height: 100vh;
+    overflow: visible;
+  }
+  .mobile-drawer-btn, .mobile-only { display: inline-flex; align-items: center; justify-content: center; }
+  .sidebar {
+    position: fixed;
+    top: 0;
+    left: 0;
+    bottom: 0;
+    width: min(86vw, 320px);
+    z-index: 100;
+    transform: translateX(-105%);
+    transition: transform 0.22s ease;
+    box-shadow: 10px 0 32px rgba(0, 0, 0, 0.65);
+  }
+  .sidebar.mobile-open { transform: translateX(0); }
+  .workspace {
+    height: auto;
+    min-height: 100vh;
+    overflow: visible;
+  }
+  .topbar { padding: 8px 10px; gap: 6px; }
+  .topbar-row1 { flex-direction: column; align-items: stretch; gap: 8px; }
+  .song-heading { width: 100%; }
+  .title-line h2 { font-size: 15px; }
+  .top-actions {
+    width: 100%;
+    flex-wrap: wrap;
+    gap: 6px;
+    justify-content: flex-start;
+  }
+  .action-divider { display: none; }
+  .workspace-nav { width: 100%; display: grid; grid-template-columns: repeat(3, 1fr); }
+  .workspace-nav button { justify-content: center; padding: 7px 6px; font-size: 12px; }
+  .top-actions .btn { padding: 7px 10px; font-size: 12px; }
+  .topbar-row2 { flex-direction: column; align-items: stretch; gap: 6px; }
+  .diff-bar { overflow-x: auto; padding-bottom: 2px; }
+  .telemetry-pills { flex-wrap: wrap; }
+
+  /* Studio main split -> stacked on phone */
+  .editor-workspace { overflow: visible; padding: 8px; gap: 10px; }
+  .main-split { grid-template-columns: 1fr; height: auto; gap: 10px; }
+  .stage-card { min-height: 360px; }
+  .settings-card { min-height: 380px; max-height: none; }
+  .transport-bar { flex-wrap: wrap; gap: 6px; padding: 8px; }
+  .timeline-card { min-height: 220px; }
+
+  /* Pro Chart Editor -> mobile vertical stack */
+  .chart-pro-workspace { height: auto; min-height: 82vh; padding: 8px; }
+  .ce-toolbar { flex-wrap: wrap; gap: 6px; }
+  .ce-body { grid-template-columns: 1fr; height: auto; gap: 10px; }
+  .ce-grid-card { min-height: 460px; }
+  .ce-left-rail, .ce-right-rail { max-height: none; }
+  .ce-hdr-side { width: 132px; }
+  .ce-hdr-lanes { grid-template-columns: repeat(4, 33px); }
+
+  /* Playlists -> mobile vertical stack */
+  .playlists-workspace { grid-template-columns: 1fr; height: auto; padding: 8px; gap: 10px; }
+  .pl-body-split { grid-template-columns: 1fr; }
+  .pl-list-card, .pl-editor-card { max-height: none; }
+}

@@ -824,6 +824,35 @@
 
     canvas.addEventListener("contextmenu", (e) => e.preventDefault());
 
+    // Touch-to-mouse bridge for Android/iOS phones inside Editor Pro 8C (1 finger = place/drag, 2 fingers = scroll)
+    const dispatchTouchMouse = (type, touch) => {
+      const target = type === "mousedown" ? canvas : window;
+      target.dispatchEvent(new MouseEvent(type, {
+        bubbles: true,
+        cancelable: true,
+        clientX: touch.clientX,
+        clientY: touch.clientY,
+        button: 0,
+      }));
+    };
+    canvas.addEventListener("touchstart", (e) => {
+      if (e.touches.length === 1) {
+        e.preventDefault();
+        dispatchTouchMouse("mousedown", e.touches[0]);
+      }
+    }, { passive: false });
+    canvas.addEventListener("touchmove", (e) => {
+      if (e.touches.length === 1 && ce.drag) {
+        e.preventDefault();
+        dispatchTouchMouse("mousemove", e.touches[0]);
+      }
+    }, { passive: false });
+    canvas.addEventListener("touchend", (e) => {
+      if (ce.drag && e.changedTouches.length > 0) {
+        dispatchTouchMouse("mouseup", e.changedTouches[0]);
+      }
+    });
+
     canvas.addEventListener("mousedown", (e) => {
       const p = getProject();
       if (!p) return;

@@ -11,8 +11,9 @@
 </head>
 <body>
   <div class="app-shell">
+    <div id="sidebarBackdrop" class="sidebar-backdrop hidden"></div>
     <!-- ==================== LEFT SIDEBAR ==================== -->
-    <aside class="sidebar">
+    <aside id="appSidebar" class="sidebar">
       <div class="brand">
         <div class="brand-mark" aria-hidden="true">
           <span class="bm-dot d1"></span><span class="bm-dot d2"></span>
@@ -21,10 +22,11 @@
         <div class="brand-text">
           <div class="brand-title-row">
             <h1>MiMusica Studio</h1>
-            <span class="ver-badge">v7</span>
+            <span class="ver-badge">v7.1</span>
           </div>
-          <p>FNF v0.8.6 · Auto-Charter IA</p>
+          <p>FNF v0.8.6 · PC &amp; Android</p>
         </div>
+        <button id="btnCloseSidebar" class="btn-icon mobile-only" title="Cerrar menú">✕</button>
       </div>
 
       <!-- COMPACT IMPORT CONTROLS -->
@@ -75,7 +77,7 @@
 
       <div class="sidebar-footer">
         <span class="status-dot"></span>
-        <span>Motor Local · Easy → Nightmare</span>
+        <span id="runtimeDeviceLabel">Motor Local · Easy → Nightmare</span>
       </div>
     </aside>
 
@@ -86,8 +88,9 @@
         <div class="topbar-row1">
           <div class="song-heading">
             <div class="title-line">
+              <button id="btnMobileDrawer" class="btn-icon mobile-drawer-btn" title="Abrir canciones e importar">☰</button>
               <h2 id="activeSongTitle">Selecciona o importa una canción</h2>
-              <span id="pillEngine" class="badge-subtle">IA v6</span>
+              <span id="pillEngine" class="badge-subtle">IA v7</span>
             </div>
             <div class="meta-pills">
               <span id="pillBpm" class="meta-chip">-- BPM</span>
@@ -111,6 +114,7 @@
             <button id="btnQuickPreview" class="btn btn-secondary" disabled title="Recalcula las 5 dificultades en menos de 1s sin escribir aún en FNF">Vista previa</button>
             <button id="btnUpgradeAI" class="btn btn-secondary" disabled title="Vuelve a ejecutar el análisis de voces, turnos 1v1, drops y letra exacta">Re-analizar IA</button>
             <button id="btnSaveMod" class="btn btn-primary" disabled title="Exporta Easy, Normal, Hard, Erect, Nightmare, portada, subtítulos y audio directo a FNF (Ctrl+S)">Guardar en FNF</button>
+            <button id="btnAndroidModal" class="btn btn-android" title="Empaqueta tu mod con controles táctiles listo para FNF Android (Google Colab / Celular)">Android ZIP</button>
           </div>
         </div>
 
@@ -1154,6 +1158,57 @@
         <div class="sc-row"><kbd>S</kbd><span>Dividir turno actual en el cursor</span></div>
         <div class="sc-row"><kbd>Ctrl</kbd>+<kbd>Z</kbd> / <kbd>Y</kbd><span>Deshacer / Rehacer notas</span></div>
         <div class="sc-row"><kbd>Ctrl</kbd>+<kbd>S</kbd><span>Guardar cambios directo a FNF</span></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== ANDROID MOD EXPORT MODAL ==================== -->
+  <div id="androidExportModal" class="modal hidden">
+    <div class="modal-card modal-guide" style="max-width: 620px;">
+      <div class="modal-head">
+        <div>
+          <h3>Exportar Mod para FNF Android (Móvil)</h3>
+          <p class="modal-sub" style="margin:2px 0 0">Incluye controles táctiles en pantalla para Playlists, +Cola, Siguiente y Dificultad en Pausa</p>
+        </div>
+        <button id="btnCloseAndroidModal" class="btn-icon" title="Cerrar">✕</button>
+      </div>
+
+      <div class="android-export-body">
+        <div class="android-opts-box">
+          <label class="toggle-row">
+            <input id="chkAndroidIncludeVid" type="checkbox" checked />
+            <div>
+              <strong>Incluir videos TV-Head del rival</strong>
+              <span>Empaqueta los videos sincronizados en la cabeza de Daddy Dearest.</span>
+            </div>
+          </label>
+          <label class="toggle-row">
+            <input id="chkAndroidLiteVid" type="checkbox" checked />
+            <div>
+              <strong>Modo ligero 360p para celular (Recomendado)</strong>
+              <span>Reduce el peso del ZIP y evita tirones de RAM en Android gama media.</span>
+            </div>
+          </label>
+        </div>
+
+        <div class="android-dl-actions">
+          <button id="btnDownloadAndroidAll" class="btn btn-android" style="flex:1; padding:10px 14px;">
+            Descargar Pack Completo (MiMusica-Android.zip)
+          </button>
+          <button id="btnDownloadAndroidCur" class="btn btn-secondary" style="padding:10px 14px;">
+            Solo canción actual
+          </button>
+        </div>
+
+        <div class="guide-card" style="margin-top:12px;">
+          <h4>Cómo instalarlo en tu celular Android (1 minuto)</h4>
+          <p>
+            <strong>1.</strong> Descarga el <code>.zip</code> arriba (se guarda en tu carpeta <em>Descargas</em>).<br/>
+            <strong>2.</strong> Abre <strong>ZArchiver</strong> (o tu Gestor de Archivos) y extrae la carpeta <code>MiMusica</code> dentro de:<br/>
+            <code>Android/data/me.funkin.fnf/files/mods/MiMusica/</code> <em>(o la carpeta <code>mods/</code> de tu FNF v0.8.6 Mobile)</em>.<br/>
+            <strong>3.</strong> Abre FNF Mobile → <strong>Freeplay</strong> → toca <strong>PLAYLISTS</strong> o <strong>+COLA</strong> abajo a la derecha, o toca cualquier canción con su portada oficial y las 5 dificultades.
+          </p>
+        </div>
       </div>
     </div>
   </div>

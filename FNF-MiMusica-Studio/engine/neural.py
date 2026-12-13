@@ -32,6 +32,16 @@ def get_basic_pitch_model():
         return _BP_MODEL
 
 
+def _torch_device() -> str:
+    try:
+        import torch
+        if torch.cuda.is_available():
+            return "cuda"
+    except Exception:
+        pass
+    return "cpu"
+
+
 def get_beat_this_model():
     global _BEAT_MODEL
     with _MODEL_LOCK:
@@ -52,7 +62,11 @@ def get_beat_this_model():
                     repo_id="oulianov/beat_this",
                     filename="final0.ckpt",
                 )
-            _BEAT_MODEL = Audio2Beats(checkpoint_path=ckpt, device="cpu", dbn=False)
+            dev = _torch_device()
+            try:
+                _BEAT_MODEL = Audio2Beats(checkpoint_path=ckpt, device=dev, dbn=False)
+            except Exception:
+                _BEAT_MODEL = Audio2Beats(checkpoint_path=ckpt, device="cpu", dbn=False)
             return _BEAT_MODEL
         except Exception as exc:
             print(f"[Neural] BeatThis fallback a librosa: {exc}")
@@ -67,6 +81,13 @@ def get_whisper_model():
         try:
             from faster_whisper import WhisperModel
 
+            dev = _torch_device()
+            if dev == "cuda":
+                try:
+                    _WHISPER_MODEL = WhisperModel("base", device="cuda", compute_type="float16")
+                    return _WHISPER_MODEL
+                except Exception as exc_gpu:
+                    print(f"[Neural] Whisper GPU fallback a CPU: {exc_gpu}")
             try:
                 _WHISPER_MODEL = WhisperModel(
                     "base", device="cpu", compute_type="int8", local_files_only=True

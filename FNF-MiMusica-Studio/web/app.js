@@ -1561,7 +1561,16 @@
     state.miMusica = data.miMusica || [];
     state.modSongs = data.modSongs || [];
     state.playlists = data.playlists || [];
+    state.runtime = data.runtime || {};
     if ($("plNavCount")) $("plNavCount").textContent = state.playlists.length;
+    if ($("runtimeDeviceLabel") && state.runtime.device) {
+      $("runtimeDeviceLabel").textContent = state.runtime.isCloud
+        ? `Colab Nube · ${state.runtime.device}`
+        : `${state.runtime.device} · Easy → Nightmare`;
+    }
+    if ($("btnAndroidModal") && state.runtime.isCloud) {
+      $("btnAndroidModal").classList.add("pulse-cloud");
+    }
 
     populateStagesSelect($("selStage"));
     populateStagesSelect($("modSelStage"));
@@ -2561,6 +2570,60 @@
     $("btnEmptyGuide").onclick = openGuide;
     $("btnCloseGuide").onclick = () => $("guideModal").classList.add("hidden");
     $("guideModal").onclick = (e) => { if (e.target === $("guideModal")) $("guideModal").classList.add("hidden"); };
+
+    // Mobile slide-out sidebar drawer
+    const closeMobileDrawer = () => {
+      if ($("appSidebar")) $("appSidebar").classList.remove("mobile-open");
+      if ($("sidebarBackdrop")) $("sidebarBackdrop").classList.add("hidden");
+    };
+    const openMobileDrawer = () => {
+      if ($("appSidebar")) $("appSidebar").classList.add("mobile-open");
+      if ($("sidebarBackdrop")) $("sidebarBackdrop").classList.remove("hidden");
+    };
+    if ($("btnMobileDrawer")) $("btnMobileDrawer").onclick = openMobileDrawer;
+    if ($("btnCloseSidebar")) $("btnCloseSidebar").onclick = closeMobileDrawer;
+    if ($("sidebarBackdrop")) $("sidebarBackdrop").onclick = closeMobileDrawer;
+    if ($("modSongList")) {
+      $("modSongList").addEventListener("click", (e) => {
+        if (window.innerWidth <= 920 && e.target.closest(".song-item") && !e.target.closest("button")) {
+          closeMobileDrawer();
+        }
+      });
+    }
+
+    // Android ZIP Export Modal
+    const openAndroidModal = () => {
+      if ($("btnDownloadAndroidCur")) {
+        $("btnDownloadAndroidCur").disabled = !state.project;
+        $("btnDownloadAndroidCur").textContent = state.project
+          ? `Solo "${(state.project.title || state.project.id).slice(0, 18)}"`
+          : "Solo canción actual";
+      }
+      if ($("androidExportModal")) $("androidExportModal").classList.remove("hidden");
+    };
+    const triggerAndroidDownload = (singleSong) => {
+      const incVid = $("chkAndroidIncludeVid") && $("chkAndroidIncludeVid").checked ? "1" : "0";
+      const liteVid = $("chkAndroidLiteVid") && $("chkAndroidLiteVid").checked ? "1" : "0";
+      const q = new URLSearchParams({ include_videos: incVid, lite_video: liteVid });
+      if (singleSong && state.project && state.project.id) q.set("song_id", state.project.id);
+      showToast("Empaquetando MiMusica-Android.zip... la descarga comenzará en unos segundos.");
+      const a = document.createElement("a");
+      a.href = `/api/export-android-zip?${q.toString()}`;
+      a.download = singleSong && state.project ? `MiMusica-${state.project.id}-Android.zip` : "MiMusica-Android.zip";
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      if ($("androidExportModal")) $("androidExportModal").classList.add("hidden");
+    };
+    if ($("btnAndroidModal")) $("btnAndroidModal").onclick = openAndroidModal;
+    if ($("btnCloseAndroidModal")) $("btnCloseAndroidModal").onclick = () => $("androidExportModal").classList.add("hidden");
+    if ($("androidExportModal")) {
+      $("androidExportModal").onclick = (e) => {
+        if (e.target === $("androidExportModal")) $("androidExportModal").classList.add("hidden");
+      };
+    }
+    if ($("btnDownloadAndroidAll")) $("btnDownloadAndroidAll").onclick = () => triggerAndroidDownload(false);
+    if ($("btnDownloadAndroidCur")) $("btnDownloadAndroidCur").onclick = () => triggerAndroidDownload(true);
 
     // AI Director controls & quick order chips
     $("rngDirDensity").oninput = (e) => {

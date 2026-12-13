@@ -1005,6 +1005,7 @@ class MiMusicaPauseModule extends Module
   var diffBarBg:FunkinSprite = null;
   var diffBarText:FlxText = null;
   var diffBarHint:FlxText = null;
+  var diffBtnSpecs:Array<Dynamic> = [];
 
   var allDiffIds:Array<String> = ['easy', 'normal', 'hard', 'erect', 'nightmare'];
   var allDiffLabels:Array<String> = ['Easy', 'Normal', 'Hard', 'Erect', 'Nightmare'];
@@ -1159,41 +1160,60 @@ class MiMusicaPauseModule extends Module
 
   function buildQuickDiffBar(ps:Dynamic, avail:Array<Dynamic>):Void
   {
+    diffBtnSpecs = [];
     try
     {
       var curDiff:String = PlayState.instance != null && PlayState.instance.currentDifficulty != null
         ? PlayState.instance.currentDifficulty.toLowerCase()
         : 'hard';
 
-      var parts:Array<String> = [];
-      for (d in avail)
-      {
-        var tag:String = '[' + d.idx + '] ' + d.label.toUpperCase();
-        if (d.id == curDiff) tag = '>' + tag + '<';
-        parts.push(tag);
-      }
-
       var bw:Int = FlxG.width - 80;
       var bx:Float = 40;
-      var by:Float = FlxG.height - 52;
+      var by:Float = FlxG.height - 62;
 
       diffBarBg = new FunkinSprite(bx, by);
-      diffBarBg.makeSolidColor(bw, 44, 0xFF0A0D16);
+      diffBarBg.makeSolidColor(bw, 54, 0xFF0A0D16);
       diffBarBg.alpha = 0.88;
       diffBarBg.scrollFactor.set(0, 0);
       if (ps.cameras != null) diffBarBg.cameras = ps.cameras;
       ps.add(diffBarBg);
 
-      diffBarText = new FlxText(bx + 10, by + 4, bw - 20, parts.join('   '), 15);
-      diffBarText.setFormat(Paths.font('vcr.ttf'), 15, 0xFF38BDF8, 'center', FlxTextBorderStyle.OUTLINE, 0xFF000000);
-      diffBarText.borderSize = 1.6;
-      diffBarText.scrollFactor.set(0, 0);
-      if (ps.cameras != null) diffBarText.cameras = ps.cameras;
-      ps.add(diffBarText);
+      var cnt:Int = avail.length;
+      var gap:Float = 10;
+      var btnW:Int = Std.int((bw - 24 - gap * (cnt - 1)) / cnt);
+      var btnH:Int = 28;
+      var btnY:Float = by + 5;
+      var diffCols:Array<Int> = [0xFF22C55E, 0xFF38BDF8, 0xFFF43F5E, 0xFFEC4899, 0xFFA855F7];
 
-      diffBarHint = new FlxText(bx + 10, by + 24, bw - 20, 'Teclas 1-5 o "Change Difficulty" para cambiar dificultad sin salir (F1-F5 en batalla)', 12);
-      diffBarHint.setFormat(Paths.font('vcr.ttf'), 12, 0xFFD0D8EC, 'center', FlxTextBorderStyle.OUTLINE, 0xFF000000);
-      diffBarHint.borderSize = 1.2;
+      for (i in 0...cnt)
+      {
+        var d:Dynamic = avail[i];
+        var isCur:Bool = (d.id == curDiff);
+        var px:Float = bx + 12 + i * (btnW + gap);
+        var dCol:Int = (d.idx - 1 >= 0 && d.idx - 1 < diffCols.length) ? diffCols[d.idx - 1] : 0xFF38BDF8;
+
+        var pillBg = new FunkinSprite(px, btnY);
+        pillBg.makeSolidColor(btnW, btnH, 0xFFFFFFFF);
+        pillBg.color = isCur ? dCol : 0xFF1E293B;
+        pillBg.alpha = isCur ? 0.94 : 0.86;
+        pillBg.scrollFactor.set(0, 0);
+        if (ps.cameras != null) pillBg.cameras = ps.cameras;
+        ps.add(pillBg);
+
+        var tag:String = '[' + d.idx + '] ' + d.label.toUpperCase();
+        var pillTxt = new FlxText(px + 4, btnY + 6, btnW - 8, tag, 13);
+        pillTxt.setFormat(Paths.font('vcr.ttf'), 13, isCur ? 0xFFFFFFFF : dCol, 'center', FlxTextBorderStyle.OUTLINE, 0xFF000000);
+        pillTxt.borderSize = 1.4;
+        pillTxt.scrollFactor.set(0, 0);
+        if (ps.cameras != null) pillTxt.cameras = ps.cameras;
+        ps.add(pillTxt);
+
+        diffBtnSpecs.push({ bg: pillBg, id: d.id, variation: d.variation });
+      }
+
+      diffBarHint = new FlxText(bx + 10, by + 36, bw - 20, 'Toca cualquier dificultad (Android/Mouse) o pulsa 1-5 / F1-F5 en batalla', 11);
+      diffBarHint.setFormat(Paths.font('vcr.ttf'), 11, 0xFFD0D8EC, 'center', FlxTextBorderStyle.OUTLINE, 0xFF000000);
+      diffBarHint.borderSize = 1.1;
       diffBarHint.scrollFactor.set(0, 0);
       if (ps.cameras != null) diffBarHint.cameras = ps.cameras;
       ps.add(diffBarHint);
@@ -1282,6 +1302,7 @@ class MiMusicaPauseModule extends Module
     diffBarBg = null;
     diffBarText = null;
     diffBarHint = null;
+    diffBtnSpecs = [];
   }
 
   public override function onStateChangeEnd(event:StateChangeScriptEvent):Void
@@ -1299,9 +1320,31 @@ class MiMusicaPauseModule extends Module
     if (switching) return;
     if (PlayState.instance == null || PlayState.instance.currentSong == null) return;
 
-    // 1) Instant 1-5 number keys while Pause Menu is open
+    // 1) Instant Touch/Mouse tap OR 1-5 number keys while Pause Menu is open
     if (activePause != null && FlxG.state != null && FlxG.state.subState == activePause)
     {
+      if (FlxG.mouse.justPressed && diffBtnSpecs.length > 0)
+      {
+        var pCam:Dynamic = (activePause.cameras != null && activePause.cameras.length > 0) ? activePause.cameras[0] : FlxG.camera;
+        var mp:Dynamic = null;
+        try { mp = FlxG.mouse.getScreenPosition(pCam); } catch (e:Dynamic) { mp = null; }
+        var px:Float = mp != null ? mp.x : FlxG.mouse.screenX;
+        var py:Float = mp != null ? mp.y : FlxG.mouse.screenY;
+        var curDTap:String = PlayState.instance.currentDifficulty != null ? PlayState.instance.currentDifficulty.toLowerCase() : '';
+        for (spec in diffBtnSpecs)
+        {
+          var b:Dynamic = spec.bg;
+          if (b != null && b.exists && px >= b.x && px <= (b.x + b.width) && py >= b.y && py <= (b.y + b.height))
+          {
+            if (spec.id != curDTap && hasDifficulty(PlayState.instance.currentSong, spec.id, spec.variation))
+            {
+              switchSongDifficulty(spec.id, spec.variation);
+            }
+            return;
+          }
+        }
+      }
+
       var k:Int = -1;
       if (FlxG.keys.justPressed.ONE) k = 0;
       else if (FlxG.keys.justPressed.TWO) k = 1;

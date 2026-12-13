@@ -40,9 +40,11 @@ class MiMusicaPlaylistModule extends Module
   var sessionLoop:Bool = false;
   var transitioning:Bool = false;
 
-  // Freeplay badge + toast
+  // Freeplay touch/keyboard badge pills + toast
   var fpHintBg:FunkinSprite = null;
   var fpHintTxt:FlxText = null;
+  var fpQBg:FunkinSprite = null;
+  var fpQTxt:FlxText = null;
   var fpToastBg:FunkinSprite = null;
   var fpToastTxt:FlxText = null;
   var fpToastTimer:Float = 0.0;
@@ -55,7 +57,30 @@ class MiMusicaPlaylistModule extends Module
   var modalCloseCooldown:Float = 0.0;
   var savedFpPersistUpd:Bool = false;
   var savedFpPersistDraw:Bool = true;
+  var savedMouseVis:Bool = false;
   var modalFocus:Int = 0; // 0 = left playlists, 1 = right tracks/picker
+  var modalCamRef:Dynamic = null;
+  var lastRightTapIdx:Int = -1;
+  var lastRightTapTime:Float = 0.0;
+
+  // Touch/click action buttons inside Modal footer
+  var uiBtnPlayBg:FunkinSprite = null;
+  var uiBtnPlayTxt:FlxText = null;
+  var uiBtnDiffBg:FunkinSprite = null;
+  var uiBtnDiffTxt:FlxText = null;
+  var uiBtnShfBg:FunkinSprite = null;
+  var uiBtnShfTxt:FlxText = null;
+  var uiBtnLoopBg:FunkinSprite = null;
+  var uiBtnLoopTxt:FlxText = null;
+  var uiBtnUpBg:FunkinSprite = null;
+  var uiBtnDnBg:FunkinSprite = null;
+  var uiBtnCloseBg:FunkinSprite = null;
+
+  // In-Battle touch skip/stop buttons on camHUD
+  var hudSkipBg:FunkinSprite = null;
+  var hudSkipTxt:FlxText = null;
+  var hudStopBg:FunkinSprite = null;
+  var hudStopTxt:FlxText = null;
   var selPlIdx:Int = 0;
   var selTrackIdx:Int = 0;
   var trackScroll:Int = 0;
@@ -251,6 +276,26 @@ class MiMusicaPlaylistModule extends Module
     }
   }
 
+  function getTapPos(cam:Dynamic):Dynamic
+  {
+    try
+    {
+      if (cam != null)
+      {
+        var p = FlxG.mouse.getScreenPosition(cam);
+        if (p != null) return { x: p.x, y: p.y };
+      }
+    }
+    catch (e:Dynamic) {}
+    return { x: FlxG.mouse.screenX, y: FlxG.mouse.screenY };
+  }
+
+  function hitSprite(spr:Dynamic, px:Float, py:Float):Bool
+  {
+    if (spr == null || !spr.exists || !spr.visible) return false;
+    return px >= spr.x && px <= (spr.x + spr.width) && py >= spr.y && py <= (spr.y + spr.height);
+  }
+
   function ensureFreeplayHint(fp:FreeplayState):Void
   {
     if (fp == null) return;
@@ -263,25 +308,45 @@ class MiMusicaPlaylistModule extends Module
     try
     {
       var fpCam:Dynamic = getFreeplayCam(fp);
-      var bw:Int = 376;
-      var bx:Float = FlxG.width - bw - 18;
-      var by:Float = FlxG.height - 42;
+      var by:Float = FlxG.height - 46;
+      var pw1:Int = 216;
+      var pw2:Int = 160;
+      var bx2:Float = FlxG.width - pw2 - 14;
+      var bx1:Float = bx2 - pw1 - 10;
 
-      fpHintBg = new FunkinSprite(bx, by);
-      fpHintBg.makeSolidColor(bw, 30, 0xFF0A0F1A);
-      fpHintBg.alpha = 0.86;
+      // Tappable / clickable [P] PLAYLISTS pill (Android Touch + PC Mouse + Keyboard!)
+      fpHintBg = new FunkinSprite(bx1, by);
+      fpHintBg.makeSolidColor(pw1, 34, 0xFF0B2216);
+      fpHintBg.alpha = 0.90;
       fpHintBg.scrollFactor.set(0, 0);
       if (fpCam != null) fpHintBg.cameras = [fpCam];
       fpHintBg.zIndex = 9990;
       fp.add(fpHintBg);
 
-      fpHintTxt = new FlxText(bx + 8, by + 6, bw - 16, '', 13);
-      fpHintTxt.setFormat(Paths.font('vcr.ttf'), 13, 0xFF22C55E, 'center', FlxTextBorderStyle.OUTLINE, 0xFF000000);
+      fpHintTxt = new FlxText(bx1 + 6, by + 8, pw1 - 12, '', 13);
+      fpHintTxt.setFormat(Paths.font('vcr.ttf'), 13, 0xFF4ADE80, 'center', FlxTextBorderStyle.OUTLINE, 0xFF000000);
       fpHintTxt.borderSize = 1.4;
       fpHintTxt.scrollFactor.set(0, 0);
       if (fpCam != null) fpHintTxt.cameras = [fpCam];
       fpHintTxt.zIndex = 9991;
       fp.add(fpHintTxt);
+
+      // Tappable / clickable [Q] +COLA pill
+      fpQBg = new FunkinSprite(bx2, by);
+      fpQBg.makeSolidColor(pw2, 34, 0xFF0C1D30);
+      fpQBg.alpha = 0.90;
+      fpQBg.scrollFactor.set(0, 0);
+      if (fpCam != null) fpQBg.cameras = [fpCam];
+      fpQBg.zIndex = 9990;
+      fp.add(fpQBg);
+
+      fpQTxt = new FlxText(bx2 + 6, by + 8, pw2 - 12, '', 13);
+      fpQTxt.setFormat(Paths.font('vcr.ttf'), 13, 0xFF38BDF8, 'center', FlxTextBorderStyle.OUTLINE, 0xFF000000);
+      fpQTxt.borderSize = 1.4;
+      fpQTxt.scrollFactor.set(0, 0);
+      if (fpCam != null) fpQTxt.cameras = [fpCam];
+      fpQTxt.zIndex = 9991;
+      fp.add(fpQTxt);
 
       fpToastBg = new FunkinSprite((FlxG.width - 580) * 0.5, 52);
       fpToastBg.makeSolidColor(580, 34, 0xFF0B1320);
@@ -308,9 +373,8 @@ class MiMusicaPlaylistModule extends Module
 
   function updateFreeplayHintText():Void
   {
-    if (fpHintTxt == null) return;
-    var qn:Int = quickQueue.length;
-    fpHintTxt.text = '[P] PLAYLISTS (' + savedPlaylists.length + ')   [Q] +COLA (' + qn + ')';
+    if (fpHintTxt != null) fpHintTxt.text = 'PLAYLISTS (' + savedPlaylists.length + ') [P]';
+    if (fpQTxt != null) fpQTxt.text = '+COLA (' + quickQueue.length + ') [Q]';
   }
 
   function showFreeplayToast(msg:String, col:Int = 0xFF22C55E):Void
@@ -382,6 +446,7 @@ class MiMusicaPlaylistModule extends Module
       // keeps dispatching UpdateScriptEvent -> ModuleHandler.onUpdate() every frame!
       plSub = new MusicBeatSubState(0x00000000);
       var modalCam:Dynamic = getFreeplayCam(fp);
+      modalCamRef = modalCam;
       if (modalCam != null)
       {
         plSub.cameras = [modalCam];
@@ -389,11 +454,13 @@ class MiMusicaPlaylistModule extends Module
 
       savedFpPersistUpd = fp.persistentUpdate;
       savedFpPersistDraw = fp.persistentDraw;
+      try { savedMouseVis = FlxG.mouse.visible; FlxG.mouse.visible = true; } catch (e:Dynamic) {}
       fp.persistentUpdate = false;
       fp.persistentDraw = true;
 
       modalOpen = true;
       modalOpenGuardFrames = 2;
+      lastRightTapIdx = -1;
       buildModalUI(plSub);
       if (modalCam != null && plSub.members != null)
       {
@@ -436,10 +503,16 @@ class MiMusicaPlaylistModule extends Module
     catch (e:Dynamic) {}
     try
     {
+      FlxG.mouse.visible = savedMouseVis;
+    }
+    catch (e:Dynamic) {}
+    try
+    {
       if (plSub != null) plSub.close();
     }
     catch (e:Dynamic) {}
     plSub = null;
+    modalCamRef = null;
     uiLeftRows = [];
     uiLeftBgs = [];
     uiRightRows = [];
@@ -450,6 +523,17 @@ class MiMusicaPlaylistModule extends Module
     uiRightTitle = null;
     uiFooterTxt = null;
     uiEmptyHint = null;
+    uiBtnPlayBg = null;
+    uiBtnPlayTxt = null;
+    uiBtnDiffBg = null;
+    uiBtnDiffTxt = null;
+    uiBtnShfBg = null;
+    uiBtnShfTxt = null;
+    uiBtnLoopBg = null;
+    uiBtnLoopTxt = null;
+    uiBtnUpBg = null;
+    uiBtnDnBg = null;
+    uiBtnCloseBg = null;
     updateFreeplayHintText();
     trace('[MiMusicaPlaylist] Closed modal cleanly');
   }
@@ -584,17 +668,86 @@ class MiMusicaPlaylistModule extends Module
     uiEmptyHint.scrollFactor.set(0, 0);
     sub.add(uiEmptyHint);
 
-    // Footer bar
-    var footBg = new FunkinSprite(cx, cy + ch - 48);
-    footBg.makeSolidColor(cw, 48, 0xFF141B2D);
+    // Footer bar with real Touch / Mouse tappable buttons (Android + PC!)
+    var footBg = new FunkinSprite(cx, cy + ch - 52);
+    footBg.makeSolidColor(cw, 52, 0xFF141B2D);
     footBg.scrollFactor.set(0, 0);
     sub.add(footBg);
 
-    uiFooterTxt = new FlxText(cx + 16, cy + ch - 34, cw - 32, '', 13);
-    uiFooterTxt.setFormat(Paths.font('vcr.ttf'), 13, 0xFFE2E8F0, 'center', FlxTextBorderStyle.OUTLINE, 0xFF000000);
-    uiFooterTxt.borderSize = 1.2;
-    uiFooterTxt.scrollFactor.set(0, 0);
-    sub.add(uiFooterTxt);
+    var byF:Float = cy + ch - 44;
+    var bhF:Int = 36;
+
+    uiBtnPlayBg = new FunkinSprite(cx + 14, byF);
+    uiBtnPlayBg.makeSolidColor(168, bhF, 0xFF1DB954);
+    uiBtnPlayBg.scrollFactor.set(0, 0);
+    sub.add(uiBtnPlayBg);
+    uiBtnPlayTxt = new FlxText(cx + 14, byF + 9, 168, '> JUGAR [ENTER]', 13);
+    uiBtnPlayTxt.setFormat(Paths.font('vcr.ttf'), 13, 0xFFFFFFFF, 'center', FlxTextBorderStyle.OUTLINE, 0xFF000000);
+    uiBtnPlayTxt.borderSize = 1.4;
+    uiBtnPlayTxt.scrollFactor.set(0, 0);
+    sub.add(uiBtnPlayTxt);
+
+    uiBtnDiffBg = new FunkinSprite(cx + 194, byF);
+    uiBtnDiffBg.makeSolidColor(196, bhF, 0xFF2563EB);
+    uiBtnDiffBg.scrollFactor.set(0, 0);
+    sub.add(uiBtnDiffBg);
+    uiBtnDiffTxt = new FlxText(cx + 194, byF + 9, 196, 'DIFF: HARD', 13);
+    uiBtnDiffTxt.setFormat(Paths.font('vcr.ttf'), 13, 0xFFFFFFFF, 'center', FlxTextBorderStyle.OUTLINE, 0xFF000000);
+    uiBtnDiffTxt.borderSize = 1.3;
+    uiBtnDiffTxt.scrollFactor.set(0, 0);
+    sub.add(uiBtnDiffTxt);
+
+    uiBtnShfBg = new FunkinSprite(cx + 402, byF);
+    uiBtnShfBg.makeSolidColor(156, bhF, 0xFFFFFFFF);
+    uiBtnShfBg.color = 0xFF334155;
+    uiBtnShfBg.scrollFactor.set(0, 0);
+    sub.add(uiBtnShfBg);
+    uiBtnShfTxt = new FlxText(cx + 402, byF + 9, 156, 'SHF: OFF [S]', 13);
+    uiBtnShfTxt.setFormat(Paths.font('vcr.ttf'), 13, 0xFFFFFFFF, 'center', FlxTextBorderStyle.OUTLINE, 0xFF000000);
+    uiBtnShfTxt.borderSize = 1.3;
+    uiBtnShfTxt.scrollFactor.set(0, 0);
+    sub.add(uiBtnShfTxt);
+
+    uiBtnLoopBg = new FunkinSprite(cx + 570, byF);
+    uiBtnLoopBg.makeSolidColor(148, bhF, 0xFFFFFFFF);
+    uiBtnLoopBg.color = 0xFF334155;
+    uiBtnLoopBg.scrollFactor.set(0, 0);
+    sub.add(uiBtnLoopBg);
+    uiBtnLoopTxt = new FlxText(cx + 570, byF + 9, 148, 'LOOP: OFF [L]', 13);
+    uiBtnLoopTxt.setFormat(Paths.font('vcr.ttf'), 13, 0xFFFFFFFF, 'center', FlxTextBorderStyle.OUTLINE, 0xFF000000);
+    uiBtnLoopTxt.borderSize = 1.3;
+    uiBtnLoopTxt.scrollFactor.set(0, 0);
+    sub.add(uiBtnLoopTxt);
+
+    uiBtnUpBg = new FunkinSprite(cx + 732, byF);
+    uiBtnUpBg.makeSolidColor(54, bhF, 0xFF1E293B);
+    uiBtnUpBg.scrollFactor.set(0, 0);
+    sub.add(uiBtnUpBg);
+    var upTxt = new FlxText(cx + 732, byF + 8, 54, '^', 16);
+    upTxt.setFormat(Paths.font('vcr.ttf'), 16, 0xFFE2E8F0, 'center', FlxTextBorderStyle.OUTLINE, 0xFF000000);
+    upTxt.scrollFactor.set(0, 0);
+    sub.add(upTxt);
+
+    uiBtnDnBg = new FunkinSprite(cx + 794, byF);
+    uiBtnDnBg.makeSolidColor(54, bhF, 0xFF1E293B);
+    uiBtnDnBg.scrollFactor.set(0, 0);
+    sub.add(uiBtnDnBg);
+    var dnTxt = new FlxText(cx + 794, byF + 8, 54, 'v', 16);
+    dnTxt.setFormat(Paths.font('vcr.ttf'), 16, 0xFFE2E8F0, 'center', FlxTextBorderStyle.OUTLINE, 0xFF000000);
+    dnTxt.scrollFactor.set(0, 0);
+    sub.add(dnTxt);
+
+    uiBtnCloseBg = new FunkinSprite(cx + cw - 154, byF);
+    uiBtnCloseBg.makeSolidColor(140, bhF, 0xFF991B1B);
+    uiBtnCloseBg.scrollFactor.set(0, 0);
+    sub.add(uiBtnCloseBg);
+    var closeTxt = new FlxText(cx + cw - 154, byF + 9, 140, 'X CERRAR [ESC]', 12);
+    closeTxt.setFormat(Paths.font('vcr.ttf'), 12, 0xFFFFFFFF, 'center', FlxTextBorderStyle.OUTLINE, 0xFF000000);
+    closeTxt.borderSize = 1.3;
+    closeTxt.scrollFactor.set(0, 0);
+    sub.add(closeTxt);
+
+    uiFooterTxt = null;
   }
 
   function refreshModalUI():Void
@@ -709,7 +862,147 @@ class MiMusicaPlaylistModule extends Module
       }
     }
 
-    uiFooterTxt.text = '[ENTER] Jugar  |  [TAB] Panel  |  [UP/DOWN] Mover  |  [LEFT/RIGHT] Diff  |  [S] Shuffle  |  [L] Loop  |  [ESC] Cerrar';
+    if (uiBtnDiffTxt != null) uiBtnDiffTxt.text = 'DIFF: <' + allDiffLabels[modalDiffIdx] + '>';
+    if (uiBtnShfTxt != null) uiBtnShfTxt.text = 'SHF: ' + shfStr + ' [S]';
+    if (uiBtnShfBg != null) uiBtnShfBg.color = modalShuffle ? 0xFF7C3AED : 0xFF334155;
+    if (uiBtnLoopTxt != null) uiBtnLoopTxt.text = 'LOOP: ' + loopStr + ' [L]';
+    if (uiBtnLoopBg != null) uiBtnLoopBg.color = modalLoop ? 0xFF0891B2 : 0xFF334155;
+    if (uiFooterTxt != null)
+      uiFooterTxt.text = '[ENTER] Jugar  |  [TAB] Panel  |  [UP/DOWN] Mover  |  [LEFT/RIGHT] Diff  |  [S] Shuffle  |  [L] Loop  |  [ESC] Cerrar';
+  }
+
+  function launchSelectedPlaylist():Void
+  {
+    var curPl:Dynamic = (selPlIdx >= 0 && selPlIdx < modalEntries.length) ? modalEntries[selPlIdx] : null;
+    if (curPl == null) return;
+    var listIds:Array<String> = [];
+    if (curPl.kind == 'quick')
+    {
+      for (id in quickQueue) listIds.push(id);
+    }
+    else if (curPl.songs != null)
+    {
+      for (raw in curPl.songs) listIds.push(Std.string(raw));
+    }
+    if (listIds.length == 0)
+    {
+      if (curPl.kind == 'quick')
+      {
+        modalFocus = 1;
+        refreshModalUI();
+      }
+      return;
+    }
+    var startIdx:Int = (modalFocus == 1 && curPl.kind != 'quick' && selTrackIdx >= 0 && selTrackIdx < listIds.length) ? selTrackIdx : 0;
+    startPlaylistSession(
+      curPl.name,
+      parseHexColor(curPl.color, 0xFF1DB954),
+      listIds,
+      curPl.songTitles,
+      allDiffIds[modalDiffIdx],
+      modalShuffle,
+      modalLoop,
+      startIdx
+    );
+  }
+
+  function handleModalPointerTap():Bool
+  {
+    if (!FlxG.mouse.justPressed) return false;
+    var pt:Dynamic = getTapPos(modalCamRef);
+    var px:Float = pt.x;
+    var py:Float = pt.y;
+
+    // Footer action buttons
+    if (hitSprite(uiBtnCloseBg, px, py)) { closePlaylistModal(); return true; }
+    if (hitSprite(uiBtnPlayBg, px, py)) { launchSelectedPlaylist(); return true; }
+    if (hitSprite(uiBtnDiffBg, px, py))
+    {
+      modalDiffIdx = (modalDiffIdx + 1) % allDiffIds.length;
+      refreshModalUI();
+      return true;
+    }
+    if (hitSprite(uiBtnShfBg, px, py))
+    {
+      modalShuffle = !modalShuffle;
+      refreshModalUI();
+      return true;
+    }
+    if (hitSprite(uiBtnLoopBg, px, py))
+    {
+      modalLoop = !modalLoop;
+      refreshModalUI();
+      return true;
+    }
+
+    var curPl:Dynamic = (selPlIdx >= 0 && selPlIdx < modalEntries.length) ? modalEntries[selPlIdx] : null;
+    if (hitSprite(uiBtnUpBg, px, py))
+    {
+      if (trackScroll > 0) trackScroll--;
+      if (selTrackIdx > 0) selTrackIdx--;
+      refreshModalUI();
+      return true;
+    }
+    if (hitSprite(uiBtnDnBg, px, py))
+    {
+      var limD:Int = curPl != null ? ((curPl.kind == 'quick') ? allModSongs.length : (curPl.songs != null ? curPl.songs.length : 0)) : 0;
+      if (selTrackIdx + 1 < limD) selTrackIdx++;
+      refreshModalUI();
+      return true;
+    }
+
+    // Left playlists tap
+    var leftOffset:Int = selPlIdx >= 10 ? (selPlIdx - 9) : 0;
+    for (i in 0...uiLeftBgs.length)
+    {
+      var idx:Int = leftOffset + i;
+      if (idx < modalEntries.length && hitSprite(uiLeftBgs[i], px, py))
+      {
+        selPlIdx = idx;
+        modalFocus = 0;
+        selTrackIdx = 0;
+        trackScroll = 0;
+        syncModalOptionsFromSelection();
+        refreshModalUI();
+        return true;
+      }
+    }
+
+    // Right tracklist tap (toggle in Quick Queue, or select / 2nd-tap play on Playlist)
+    if (curPl != null)
+    {
+      var totalR:Int = (curPl.kind == 'quick') ? allModSongs.length : (curPl.songs != null ? curPl.songs.length : 0);
+      for (j in 0...uiRightBgs.length)
+      {
+        var ri:Int = trackScroll + j;
+        if (ri < totalR && hitSprite(uiRightBgs[j], px, py))
+        {
+          modalFocus = 1;
+          selTrackIdx = ri;
+          if (curPl.kind == 'quick')
+          {
+            toggleQuickQueueSong(allModSongs[ri].id);
+            refreshModalUI();
+          }
+          else
+          {
+            var nowS:Float = FlxG.game.ticks / 1000.0;
+            if (lastRightTapIdx == ri && (nowS - lastRightTapTime) < 0.75)
+            {
+              launchSelectedPlaylist();
+            }
+            else
+            {
+              lastRightTapIdx = ri;
+              lastRightTapTime = nowS;
+              refreshModalUI();
+            }
+          }
+          return true;
+        }
+      }
+    }
+    return false;
   }
 
   function handleModalInput():Void
@@ -720,6 +1013,8 @@ class MiMusicaPlaylistModule extends Module
       modalOpenGuardFrames--;
       return;
     }
+
+    if (handleModalPointerTap()) return;
 
     if (FlxG.keys.justPressed.ESCAPE || FlxG.keys.justPressed.P || FlxG.keys.justPressed.BACKSPACE)
     {
@@ -820,35 +1115,7 @@ class MiMusicaPlaylistModule extends Module
 
     if (FlxG.keys.justPressed.ENTER && curPl != null)
     {
-      var listIds:Array<String> = [];
-      if (curPl.kind == 'quick')
-      {
-        for (id in quickQueue) listIds.push(id);
-      }
-      else if (curPl.songs != null)
-      {
-        for (raw in curPl.songs) listIds.push(Std.string(raw));
-      }
-      if (listIds.length == 0)
-      {
-        if (curPl.kind == 'quick')
-        {
-          modalFocus = 1;
-          refreshModalUI();
-        }
-        return;
-      }
-      var startIdx:Int = (modalFocus == 1 && curPl.kind != 'quick' && selTrackIdx >= 0 && selTrackIdx < listIds.length) ? selTrackIdx : 0;
-      startPlaylistSession(
-        curPl.name,
-        parseHexColor(curPl.color, 0xFF1DB954),
-        listIds,
-        curPl.songTitles,
-        allDiffIds[modalDiffIdx],
-        modalShuffle,
-        modalLoop,
-        startIdx
-      );
+      launchSelectedPlaylist();
     }
   }
 
@@ -1100,6 +1367,44 @@ class MiMusicaPlaylistModule extends Module
       hudLine2.zIndex = 958;
       PlayState.instance.add(hudLine2);
 
+      // Compact tappable [SIG >] & [X] controls right next to Battle HUD (for Android touch!)
+      var hasNxt:Bool = (sessionIndex + 1 < sessionQueue.length) || (sessionLoop && sessionQueue.length > 0);
+      if (hasNxt)
+      {
+        hudSkipBg = new FunkinSprite(bx + bw + 6, by);
+        hudSkipBg.makeSolidColor(64, bh, 0xFF15803D);
+        hudSkipBg.alpha = 0.88;
+        hudSkipBg.scrollFactor.set(0, 0);
+        hudSkipBg.cameras = [PlayState.instance.camHUD];
+        hudSkipBg.zIndex = 956;
+        PlayState.instance.add(hudSkipBg);
+
+        hudSkipTxt = new FlxText(bx + bw + 6, by + 13, 64, 'SIG >', 12);
+        hudSkipTxt.setFormat(Paths.font('vcr.ttf'), 12, 0xFFFFFFFF, 'center', FlxTextBorderStyle.OUTLINE, 0xFF000000);
+        hudSkipTxt.borderSize = 1.3;
+        hudSkipTxt.scrollFactor.set(0, 0);
+        hudSkipTxt.cameras = [PlayState.instance.camHUD];
+        hudSkipTxt.zIndex = 958;
+        PlayState.instance.add(hudSkipTxt);
+      }
+
+      var stopX:Float = hasNxt ? (bx + bw + 76) : (bx + bw + 6);
+      hudStopBg = new FunkinSprite(stopX, by);
+      hudStopBg.makeSolidColor(32, bh, 0xFF7F1D1D);
+      hudStopBg.alpha = 0.84;
+      hudStopBg.scrollFactor.set(0, 0);
+      hudStopBg.cameras = [PlayState.instance.camHUD];
+      hudStopBg.zIndex = 956;
+      PlayState.instance.add(hudStopBg);
+
+      hudStopTxt = new FlxText(stopX, by + 13, 32, 'X', 13);
+      hudStopTxt.setFormat(Paths.font('vcr.ttf'), 13, 0xFFFFFFFF, 'center', FlxTextBorderStyle.OUTLINE, 0xFF000000);
+      hudStopTxt.borderSize = 1.3;
+      hudStopTxt.scrollFactor.set(0, 0);
+      hudStopTxt.cameras = [PlayState.instance.camHUD];
+      hudStopTxt.zIndex = 958;
+      PlayState.instance.add(hudStopTxt);
+
       PlayState.instance.refresh();
     }
     catch (e:Dynamic) {}
@@ -1146,6 +1451,10 @@ class MiMusicaPlaylistModule extends Module
     hudBar = null;
     hudLine1 = null;
     hudLine2 = null;
+    hudSkipBg = null;
+    hudSkipTxt = null;
+    hudStopBg = null;
+    hudStopTxt = null;
     hudForSongId = '';
 
     if (event != null && event.targetState != null)
@@ -1173,6 +1482,8 @@ class MiMusicaPlaylistModule extends Module
     plSub = null;
     fpHintBg = null;
     fpHintTxt = null;
+    fpQBg = null;
+    fpQTxt = null;
     fpToastBg = null;
     fpToastTxt = null;
     lastFp = null;
@@ -1260,6 +1571,30 @@ class MiMusicaPlaylistModule extends Module
         return;
       }
 
+      // Touch / Mouse tap on bottom-right [PLAYLISTS] or [+COLA] pills!
+      if (FlxG.mouse.justPressed)
+      {
+        var fpPt:Dynamic = getTapPos(getFreeplayCam(fp));
+        if (hitSprite(fpHintBg, fpPt.x, fpPt.y))
+        {
+          openPlaylistModal(fp);
+          return;
+        }
+        if (hitSprite(fpQBg, fpPt.x, fpPt.y))
+        {
+          var hovTap:String = getHoveredFreeplaySongId(fp);
+          if (hovTap != '')
+          {
+            var addedT:Bool = toggleQuickQueueSong(hovTap);
+            var tNameT:String = songDisplayTitle(hovTap);
+            updateFreeplayHintText();
+            if (addedT) showFreeplayToast('+ Cola Rapida: ' + tNameT + ' (' + quickQueue.length + ') — Toca PLAYLISTS', 0xFF4ADE80);
+            else showFreeplayToast('- Quitada de Cola Rapida: ' + tNameT + ' (' + quickQueue.length + ')', 0xFFF9CF51);
+          }
+          return;
+        }
+      }
+
       if (FlxG.keys.justPressed.Q)
       {
         var hovId:String = getHoveredFreeplaySongId(fp);
@@ -1286,6 +1621,26 @@ class MiMusicaPlaylistModule extends Module
     if (sessionActive && PlayState.instance != null && !transitioning)
     {
       ensureBattleHud();
+
+      // Touch / Mouse tap on in-battle [SIG >] or [X] HUD pills (Android + PC!)
+      if (FlxG.mouse.justPressed && PlayState.instance.camHUD != null)
+      {
+        var hp:Dynamic = getTapPos(PlayState.instance.camHUD);
+        if (hitSprite(hudSkipBg, hp.x, hp.y))
+        {
+          advanceToNextSong();
+          return;
+        }
+        if (hitSprite(hudStopBg, hp.x, hp.y))
+        {
+          sessionActive = false;
+          if (hudLine2 != null) hudLine2.text = 'Playlist detenida (esta cancion termina normal)';
+          if (hudBar != null) hudBar.color = 0xFF64748B;
+          if (hudSkipBg != null) hudSkipBg.visible = false;
+          if (hudSkipTxt != null) hudSkipTxt.visible = false;
+          return;
+        }
+      }
 
       if (FlxG.keys.justPressed.F8)
       {

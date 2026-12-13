@@ -1,12 +1,12 @@
 <div align="center">
 
-# 🎤 FNF MiMusica Studio v7
-### Crea mods completos de **Friday Night Funkin' v0.8.6 (V-Slice)** desde cualquier **URL de YouTube o MP3** — con **Editor Pro de 8 Carriles**, **Playlists tipo Spotify**, **TV-Head en vivo** e **IA 100 % Local y Gratis**
+# 🎤 FNF MiMusica Studio v7.1
+### Crea mods completos de **Friday Night Funkin' v0.8.6 (PC & Android Mobile)** desde cualquier **URL de YouTube o MP3** — con **Editor Pro de 8 Carriles**, **Playlists tipo Spotify**, **TV-Head en vivo** e **IA Gratis (PC o Celular vía Google Colab)**
 
-[![Descargar Release v7.0.0](https://img.shields.io/badge/%E2%AC%87%EF%B8%8F%20Descargar%20v7.0.0-Windows%201--Clic-12fa05?style=for-the-badge&logoColor=black)](https://github.com/Leonardo251207/fnf-mimusica/releases/latest)
+[![Descargar Release v7.1.0](https://img.shields.io/badge/%E2%AC%87%EF%B8%8F%20Descargar%20v7.1.0-Windows%201--Clic-12fa05?style=for-the-badge&logoColor=black)](https://github.com/Leonardo251207/fnf-mimusica/releases/latest)
+[![Open In Colab (Móvil / Sin PC)](https://img.shields.io/badge/%F0%9F%93%B1%20Usar%20en%20Celular%20(Sin%20PC)-Google%20Colab%20GPU%20Gratis-f9ab00?style=for-the-badge&logo=googlecolab&logoColor=black)](https://colab.research.google.com/github/Leonardo251207/fnf-mimusica/blob/main/colab/FNF_MiMusica_Studio_Mobile_Colab.ipynb)
 [![FNF V-Slice](https://img.shields.io/badge/Friday%20Night%20Funkin'-v0.8.6%20V--Slice-ff2e93?style=for-the-badge)](https://github.com/FunkinCrew/Funkin)
 [![Dificultades](https://img.shields.io/badge/Dificultades-Easy%20%E2%86%92%20Nightmare%20(5)-f9cf51?style=for-the-badge&logoColor=black)](#-las-5-dificultades-oficiales-de-fnf-easy--nightmare)
-[![Playlists Spotify](https://img.shields.io/badge/Playlists%20In--Game-Tipo%20Spotify%20%5BP%5D-1db954?style=for-the-badge&logoColor=black)](#-playlists-tipo-spotify-dentro-de-fnf)
 [![License: MIT](https://img.shields.io/badge/Licencia-MIT%20Gratis-a855f7?style=for-the-badge)](LICENSE)
 
 **Pega cualquier enlace de YouTube o arrastra un MP3/WAV → en minutos obtienes una canción lista para jugar en Friday Night Funkin' con las 5 dificultades oficiales (`Easy`, `Normal`, `Hard`, `Erect`, `Nightmare`), batallas 1v1 fieles a cada voz, patrones 4K aprendibles, subtítulos exactos, portada de álbum con colores dinámicos, pantalla TV-Head con el video en vivo, un Editor Pro vertical de 8 carriles y Playlists continuas tipo Spotify dentro del propio juego.**
@@ -29,7 +29,7 @@
 >
 > | Requisito / Detalle | Qué necesitas saber |
 > | :--- | :--- |
-> | **💻 Sistema Operativo** | **Windows 10 / 11 de 64-bit** (los lanzadores `.bat` y el entorno local están preparados para Windows x64). |
+> | **💻 Sistema Operativo** | **PC:** Windows 10 / 11 de 64-bit · **Celular (Sin PC):** Android (FNF v0.8.6 Mobile) usando el botón **Google Colab GPU Gratis** desde tu navegador. |
 > | **🎮 Juego Base Requerido** | **Friday Night Funkin' `v0.8.6` oficial** (motor V-Slice / Polymod API `0.8.0`). **No viene incluido** en este repo: descárgalo gratis desde [FunkinCrew GitHub](https://github.com/FunkinCrew/Funkin/releases) o [itch.io](https://ninja-muffin24.itch.io/funkin) y colócalo en `funkin-windows-64bit/Funkin.exe`. *(Si en el futuro sale FNF v0.9+, verifica compatibilidad antes de actualizar).* |
 > | **💾 Espacio en Disco** | El ZIP del Studio pesa solo **~2 MB**, pero la **primera vez** que ejecutas `Abrir_FNF_Studio.bat` se descargan Python 3.12, FFmpeg y los 6 modelos de IA locales (**~3.5 – 4.5 GB libres recomendados**). |
 > | **🧠 Memoria RAM y GPU** | **8 GB de RAM mínimo** (16 GB recomendados para procesar canciones largas rápido). **No requiere tarjeta gráfica (GPU)**: toda la IA corre 100 % en CPU. |
@@ -58,6 +58,20 @@ Descarga **Friday Night Funkin' `v0.8.6` (Windows 64-bit)** desde [GitHub Releas
 2. Se abrirá el Studio en `http://127.0.0.1:8765`. Pega cualquier **URL de YouTube** en la barra izquierda o arrastra un **MP3 / WAV / OGG / FLAC / M4A**.
 3. El Studio crea automáticamente `mods/MiMusica/` con todos sus módulos in-game, las **5 dificultades (`Easy` → `Nightmare`)**, portada oficial en Freeplay, subtítulos y video TV-Head (si lo activaste).
 4. Haz doble clic en **`Jugar_FNF.bat`** (o pulsa **`F5`** en el menú principal si ya estaba abierto) y disfruta en **Freeplay** (pulsa **`P`** para abrir tus **Playlists** o `← / →` para **ERECT** y **NIGHTMARE**).
+
+---
+
+## 📱 Cómo Usarlo en Celular Android (¡Sin PC y Gratis!)
+
+¿No tienes PC? Ahora puedes crear tus canciones desde el navegador de tu teléfono usando la **GPU T4 gratuita de Google Colab** (~25 segundos por canción) y jugarlas directo en **Friday Night Funkin' v0.8.6 Mobile (Android)** con **botones táctiles en pantalla**:
+
+1. **Abre el cuaderno en tu celular (1 toque):**
+   [![Abrir en Google Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/Leonardo251207/fnf-mimusica/blob/main/colab/FNF_MiMusica_Studio_Mobile_Colab.ipynb)
+2. *(Opcional recomendado)* En el menú superior elige **Entorno de ejecución → Cambiar tipo de entorno → GPU T4** para que la IA vaya 8× más rápido.
+3. Toca **▶ Play** en la celda principal y espera ~90 segundos la primera vez. Cuando salga el botón verde **`📱 ABRIR FNF MIMUSICA STUDIO →`**, tócalo para abrir el Studio táctil en tu teléfono.
+4. Pega un enlace de YouTube o sube un MP3 desde tu celular, edita tu portada/TV-Head/Playlists y toca el botón verde **`Android ZIP`** (arriba a la derecha) para descargar **`MiMusica-Android.zip`** (con videos TV-Head ligeros en `360p` y controles táctiles incluidos).
+5. Con **ZArchiver** (o tu gestor de archivos), extrae la carpeta `MiMusica` dentro de `mods/` de tu FNF Android (habitualmente `Android/data/me.funkin.fnf/files/mods/MiMusica/`), abre el juego y ¡a jugar!
+   - **Botones táctiles dentro de FNF Android:** toca **`PLAYLISTS`** o **`+COLA`** abajo a la derecha en Freeplay, **`SIG >`** / **`X`** arriba a la izquierda en batalla, y toca cualquiera de las **5 dificultades (`Easy` → `Nightmare`)** en el menú de Pausa.
 
 ---
 

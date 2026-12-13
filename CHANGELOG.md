@@ -2,6 +2,13 @@
 
 All notable changes to **FNF MiMusica Studio** are documented here.
 
+## [v7.1.0] — Mobile & Android Support + 1-Click Free Google Colab GPU
+### Added
+- **1-Click Google Colab GPU Notebook (`colab/FNF_MiMusica_Studio_Mobile_Colab.ipynb`):** Run FNF MiMusica Studio completely from an Android/iOS phone browser with **zero PC and \$0 server cost** using Google Colab's free NVIDIA T4 GPU and instant `cloudflared` HTTPS tunnel (zero signup/token).
+- **Android Mod Pack Exporter (`Android ZIP` + `/api/export-android-zip`):** Packages `mods/MiMusica/` into a ready-to-extract `MiMusica-Android.zip` (full pack or single song) with optional lightweight `360p` mobile TV-Head video transcoding and `LEEME_ANDROID.txt` install guide.
+- **Native Touch & Mouse Controls inside FNF Modules:** Added tappable on-screen buttons in Freeplay (`PLAYLISTS`, `+COLA`), inside the Spotify Playlist modal (`> JUGAR`, `DIFF`, `SHF`, `LOOP`, `^/v`, `X CERRAR`, tappable rows), in-battle (`SIG >`, `X`), and in Pause (`EASY` → `NIGHTMARE` tactile pills).
+- **Mobile-Responsive Studio Web UI:** Slide-out song drawer (`☰`), stacked mobile viewports, touch-to-note support inside `Editor Pro 8C`, and automatic CUDA GPU detection (`HTDemucs`, `Beat This!`, `Faster-Whisper`).
+
 ## [v7.0.2] — Hotfix: Mid-Battle `[F8]` Skip & `[F1–F5]` Difficulty Switch Crash
 ### Fixed
 - **Mid-Battle `PlayState.hx#1172` Null Object Reference on `[F8]` / `[F1–F5]`:** Calling `LoadingState.loadPlayState(..., true)` from `Module.onUpdate()` nulled `FlxG.sound.music` mid-frame while `PlayState.update()` still executed `if (FlxG.sound.music.playing)`. Switched both `MiMusicaPlaylistModule.hxc` and `MiMusicaPauseModule.hxc` (`engine/banner_gen.py`) to cleanly mute/stop audio and pass `shouldStopMusic = false` (matching official V-Slice `PlayState.hx`), eliminating the crash completely.
