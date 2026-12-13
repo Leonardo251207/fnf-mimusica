@@ -123,6 +123,37 @@ def _safe_filename(name: str) -> str:
     return (clean[:80].strip(" .") or "cancion_youtube")
 
 
+def _probe_youtube_oembed(clean_url: str) -> dict | None:
+    """Fast (<0.5s) official YouTube oEmbed fallback when Colab datacenter IP is slow or rate-limited."""
+    host = (urlparse(clean_url).hostname or "").lower()
+    if not any(h in host for h in ("youtube.com", "youtu.be", "music.youtube.com")):
+        return None
+    try:
+        import json as _json
+        import urllib.parse as _up
+        import urllib.request as _ur
+        api = f"https://www.youtube.com/oembed?url={_up.quote(clean_url, safe='')}&format=json"
+        req = _ur.Request(api, headers={"User-Agent": "FNF-MiMusica-Studio/8.2"})
+        with _ur.urlopen(req, timeout=6) as resp:
+            data = _json.loads(resp.read().decode("utf-8", errors="replace"))
+        raw_title = str(data.get("title") or "").strip()
+        author = str(data.get("author_name") or "").strip()
+        thumb = str(data.get("thumbnail_url") or "").strip()
+        if not raw_title:
+            return None
+        title, artist = clean_media_metadata(raw_title, "", author)
+        return {
+            "url": clean_url,
+            "title": title,
+            "artist": artist,
+            "duration": 0.0,
+            "thumbnail": thumb,
+            "extractor": "YouTube",
+        }
+    except Exception:
+        return None
+
+
 def probe_media_url(url: str) -> dict:
     """Fast metadata-only lookup (no download) to preview title, artist, duration & thumbnail."""
     yt_dlp = _require_ytdlp()
@@ -133,16 +164,26 @@ def probe_media_url(url: str) -> dict:
         "no_warnings": True,
         "noplaylist": True,
         "skip_download": True,
-        "socket_timeout": 15,
+        "socket_timeout": 8,
+        "retries": 1,
+        "extractor_retries": 1,
         "extract_flat": False,
     })
+    info = None
+    last_exc = None
     try:
         with yt_dlp.YoutubeDL(opts) as ydl:
             info = ydl.extract_info(clean_url, download=False)
     except Exception as exc:
-        raise RuntimeError(f"No se pudo leer el enlace: {_clean_ytdlp_error(exc)}") from exc
+        last_exc = exc
 
     if not info:
+        # Fast fallback to YouTube oEmbed so Detectar works cleanly even if Colab IP gets challenged!
+        oembed = _probe_youtube_oembed(clean_url)
+        if oembed:
+            return oembed
+        if last_exc is not None:
+            raise RuntimeError(f"No se pudo leer el enlace: {_clean_ytdlp_error(last_exc)}") from last_exc
         raise RuntimeError("No se encontró audio en ese enlace.")
     if info.get("is_live"):
         raise ValueError("No se pueden importar transmisiones en vivo (Live). Usa un video o canción normal.")

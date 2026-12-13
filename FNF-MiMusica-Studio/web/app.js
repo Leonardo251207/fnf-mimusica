@@ -2111,6 +2111,28 @@
     }
   }
 
+  async function safeReadJson(res) {
+    const raw = await res.text();
+    const trimmed = (raw || "").trim();
+    if (!trimmed || trimmed.startsWith("<")) {
+      const code = res ? res.status : 0;
+      if (state.runtime && state.runtime.isCloud) {
+        throw new Error(
+          `La sesión de Google Colab se desconectó o el túnel expiró (HTTP ${code || "HTML"}). ` +
+          `Vuelve a la pestaña de Colab, toca ▶ Play de nuevo y abre el nuevo enlace verde (no cierres Colab mientras usas el Studio).`
+        );
+      }
+      throw new Error(
+        `El servidor devolvió una respuesta inesperada (HTTP ${code || "HTML"}). Verifica que FNF MiMusica Studio siga abierto y recarga la página.`
+      );
+    }
+    try {
+      return JSON.parse(trimmed);
+    } catch (_) {
+      throw new Error(`Respuesta inválida del servidor (HTTP ${res ? res.status : 0}). Inténtalo de nuevo.`);
+    }
+  }
+
   async function probeUrlInModal(rawUrl) {
     const u = (rawUrl || $("modInpUrl").value || "").trim();
     if (!u) return;
@@ -2126,14 +2148,15 @@
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ url: u }),
       });
-      const d = await res.json();
+      const d = await safeReadJson(res);
       if (!d.ok) throw new Error(d.error || "No se pudo detectar el enlace");
       const info = d.info;
       $("modInpUrl").value = info.url || u;
       $("modInpTitle").value = info.title || "";
       $("modInpArtist").value = info.artist || "Mi Música";
       $("urlPrevTitle").textContent = info.title || "Audio detectado";
-      $("urlPrevSub").textContent = `${info.extractor || "Web"} · ${fmtShort(info.duration || 0)} · ${info.artist || ""}`;
+      const durLbl = info.duration > 0 ? ` · ${fmtShort(info.duration)}` : "";
+      $("urlPrevSub").textContent = `${info.extractor || "Web"}${durLbl} · ${info.artist || ""}`;
       if (info.thumbnail) {
         $("urlThumb").src = info.thumbnail;
         $("urlThumb").classList.remove("hidden");
@@ -2152,15 +2175,19 @@
 
   async function uploadFile(file) {
     showToast(`Subiendo ${file.name} a Mi Musica/...`);
-    const res = await fetch("/api/upload", {
-      method: "POST",
-      headers: { "X-Filename": encodeURIComponent(file.name) },
-      body: file,
-    });
-    const d = await res.json();
-    if (!d.ok) { showToast(d.error || "Error al subir", true); return; }
-    await refreshStatus();
-    openImportModal(d.filename);
+    try {
+      const res = await fetch("/api/upload", {
+        method: "POST",
+        headers: { "X-Filename": encodeURIComponent(file.name) },
+        body: file,
+      });
+      const d = await safeReadJson(res);
+      if (!d.ok) { showToast(d.error || "Error al subir", true); return; }
+      await refreshStatus();
+      openImportModal(d.filename);
+    } catch (err) {
+      showToast(err.message || "Error al subir el archivo", true);
+    }
   }
 
   async function confirmImport() {
@@ -2171,44 +2198,48 @@
       discoLights: $("modChkDisco").checked,
     };
 
-    if (state.pendingImportMode === "url") {
-      const url = $("modInpUrl").value.trim();
-      if (!url) { showToast("Pega una URL de YouTube válida primero.", true); return; }
+    try {
+      if (state.pendingImportMode === "url") {
+        const url = $("modInpUrl").value.trim();
+        if (!url) { showToast("Pega una URL de YouTube válida primero.", true); return; }
+        $("importModal").classList.add("hidden");
+        $("inpUrlQuick").value = "";
+        const res = await fetch("/api/jobs/process-url", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            url,
+            title: $("modInpTitle").value.trim(),
+            artist: $("modInpArtist").value.trim(),
+            settings: commonSettings,
+            downloadVideo: $("modChkVideo").checked,
+          }),
+        });
+        const d = await safeReadJson(res);
+        if (!d.ok) { showToast(d.error || "No se pudo iniciar la descarga", true); return; }
+        showToast("Descargando audio, portada y video desde YouTube...");
+        pollJob(d.jobId);
+        return;
+      }
+
+      if (!state.pendingImportFile) return;
       $("importModal").classList.add("hidden");
-      $("inpUrlQuick").value = "";
-      const res = await fetch("/api/jobs/process-url", {
+      const res = await fetch("/api/jobs/process", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          url,
+          filename: state.pendingImportFile,
           title: $("modInpTitle").value.trim(),
-          artist: $("modInpArtist").value.trim(),
+          artist: $("modInpArtist").value.trim() || "Mi Música",
           settings: commonSettings,
-          downloadVideo: $("modChkVideo").checked,
         }),
       });
-      const d = await res.json();
-      if (!d.ok) { showToast(d.error || "No se pudo iniciar la descarga", true); return; }
-      showToast("Descargando audio, portada y video desde YouTube...");
+      const d = await safeReadJson(res);
+      if (!d.ok) { showToast(d.error || "No se pudo iniciar", true); return; }
       pollJob(d.jobId);
-      return;
+    } catch (err) {
+      showToast(err.message || "Error de conexión con el servidor", true);
     }
-
-    if (!state.pendingImportFile) return;
-    $("importModal").classList.add("hidden");
-    const res = await fetch("/api/jobs/process", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        filename: state.pendingImportFile,
-        title: $("modInpTitle").value.trim(),
-        artist: $("modInpArtist").value.trim() || "Mi Música",
-        settings: commonSettings,
-      }),
-    });
-    const d = await res.json();
-    if (!d.ok) { showToast(d.error || "No se pudo iniciar", true); return; }
-    pollJob(d.jobId);
   }
 
   function pollJob(jobId) {
@@ -2680,7 +2711,7 @@
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ kind, ...payload }),
         });
-        const startData = await startRes.json();
+        const startData = await safeReadJson(startRes);
         if (!startRes.ok || !startData.ok || !startData.jobId) {
           throw new Error((startData && startData.error) || `Error HTTP ${startRes.status}`);
         }
@@ -2689,7 +2720,7 @@
         for (let i = 0; i < 360; i++) {
           await new Promise((r) => setTimeout(r, 450));
           const jr = await fetch(`/api/jobs/${encodeURIComponent(jid)}`, { cache: "no-store" });
-          const jd = await jr.json();
+          const jd = await safeReadJson(jr);
           if (!jr.ok || !jd.ok || !jd.job) {
             throw new Error((jd && jd.error) || "Se perdió el estado del empaquetado.");
           }
