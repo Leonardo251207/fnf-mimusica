@@ -195,8 +195,18 @@ class MiMusicaPlaylistModule extends Module
             try
             {
               var entry = SongRegistry.instance.fetchEntry(sid);
-              if (entry != null && entry.songName != null && entry.songName != '')
+              if (entry != null && entry.songName != null && entry.songName != '' && entry.songName != 'Unknown')
+              {
                 title = entry.songName;
+              }
+              else
+              {
+                var mp:String = Paths.json('songs/' + sid + '/' + sid + '-metadata');
+                if (!Assets.exists(mp))
+                  title = sid + ' [FALTA data/songs - copia el .zip directo]';
+                else
+                  title = sid + ' [ERR metadata]';
+              }
             }
             catch (e:Dynamic) {}
             allModSongs.push({ id: sid, title: title });

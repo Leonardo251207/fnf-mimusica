@@ -1,12 +1,17 @@
 """
-Android Mod Pack ZIP Exporter for Friday Night Funkin' v0.8.6 Mobile (Android).
+Android Mod Pack ZIP Exporter for Friday Night Funkin' v0.8.6 - v0.8.9+ Mobile (Android).
 
-Packages `mods/MiMusica/` into a clean, self-contained `MiMusica-Android.zip` ready to
-unzip directly into FNF Mobile's `mods/` folder, including:
-- All touch-enabled in-game modules (Playlists, Quick Difficulty Pause, Freeplay Themes)
-- Selected song(s) or the entire mod pack (charts, metadata, OGG stems, album art, lyrics)
-- Optional lightweight 360p mobile-optimized TV-Head videos for smooth mobile RAM usage
-- Clear Spanish & English install instructions (`LEEME_ANDROID.txt`)
+Packages `mods/MiMusica/` into a **Polymod-native root-level `.zip`** (`MiMusica.zip`) where
+`_polymod_meta.json`, `data/`, `songs/`, `scripts/`, `images/`, and `videos/` sit at the ZIP root:
+- **1-File Install (RECOMMENDED for Android 13/14/15):** Copy `MiMusica.zip` directly into
+  FNF Mobile's `mods/` folder WITHOUT unzipping! Polymod's `SysZipFileSystem` reads `.zip`
+  mods natively and Android's "Open Data Folder" (DocumentsUI) will NEVER drop `songs/` or
+  `images/` subfolders again!
+- **Folder Install (Optional / ZArchiver):** Tap "Extract to `./MiMusica/`" inside `mods/` and
+  it cleanly creates `mods/MiMusica/_polymod_meta.json` with zero double-folder nesting!
+- Includes ALL album assets (`mm-<sid>.json`, `mm-<sid>.png`, `mm-<sid>-text.png`,
+  `mm-<sid>-text.xml`, `images/mimusica/tv_bezel.png`), validated charts/OGG stems, and
+  synchronized `data/levels/mimusica.json`.
 """
 
 import json
@@ -22,7 +27,7 @@ from .playlist_manager import ensure_playlist_module
 
 
 LEEME_ANDROID = """================================================================
-  FNF MiMusica Studio v8.0 — Instalacion en Android (FNF Mobile)
+  FNF MiMusica Studio v8.2 — Instalacion en Android (FNF Mobile)
 ================================================================
 
 COMPATIBLE CON: Friday Night Funkin' Mobile oficial v0.8.6 - v0.8.9+
@@ -33,30 +38,41 @@ REQUISITO PREVIO:
 - Debes tener instalado Friday Night Funkin' Mobile oficial (gratis en
   Google Play Store) y haberlo abierto al menos 1 vez para que cree su
   carpeta interna `mods/`.
-- Este ZIP solo contiene TU mod (`MiMusica/`), NO el juego base.
+- Este ZIP solo contiene TU mod (`MiMusica`), NO el juego base.
 
-PASOS EN TU CELULAR ANDROID (1 minuto):
-1. Instala "ZArchiver" (gratis en Play Store) si aun no la tienes.
-2. Busca este archivo `MiMusica-Android.zip` en tu carpeta `Descargas`
-   y extrae la carpeta `MiMusica` ahi mismo en `Descargas`.
-3. Mueve o copia la carpeta `MiMusica` dentro de `mods/`:
-   - METODO FACIL (RECOMENDADO PARA ANDROID 13 / 14 / 15):
-     Si ZArchiver te bloquea el acceso a `Android/data/`, abre
-     Friday Night Funkin' Mobile -> entra a **Options** -> toca
-     **"Open Data Folder"** (eso abre la carpeta del juego con permiso
-     oficial sin necesitar root ni PC). Usa el menu lateral para copiar
-     `MiMusica/` desde Descargas y pegala dentro de `mods/`.
-   - METODO DIRECTO (Android 10-12 o ZArchiver con permisos):
-     Extrae `MiMusica/` directamente en:
-     `Android/data/me.funkin.fnf/files/mods/MiMusica/`
-4. Cierra y vuelve a abrir Friday Night Funkin' Mobile -> entra a
-   **Freeplay** -> veras tus canciones con portada, colores, luces disco,
-   TV-Head ligero 360p y dificultades Easy -> Nightmare!
+================================================================
+  METODO 1 (RECOMENDADO — 1 SOLO ARCHIVO, SIN DESCOMPRIMIR!)
+================================================================
+FNF Mobile lee archivos `.zip` de Polymod DIRECTAMENTE dentro de `mods/`!
+Usar el `.zip` directo evita que el gestor "Archivos de FNF" de Android
+13/14/15 recorte u omita las subcarpetas `songs/` e `images/` al copiar.
+
+PASOS (30 segundos, NO necesitas ZArchiver ni PC):
+1. Abre Friday Night Funkin' Mobile -> entra a **Options** -> toca
+   **"Open Data Folder"** -> abre la carpeta **`mods`**.
+2. Si tenias una carpeta vieja `MiMusica` o un `.zip` anterior dentro de
+   `mods`, borralo primero para que no haya conflictos.
+3. Copia o mueve ESTE MISMO ARCHIVO `.zip` (SIN descomprimirlo!) desde
+   `Descargas` directamente dentro de `mods/` (debe quedar
+   `mods/MiMusica.zip` o `mods/MiMusica-<cancion>.zip`).
+4. Cierra FNF Mobile por completo (deslizalo de apps recientes) y vuelve
+   a abrirlo -> entra a **Freeplay** -> tus canciones ya aparecen con
+   portada, colores, audio completo, subtitulos y Easy -> Nightmare!
+
+================================================================
+  METODO 2 (OPCIONAL — EXTRAIDO CON ZARCHIVER, PARA VIDEO TV-HEAD)
+================================================================
+Si deseas usar TV-Head en Android 10-12 o prefieres carpeta descomprimida:
+1. Abre **ZArchiver** -> toca este `.zip` -> elige **"Extraer a ./MiMusica/"**
+   (asegurate de que adentro de `MiMusica/` esten `_polymod_meta.json`,
+   `data/`, `songs/`, `scripts/` e `images/`).
+2. Mueve la carpeta completa con ZArchiver (NO con el gestor basico de
+   Android, que omite subcarpetas) a:
+   `Android/data/me.funkin.fnf/files/mods/MiMusica/`
 
 SI USAS FNF v0.8.9 (o futura 0.8.x) Y NO APARECE EL MOD:
 - En el Studio puedes elegir tu version exacta (0.8.0 Universal, 0.8.6
-  o 0.8.9) antes de descargar el ZIP, o abrir `MiMusica/_polymod_meta.json`
-  y ajustar `"api_version"` a tu version exacta de FNF Mobile.
+  o 0.8.9) antes de descargar el ZIP.
 
 CONTROLES TACTILES INCLUIDOS EN EL MOD:
 - En Freeplay (abajo a la derecha):
@@ -104,6 +120,23 @@ def _ensure_mobile_tv_video(src_mp4: str, song_id: str) -> str:
     return src_mp4
 
 
+def _is_valid_mod_song(sid: str) -> bool:
+    """Return True only if song has metadata JSON, chart JSON, and Inst.ogg audio."""
+    meta_p = os.path.join(MOD_DIR, "data", "songs", sid, f"{sid}-metadata.json")
+    chart_p = os.path.join(MOD_DIR, "data", "songs", sid, f"{sid}-chart.json")
+    inst_p = os.path.join(MOD_DIR, "songs", sid, "Inst.ogg")
+    if not (os.path.isfile(meta_p) and os.path.isfile(chart_p) and os.path.isfile(inst_p)):
+        return False
+    try:
+        if os.path.getsize(inst_p) < 1024:
+            return False
+        with open(meta_p, "r", encoding="utf-8") as mf:
+            meta = json.load(mf)
+        return bool(meta and meta.get("version") and meta.get("playData"))
+    except Exception:
+        return False
+
+
 def build_android_mod_zip(
     song_id: str = None,
     include_videos: bool = True,
@@ -112,9 +145,11 @@ def build_android_mod_zip(
     progress_cb=None,
 ) -> tuple[str, str, dict]:
     """
-    Build a ready-to-install Android ZIP containing `MiMusica/` + `LEEME_ANDROID.txt`.
-    Supports selecting `fnf_version` ("0.8.0" universal 0.8.x, "0.8.6", or "0.8.9")
-    written cleanly into `MiMusica/_polymod_meta.json` inside the ZIP!
+    Build a Polymod-native root-level Android ZIP (`MiMusica.zip` / `MiMusica-<sid>.zip`):
+    - `_polymod_meta.json`, `data/`, `songs/`, `scripts/`, `images/`, `videos/` sit at the ZIP ROOT!
+    - Can be copied DIRECTLY into FNF Mobile's `mods/` folder WITHOUT unzipping (prevents Android
+      DocumentsUI from dropping `songs/` & `images/` subfolders!), AND also works if extracted to
+      `mods/MiMusica/` with ZArchiver.
     Returns `(zip_path, download_filename, stats_dict)`.
     """
     def _prog(pct, msg):
@@ -140,22 +175,39 @@ def build_android_mod_zip(
     songs_data_root = os.path.join(MOD_DIR, "data", "songs")
     available_ids = []
     if os.path.isdir(songs_data_root):
-        available_ids = sorted(
+        raw_ids = sorted(
             d for d in os.listdir(songs_data_root)
             if os.path.isdir(os.path.join(songs_data_root, d))
         )
+        available_ids = [d for d in raw_ids if _is_valid_mod_song(d)]
+
+    # Preserve existing Freeplay order from data/levels/mimusica.json when available
+    lvl_path = os.path.join(MOD_DIR, "data", "levels", "mimusica.json")
+    existing_lvl = None
+    if os.path.isfile(lvl_path):
+        try:
+            existing_lvl = json.load(open(lvl_path, "r", encoding="utf-8"))
+        except Exception:
+            existing_lvl = None
+
+    if existing_lvl and isinstance(existing_lvl.get("songs"), list):
+        lvl_order = [str(s) for s in existing_lvl["songs"] if str(s) in available_ids]
+        rest = [s for s in available_ids if s not in lvl_order]
+        available_ids = lvl_order + rest
 
     if song_filter:
         if song_filter not in available_ids:
-            raise FileNotFoundError(f"La canción '{song_filter}' aún no está guardada en el mod.")
+            raise FileNotFoundError(
+                f"La canción '{song_filter}' aún no tiene archivos completos (metadata/chart/Inst.ogg). Guárdala en FNF primero."
+            )
         selected_ids = [song_filter]
-        dl_name = f"MiMusica-{song_filter}-Android.zip"
+        dl_name = f"MiMusica-{song_filter}.zip"
     else:
         selected_ids = available_ids
-        dl_name = "MiMusica-Android.zip"
+        dl_name = "MiMusica.zip"
 
     if not selected_ids:
-        raise ValueError("Aún no hay canciones guardadas en el mod. Crea o guarda al menos una canción primero.")
+        raise ValueError("Aún no hay canciones completas guardadas en el mod. Crea o guarda al menos una canción primero.")
 
     tmp_fd, zip_path = tempfile.mkstemp(prefix="mimusica_android_", suffix=".zip")
     os.close(tmp_fd)
@@ -175,12 +227,12 @@ def build_android_mod_zip(
             except Exception:
                 meta_obj = {"title": "Mi Musica Mod Pack", "author": "FNF MiMusica Studio", "license": "MIT"}
             meta_obj["api_version"] = target_api
-            meta_obj["mod_version"] = "8.0.0"
-            zf.writestr("MiMusica/_polymod_meta.json", json.dumps(meta_obj, indent=2, ensure_ascii=False).encode("utf-8"))
+            meta_obj["mod_version"] = "8.2.3"
+            zf.writestr("_polymod_meta.json", json.dumps(meta_obj, indent=2, ensure_ascii=False).encode("utf-8"))
             files_added += 1
         icon_path = os.path.join(MOD_DIR, "_polymod_icon.png")
         if os.path.isfile(icon_path):
-            zf.write(icon_path, "MiMusica/_polymod_icon.png")
+            zf.write(icon_path, "_polymod_icon.png", compress_type=zipfile.ZIP_STORED)
             files_added += 1
 
         # 2) All 3 Touch-enabled in-game modules
@@ -188,48 +240,46 @@ def build_android_mod_zip(
         if os.path.isdir(mod_scripts_dir):
             for fn in sorted(os.listdir(mod_scripts_dir)):
                 if fn.endswith(".hxc") and not fn.startswith("_Temp"):
-                    zf.write(os.path.join(mod_scripts_dir, fn), f"MiMusica/scripts/modules/{fn}")
+                    zf.write(os.path.join(mod_scripts_dir, fn), f"scripts/modules/{fn}")
                     files_added += 1
 
-        # 3) Level json (filtered if single song export!)
-        lvl_path = os.path.join(MOD_DIR, "data", "levels", "mimusica.json")
-        if song_filter:
-            lvl_obj = {
-                "version": "1.0.0",
-                "name": "Mi Musica",
-                "titleAsset": "storymenu/titles/week1",
-                "props": [],
-                "background": "#1E1B4B",
-                "songs": [song_filter],
-                "visible": False,
-            }
-            if os.path.isfile(lvl_path):
-                try:
-                    existing_lvl = json.load(open(lvl_path, "r", encoding="utf-8"))
-                    existing_lvl["songs"] = [song_filter]
-                    lvl_obj = existing_lvl
-                except Exception:
-                    pass
-            zf.writestr(
-                "MiMusica/data/levels/mimusica.json",
-                json.dumps(lvl_obj, indent=2, ensure_ascii=False).encode("utf-8"),
-            )
-            files_added += 1
-        elif os.path.isfile(lvl_path):
-            zf.write(lvl_path, "MiMusica/data/levels/mimusica.json")
-            files_added += 1
+        # 3) Level json (always synced 1:1 to validated selected_ids!)
+        lvl_obj = {
+            "version": "1.0.0",
+            "name": "MI MUSICA",
+            "titleAsset": "storymenu/titles/week1",
+            "props": [
+                {"assetPath": "storymenu/props/dad", "scale": 1.0, "offsets": [100, 60], "animations": [{"name": "idle", "prefix": "idle0", "frameRate": 24}]},
+                {"assetPath": "storymenu/props/bf", "scale": 1.0, "offsets": [150, 80], "animations": [{"name": "idle", "prefix": "idle0", "frameRate": 24}, {"name": "confirm", "prefix": "confirm0", "frameRate": 24}]},
+                {"assetPath": "storymenu/props/gf", "scale": 1.0, "offsets": [200, 80], "animations": [{"name": "idle", "prefix": "idle0", "frameRate": 24}]},
+            ],
+            "background": "#F9CF51",
+            "songs": list(selected_ids),
+            "visible": True,
+        }
+        if isinstance(existing_lvl, dict):
+            lvl_copy = dict(existing_lvl)
+            lvl_copy["songs"] = list(selected_ids)
+            lvl_obj = lvl_copy
+        zf.writestr(
+            "data/levels/mimusica.json",
+            json.dumps(lvl_obj, indent=2, ensure_ascii=False).encode("utf-8"),
+        )
+        files_added += 1
 
-        # 4) Global playlists & Freeplay themes
+        # 4) Global playlists, Freeplay themes, and shared TV-Head CRT bezel
         for rel_data in (
             os.path.join("data", "playlists.json"),
             os.path.join("data", "ui", "freeplay", "mimusica_themes.json"),
+            os.path.join("images", "mimusica", "tv_bezel.png"),
         ):
             p = os.path.join(MOD_DIR, rel_data)
             if os.path.isfile(p):
-                zf.write(p, "MiMusica/" + rel_data.replace("\\", "/"))
+                ctype = zipfile.ZIP_STORED if p.lower().endswith(".png") else zipfile.ZIP_DEFLATED
+                zf.write(p, rel_data.replace("\\", "/"), compress_type=ctype)
                 files_added += 1
 
-        # 5) Per-song data, audio stems, scripts, albums, banners, and optional mobile TV-Head video
+        # 5) Per-song data, audio stems, scripts, albums (including Sparrow XML!), banners, and optional mobile TV-Head video
         n_sel = max(1, len(selected_ids))
         for idx_s, sid in enumerate(selected_ids):
             base_pct = 18 + int((idx_s / float(n_sel)) * 74)
@@ -240,7 +290,7 @@ def build_android_mod_zip(
                 for fn in sorted(os.listdir(sd)):
                     fp = os.path.join(sd, fn)
                     if os.path.isfile(fp):
-                        zf.write(fp, f"MiMusica/data/songs/{sid}/{fn}")
+                        zf.write(fp, f"data/songs/{sid}/{fn}")
                         files_added += 1
 
             # songs/<sid>/*.ogg
@@ -249,27 +299,28 @@ def build_android_mod_zip(
                 for fn in sorted(os.listdir(ad)):
                     fp = os.path.join(ad, fn)
                     if os.path.isfile(fp):
-                        # OGG is already compressed — store cleanly
-                        zf.write(fp, f"MiMusica/songs/{sid}/{fn}", compress_type=zipfile.ZIP_STORED)
+                        # OGG is already compressed — store cleanly for instant Polymod ZIP streaming
+                        zf.write(fp, f"songs/{sid}/{fn}", compress_type=zipfile.ZIP_STORED)
                         files_added += 1
 
             # scripts/songs/<sid>.hxc
             sh = os.path.join(MOD_DIR, "scripts", "songs", f"{sid}.hxc")
             if os.path.isfile(sh):
-                zf.write(sh, f"MiMusica/scripts/songs/{sid}.hxc")
+                zf.write(sh, f"scripts/songs/{sid}.hxc")
                 files_added += 1
 
-            # Custom album json + cover art + title art + banner
+            # Custom album json + cover art + animated Sparrow title PNG & XML + banner
             for rel_asset in (
                 os.path.join("data", "ui", "freeplay", "albums", f"mm-{sid}.json"),
                 os.path.join("images", "freeplay", "albumRoll", f"mm-{sid}.png"),
                 os.path.join("images", "freeplay", "albumRoll", f"mm-{sid}-text.png"),
+                os.path.join("images", "freeplay", "albumRoll", f"mm-{sid}-text.xml"),
                 os.path.join("images", "mimusica", f"{sid}-banner.png"),
             ):
                 ap = os.path.join(MOD_DIR, rel_asset)
                 if os.path.isfile(ap):
                     ctype = zipfile.ZIP_STORED if ap.lower().endswith(".png") else zipfile.ZIP_DEFLATED
-                    zf.write(ap, "MiMusica/" + rel_asset.replace("\\", "/"), compress_type=ctype)
+                    zf.write(ap, rel_asset.replace("\\", "/"), compress_type=ctype)
                     files_added += 1
 
             # TV-Head video (optional + mobile 360p transcode for smooth Android RAM!)
@@ -281,7 +332,7 @@ def build_android_mod_zip(
                     use_vp = _ensure_mobile_tv_video(vp, sid) if lite_video else vp
                     zf.write(
                         use_vp,
-                        f"MiMusica/videos/videos/mm-{sid}.mp4",
+                        f"videos/videos/mm-{sid}.mp4",
                         compress_type=zipfile.ZIP_STORED,
                     )
                     files_added += 1
