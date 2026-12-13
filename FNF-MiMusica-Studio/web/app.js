@@ -2601,20 +2601,60 @@
       }
       if ($("androidExportModal")) $("androidExportModal").classList.remove("hidden");
     };
+    // Reliable fetch -> Blob ZIP downloader (fixes Android Chrome 0.00kB/0.02kB DownloadManager errors on Colab/Cloudflare!)
+    const downloadZipSafe = async (url, fallbackFilename, label) => {
+      showToast(`Empaquetando ${label}... no cierres esta pestaña (puede tardar unos segundos).`);
+      try {
+        const res = await fetch(url, { credentials: "same-origin", cache: "no-store" });
+        if (!res.ok) {
+          let errMsg = `Error HTTP ${res.status}`;
+          try {
+            const ct = res.headers.get("content-type") || "";
+            if (ct.includes("application/json")) {
+              const j = await res.json();
+              if (j && j.error) errMsg = j.error;
+            } else {
+              const txt = (await res.text()).trim();
+              if (txt) errMsg = txt.slice(0, 180);
+            }
+          } catch (_) {}
+          showToast(`No se pudo generar el ZIP: ${errMsg}`, true);
+          return;
+        }
+        const blob = await res.blob();
+        if (!blob || blob.size < 256) {
+          showToast("El ZIP llegó vacío. Asegúrate de haber guardado al menos una canción primero.", true);
+          return;
+        }
+        let filename = fallbackFilename;
+        const disp = res.headers.get("content-disposition") || "";
+        const m = disp.match(/filename="?([^";]+)"?/i);
+        if (m && m[1]) filename = m[1];
+
+        const blobUrl = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = blobUrl;
+        a.download = filename;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(blobUrl), 25000);
+        const mb = (blob.size / (1024 * 1024)).toFixed(2);
+        showToast(`¡Descarga lista! ${filename} (${mb} MB) guardado en Descargas.`);
+      } catch (err) {
+        showToast(`Error de conexión al descargar ${label}: ${err.message || err}. Verifica que la pestaña de Colab siga abierta.`, true);
+      }
+    };
+
     const triggerAndroidDownload = (singleSong) => {
       const incVid = $("chkAndroidIncludeVid") && $("chkAndroidIncludeVid").checked ? "1" : "0";
       const liteVid = $("chkAndroidLiteVid") && $("chkAndroidLiteVid").checked ? "1" : "0";
       const fnfVer = ($("selAndroidFnfVer") && $("selAndroidFnfVer").value) || "0.8.0";
       const q = new URLSearchParams({ include_videos: incVid, lite_video: liteVid, fnf_version: fnfVer });
       if (singleSong && state.project && state.project.id) q.set("song_id", state.project.id);
-      showToast("Empaquetando MiMusica-Android.zip... la descarga comenzará en unos segundos.");
-      const a = document.createElement("a");
-      a.href = `/api/export-android-zip?${q.toString()}`;
-      a.download = singleSong && state.project ? `MiMusica-${state.project.id}-Android.zip` : "MiMusica-Android.zip";
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
+      const fname = singleSong && state.project ? `MiMusica-${state.project.id}-Android.zip` : "MiMusica-Android.zip";
       if ($("androidExportModal")) $("androidExportModal").classList.add("hidden");
+      downloadZipSafe(`/api/export-android-zip?${q.toString()}`, fname, fname);
     };
     if ($("btnAndroidModal")) $("btnAndroidModal").onclick = openAndroidModal;
     if ($("btnCloseAndroidModal")) $("btnCloseAndroidModal").onclick = () => $("androidExportModal").classList.add("hidden");
@@ -2642,14 +2682,9 @@
     const triggerPsychDownload = (singleSong) => {
       const q = new URLSearchParams();
       if (singleSong && state.project && state.project.id) q.set("song_id", state.project.id);
-      showToast("Convirtiendo y empaquetando MiMusica-PsychEngine.zip...");
-      const a = document.createElement("a");
-      a.href = `/api/export-psych-zip${q.toString() ? "?" + q.toString() : ""}`;
-      a.download = singleSong && state.project ? `MiMusica-${state.project.id}-PsychEngine.zip` : "MiMusica-PsychEngine.zip";
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
+      const fname = singleSong && state.project ? `MiMusica-${state.project.id}-PsychEngine.zip` : "MiMusica-PsychEngine.zip";
       if ($("psychExportModal")) $("psychExportModal").classList.add("hidden");
+      downloadZipSafe(`/api/export-psych-zip${q.toString() ? "?" + q.toString() : ""}`, fname, fname);
     };
     if ($("btnPsychModal")) $("btnPsychModal").onclick = openPsychModal;
     if ($("btnClosePsychModal")) $("btnClosePsychModal").onclick = () => $("psychExportModal").classList.add("hidden");
