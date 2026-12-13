@@ -21,59 +21,86 @@ def snap_to_beat_grid(
     t_s: float,
     beats: list,
     bpm: float,
-    max_snap_s: float = 0.044,
+    max_snap_s: float = 0.068,
     min_allowed_t: float = None,
+    hard_lock: bool = False,
 ) -> float:
     """
-    v8 Musical Grid Quantizer:
-    Lock onset tightly onto Beat This! true musical subdivisions (1/4, 1/8, 1/16, 1/12)
-    with a musical-hierarchy preference (downbeat/quarter > eighth > sixteenth > triplet)
-    so expressive vocal phrasing lands crisply on-beat like a human-charted FNF mod.
-    STRICT CAUSAL GUARD: if `min_allowed_t` is provided, NEVER snaps backwards into silence!
+    v8.5 Pro Musical Grid Quantizer (Human-Charter Zero-Slop Lock):
+    - Locks onsets tightly onto Beat This! true musical subdivisions (1/4, 1/8, 1/16, 1/12).
+    - Double-Time Aware: when BPM < 97 (half-time rock/rap/DnB like 89.5 BPM -> 179 BPM),
+      automatically unlocks clean eighth/sixteenth double-time subdivisions (0.125, 0.375, 0.625, 0.875)
+      so fast phrasing never falls off-grid into irregular 90/110/140ms gaps!
+    - When `hard_lock=True`, guarantees EVERY note lands on a true musical subdivision
+      (while honoring causal `min_allowed_t` by snapping forward instead of into pre-voice silence).
     """
     cands = []
+    eff_blen = 60.0 / max(40.0, float(bpm or 120.0))
     if beats and len(beats) >= 2:
         idx = bisect.bisect_right(beats, t_s) - 1
         if idx < 0:
             b0, blen = beats[0], beats[1] - beats[0]
-            base = round((t_s - b0) / (blen / 4.0))
-            for k in (base - 1, base, base + 1):
-                q = b0 + k * (blen / 4.0)
-                pen = 0.0 if (k % 4 == 0) else (0.003 if (k % 2 == 0) else 0.008)
+            eff_blen = blen if 0.20 <= blen <= 1.50 else eff_blen
+            div = 8.0 if eff_blen >= 0.62 else 4.0
+            base = round((t_s - b0) / (eff_blen / div))
+            for k in range(base - 2, base + 3):
+                q = b0 + k * (eff_blen / div)
+                pen = 0.0 if (k % int(div) == 0) else (0.003 if (k % max(1, int(div // 2)) == 0) else (0.008 if (k % max(1, int(div // 4)) == 0) else 0.013))
                 cands.append((q, pen))
         elif idx >= len(beats) - 1:
             b0, blen = beats[-1], beats[-1] - beats[-2]
-            base = round((t_s - b0) / (blen / 4.0))
-            for k in (base - 1, base, base + 1):
-                q = b0 + k * (blen / 4.0)
-                pen = 0.0 if (k % 4 == 0) else (0.003 if (k % 2 == 0) else 0.008)
+            eff_blen = blen if 0.20 <= blen <= 1.50 else eff_blen
+            div = 8.0 if eff_blen >= 0.62 else 4.0
+            base = round((t_s - b0) / (eff_blen / div))
+            for k in range(base - 2, base + 3):
+                q = b0 + k * (eff_blen / div)
+                pen = 0.0 if (k % int(div) == 0) else (0.003 if (k % max(1, int(div // 2)) == 0) else (0.008 if (k % max(1, int(div // 4)) == 0) else 0.013))
                 cands.append((q, pen))
         else:
             b0, b1 = beats[idx], beats[idx + 1]
             blen = b1 - b0
             if 0.20 <= blen <= 1.50:
-                for sub, pen in (
+                eff_blen = blen
+                subs = [
                     (0.0, 0.0), (0.5, 0.003), (0.25, 0.008), (0.75, 0.008),
-                    (1.0, 0.0), (1.0 / 3.0, 0.014), (2.0 / 3.0, 0.014),
-                ):
+                    (1.0, 0.0), (1.0 / 3.0, 0.016), (2.0 / 3.0, 0.016),
+                ]
+                if blen >= 0.62:
+                    # Half-time feel (< 97 BPM) -> unlock true double-time 1/16th steps!
+                    subs.extend([(0.125, 0.012), (0.375, 0.012), (0.625, 0.012), (0.875, 0.012)])
+                for sub, pen in subs:
                     cands.append((b0 + sub * blen, pen))
+                # Also include next beat's first subdivision in case min_allowed_t requires forward snap
+                if idx + 2 < len(beats):
+                    nb_len = beats[idx + 2] - b1
+                    if 0.20 <= nb_len <= 1.50:
+                        cands.append((b1 + (0.125 if nb_len >= 0.62 else 0.25) * nb_len, 0.010))
     if not cands:
-        step = (60.0 / max(40.0, float(bpm))) / 4.0
+        div = 8.0 if eff_blen >= 0.62 else 4.0
+        step = eff_blen / div
         base = round(t_s / step)
-        for k in (base - 1, base, base + 1):
-            pen = 0.0 if (k % 4 == 0) else (0.003 if (k % 2 == 0) else 0.008)
+        for k in range(base - 2, base + 3):
+            pen = 0.0 if (k % int(div) == 0) else (0.003 if (k % max(1, int(div // 2)) == 0) else 0.009)
             cands.append((k * step, pen))
 
-    best_q = t_s
-    best_score = max_snap_s
+    eff_max = max(max_snap_s, (eff_blen / (8.0 if eff_blen >= 0.62 else 4.0)) * 0.72) if hard_lock else max_snap_s
+    best_q = None
+    best_score = eff_max + 0.020
     for q, pen in cands:
         if min_allowed_t is not None and q < min_allowed_t:
             continue
         d = abs(t_s - q)
-        if d <= max_snap_s and (d + pen) < best_score:
+        if d <= eff_max and (d + pen) < best_score:
             best_score = d + pen
             best_q = q
-    return round(best_q, 4)
+
+    if best_q is None and hard_lock and cands:
+        # Strict grid guarantee: pick closest valid subdivision (forward if min_allowed_t blocks backward)
+        valid = [q for q, _ in cands if (min_allowed_t is None or q >= min_allowed_t)]
+        if valid:
+            best_q = min(valid, key=lambda q: abs(q - t_s))
+
+    return round(best_q if best_q is not None else t_s, 4)
 
 
 def _snap_midi_to_scale(midi_val: float, scale_pcs: np.ndarray, ref_midi=None, lo=46, hi=86) -> int:
@@ -543,16 +570,20 @@ def _extract_vocal_events_v4(sec: dict, feats: dict, beats: list, bpm: float, cf
     ref_midi = None
     for ev in events:
         qt = (
-            snap_to_beat_grid(ev["t"], beats, bpm, max_snap_s=0.026, min_allowed_t=ev["min_t"])
+            snap_to_beat_grid(ev["t"], beats, bpm, max_snap_s=0.068, min_allowed_t=ev["min_t"], hard_lock=True)
             if use_beat_snap
             else round(ev["t"], 4)
         )
         if qt < t0 - 0.020 or qt > t1 - 0.035:
             continue
-        # Double-check snapped position never dropped into pre-voice silence!
+        # Double-check snapped position never dropped into pre-voice silence; if so, snap forward onto next grid step!
         fq = t2f(qt)
-        if float(np.max(rms_bp[max(0, fq - 1) : min(n_frames, fq + 3)])) < onset_gate * 0.72:
-            qt = round(ev["t"], 4)
+        if float(np.max(rms_bp[max(0, fq - 1) : min(n_frames, fq + 3)])) < onset_gate * 0.65:
+            qt = (
+                snap_to_beat_grid(ev["t"], beats, bpm, max_snap_s=0.085, min_allowed_t=ev["t"], hard_lock=True)
+                if use_beat_snap
+                else round(ev["t"], 4)
+            )
 
         cur_gap = fast_gap if is_fast_at(qt) else base_gap
         sm = _snap_midi_to_scale(ev["midi_raw"], scale_pcs, ref_midi=ref_midi)
@@ -634,81 +665,172 @@ def _extract_vocal_events_v4(sec: dict, feats: dict, beats: list, bpm: float, cf
 
 
 def _extract_melody_events_v4(sec: dict, feats: dict, beats: list, bpm: float, cfg: dict):
-    """Guitar Hero / Electronic Synth Lead Melody Extractor with legato hold fusion."""
+    """
+    v8.5 Hybrid Musical Lead Melody + Pure Rhythm / Drum-Bass Extractor:
+    - Extracts exact musical pitch notes (MIDI 36..96: bass, guitar, 8-bit, piano, synth lead) via Spotify Basic Pitch.
+    - When a track has NO vocals and sparse pitched melody (pure rhythm, drums, phonk, EDM drops, beats),
+      fuses crisp percussive/beat peaks from `inst_punch_100` + beat grid accents so EVERY note & drum hit
+      translates into exact, super-playable rhythmic FNF arrows locked 100% to the musical BPM grid!
+    """
     t0, t1 = float(sec["t0"]), float(sec["t1"])
     bp_inst = feats.get("bp_inst") or []
     scale_pcs = feats["scale_pcs"]
+    inst_punch_100 = feats.get("inst_punch_100")
 
     sensitivity = cfg.get("sensitivity", "balanced")
     diff_style = cfg.get("difficultyStyle", "standard")
     use_beat_snap = bool(cfg.get("beatSnap", True))
-    min_gap_s = {"soft": 0.150, "balanced": 0.100, "detailed": 0.078}.get(sensitivity, 0.100)
-    if diff_style == "pro":
-        min_gap_s = min(min_gap_s, 0.085)
-    elif diff_style == "extreme":
-        min_gap_s = min(min_gap_s, 0.070)
+    eff_bpm = float(bpm or 120.0)
+    if eff_bpm < 95.0:
+        eff_bpm *= 2.0
+    step16_s = (60.0 / max(60.0, eff_bpm)) / 4.0
 
-    raw = [n for n in bp_inst if t0 <= n["t0"] < t1 - 0.04 and 50 <= n["midi"] <= 92]
+    min_gap_s = {"soft": max(0.165, step16_s * 1.8), "balanced": max(0.110, step16_s * 0.95), "detailed": max(0.088, step16_s * 0.90)}.get(sensitivity, 0.110)
+    if diff_style == "pro":
+        min_gap_s = max(0.085, step16_s * 0.92)
+    elif diff_style == "extreme":
+        min_gap_s = max(0.075, step16_s * 0.88)
+
+    # 1) Full musical range MIDI 36..96 (captures basslines, guitar riffs, 8-bit chiptune & synth leads!)
+    raw = [n for n in bp_inst if t0 <= n["t0"] < t1 - 0.04 and 36 <= n["midi"] <= 96]
     if not raw:
         raw = [n for n in bp_inst if t0 <= n["t0"] < t1 - 0.04]
-    if not raw:
-        return []
-
-    amps = [n["amp"] for n in raw]
-    amp_pct = {"soft": 58, "balanced": 38, "detailed": 22}.get(sensitivity, 38)
-    if diff_style in ("pro", "extreme"):
-        amp_pct = max(18, amp_pct - 12)
-    amp_thr = max(0.32, float(np.percentile(amps, amp_pct)))
-    filt = [dict(n) for n in raw if n["amp"] >= amp_thr]
-    filt.sort(key=lambda x: x["t0"])
-
-    merged_m = []
-    for n in filt:
-        if merged_m and abs(n["midi"] - merged_m[-1]["midi"]) <= 0 and (n["t0"] - merged_m[-1]["t1"]) <= 0.055:
-            merged_m[-1]["t1"] = max(merged_m[-1]["t1"], n["t1"])
-            merged_m[-1]["amp"] = max(merged_m[-1]["amp"], n["amp"])
-        else:
-            merged_m.append(n)
-
-    clusters = []
-    for n in merged_m:
-        if not clusters or (n["t0"] - clusters[-1][0]["t0"]) > 0.045:
-            clusters.append([n])
-        else:
-            clusters[-1].append(n)
 
     events = []
     ref_midi = None
-    for cl in clusters:
-        best = max(cl, key=lambda x: x["amp"] * 1.4 + (x["midi"] - 50) * 0.015)
-        qt = snap_to_beat_grid(best["t0"], beats, bpm, max_snap_s=0.028) if use_beat_snap else round(best["t0"], 4)
-        if qt < t0 - 0.02 or qt > t1 - 0.035:
-            continue
-        if events and (qt - events[-1]["t"]) < min_gap_s:
-            continue
+    if raw:
+        amps = [n["amp"] for n in raw]
+        amp_pct = {"soft": 56, "balanced": 35, "detailed": 20}.get(sensitivity, 35)
+        if diff_style in ("pro", "extreme"):
+            amp_pct = max(16, amp_pct - 12)
+        amp_thr = max(0.28, float(np.percentile(amps, amp_pct)))
+        filt = [dict(n) for n in raw if n["amp"] >= amp_thr]
+        filt.sort(key=lambda x: x["t0"])
 
-        sm = _snap_midi_to_scale(best["midi"], scale_pcs, ref_midi=ref_midi, lo=50, hi=88)
-        ref_midi = sm
-        has_real_chord = (len(cl) >= 2) and (sum(1 for x in cl if x["amp"] >= amp_thr * 1.15) >= 2)
-        events.append({
-            "t": qt,
-            "midi": sm,
-            "midi_float": float(best["midi"]),
-            "dur": max(0.08, float(best["t1"] - best["t0"])),
-            "amp": float(best["amp"]),
-            "peak_rms": float(best["amp"]),
-            "lyric": "🎹",
-            "is_word_start": True,
-            "intensity": int(sec.get("intensity", 2)),
-            "owner": sec["type"],
-            "sec_id": sec["id"],
-            "has_chord": has_real_chord,
-            "is_fast": False,
-        })
+        merged_m = []
+        for n in filt:
+            if merged_m and abs(n["midi"] - merged_m[-1]["midi"]) <= 0 and (n["t0"] - merged_m[-1]["t1"]) <= 0.055:
+                merged_m[-1]["t1"] = max(merged_m[-1]["t1"], n["t1"])
+                merged_m[-1]["amp"] = max(merged_m[-1]["amp"], n["amp"])
+            else:
+                merged_m.append(n)
+
+        clusters = []
+        for n in merged_m:
+            if not clusters or (n["t0"] - clusters[-1][0]["t0"]) > 0.045:
+                clusters.append([n])
+            else:
+                clusters[-1].append(n)
+
+        for cl in clusters:
+            # Prefer strong melodic lead note over muddy low harmonics when polyphonic
+            best = max(cl, key=lambda x: x["amp"] * 1.45 + (x["midi"] - 48) * 0.018)
+            qt = snap_to_beat_grid(best["t0"], beats, bpm, max_snap_s=0.068, hard_lock=True) if use_beat_snap else round(best["t0"], 4)
+            if qt < t0 - 0.02 or qt > t1 - 0.035:
+                continue
+            if events and (qt - events[-1]["t"]) < min_gap_s:
+                continue
+
+            sm = _snap_midi_to_scale(best["midi"], scale_pcs, ref_midi=ref_midi, lo=48, hi=88)
+            ref_midi = sm
+            has_real_chord = (len(cl) >= 2) and (sum(1 for x in cl if x["amp"] >= amp_thr * 1.18) >= 2)
+            events.append({
+                "t": qt,
+                "midi": sm,
+                "midi_float": float(best["midi"]),
+                "dur": max(0.08, float(best["t1"] - best["t0"])),
+                "amp": float(best["amp"]),
+                "peak_rms": float(best["amp"]),
+                "lyric": "",
+                "is_word_start": True,
+                "intensity": int(sec.get("intensity", 2)),
+                "owner": sec["type"],
+                "sec_id": sec["id"],
+                "has_chord": has_real_chord,
+                "is_fast": False,
+            })
+
+    # 2) Pure-Rhythm / Drum-Beat Fusion: fill energetic rhythmic spans with zero/sparse pitched melody
+    #    using exact drum/bass punch peaks (`inst_punch_100`) quantized strictly to the musical BPM grid!
+    if inst_punch_100 is not None and len(inst_punch_100) >= 50:
+        f0 = max(0, int(round(t0 * 100.0)))
+        f1 = min(len(inst_punch_100), int(round(t1 * 100.0)))
+        seg_p = np.asarray(inst_punch_100[f0:f1], dtype=np.float32)
+        if len(seg_p) >= 20 and float(np.max(seg_p)) > 0.05:
+            beat_s = 60.0 / max(50.0, float(bpm or 120.0))
+            span_dur = max(0.5, t1 - t0)
+            mel_rate = len(events) / span_dur
+            # Find gaps >= 1.15 * beat_s (or entire section if pure percussion/rhythm with < 1.2 notes/s)
+            fill_windows = []
+            if mel_rate < 1.25:
+                fill_windows = [(t0, t1)]
+            else:
+                pts = [t0] + [e["t"] for e in events] + [t1]
+                for a, b in zip(pts[:-1], pts[1:]):
+                    if (b - a) >= max(0.85, 1.35 * beat_s):
+                        fill_windows.append((a + 0.12, b - 0.12))
+
+            p_med = float(np.percentile(seg_p, 60))
+            p_p88 = float(np.percentile(seg_p, 88))
+            prom = max(0.08, (p_p88 - p_med) * (0.42 if diff_style == "standard" else 0.30))
+            dist_frames = max(8, int(round(min_gap_s * 100.0)))
+            peaks_idx, _ = find_peaks(seg_p, height=max(0.14, p_med + prom * 0.5), prominence=prom, distance=dist_frames)
+
+            # Also pull rhythmic beat grid ticks if drum peaks are subtle
+            cand_rhythm = []
+            for pk in peaks_idx:
+                rt = (f0 + int(pk)) / 100.0
+                val = float(seg_p[pk])
+                cand_rhythm.append((rt, val))
+
+            # Fallback to strong beat ticks if section is energetic steady groove with smooth synths
+            if not cand_rhythm and mel_rate < 0.6 and beats:
+                sec_beats = [b for b in beats if t0 + 0.05 <= b <= t1 - 0.08]
+                for bi, bt in enumerate(sec_beats):
+                    cand_rhythm.append((bt, 0.72 if (bi % 2 == 0) else 0.56))
+                    if diff_style in ("pro", "extreme") and bi + 1 < len(sec_beats):
+                        cand_rhythm.append(((bt + sec_beats[bi + 1]) * 0.5, 0.48))
+
+            # Assign musical rhythm contour (kick=low 54, snare=mid 62, hi/accent=high 70)
+            r_notes = []
+            r_step = 0
+            for rt, val in sorted(cand_rhythm, key=lambda x: x[0]):
+                if not any(wa <= rt <= wb for wa, wb in fill_windows):
+                    continue
+                qt = snap_to_beat_grid(rt, beats, bpm, max_snap_s=0.075, hard_lock=True) if use_beat_snap else round(rt, 4)
+                if qt < t0 - 0.01 or qt > t1 - 0.04:
+                    continue
+                if any(abs(qt - e["t"]) < min_gap_s for e in events) or any(abs(qt - e["t"]) < min_gap_s for e in r_notes):
+                    continue
+                # Rhythmic phrase pitch contour: strong downbeat/punch -> anchor pitch, offbeats step melodically
+                r_midi = [55, 60, 64, 67, 62, 69, 64, 58][r_step % 8]
+                if val >= p_p88 * 1.05:
+                    r_midi = 69 if (r_step % 2 == 1) else 55
+                sm = _snap_midi_to_scale(r_midi, scale_pcs, ref_midi=ref_midi, lo=48, hi=84)
+                ref_midi = sm
+                r_step += 1
+                r_notes.append({
+                    "t": qt,
+                    "midi": sm,
+                    "midi_float": float(sm),
+                    "dur": 0.10,
+                    "amp": float(np.clip(val, 0.35, 1.0)),
+                    "peak_rms": float(np.clip(val, 0.35, 1.0)),
+                    "lyric": "",
+                    "is_word_start": True,
+                    "intensity": int(sec.get("intensity", 2)),
+                    "owner": sec["type"],
+                    "sec_id": sec["id"],
+                    "has_chord": bool(diff_style in ("pro", "extreme") and val >= p_p88 * 1.12 and (r_step % 4 == 1)),
+                    "is_fast": False,
+                })
+            if r_notes:
+                events.extend(r_notes)
+                events.sort(key=lambda x: x["t"])
 
     for i, n in enumerate(events):
         nxt_t = events[i + 1]["t"] if i + 1 < len(events) else t1
-        n["dur"] = min(n["dur"], max(0.08, min(2.8, nxt_t - n["t"] - 0.045)))
+        n["dur"] = min(n["dur"], max(0.08, min(2.8, nxt_t - n["t"] - 0.055)))
 
     return events
 
@@ -1603,18 +1725,30 @@ def _apply_bar_motif_memory(active_secs: list, by_sec: dict, bpm: float, is_hard
         by_sec[sid] = updated
 
 
-def _polish_human_ergonomics(clean: list, diff: str) -> list:
+def _polish_human_ergonomics(clean: list, diff: str, bpm: float = 120.0) -> list:
     """
-    v8 Human Ergonomics Post-Pass:
+    v8.5 Human Ergonomics & Musical Flow Post-Pass:
     1) Deduplicates accidental same-lane micro-overlaps (<38ms).
-    2) Trims sustain holds cleanly >=68ms before the next note on the same lane & drops micro-holds (<155ms).
-    3) Eliminates accidental same-lane single-note jacks (<115ms on Easy/Normal/Hard, <95ms on Erect)
-       by shifting to the opposite-hand complementary lane (0<->2, 1<->3) for fluid 4K hand flow.
+    2) Removes unplayable micro-gaps (<74ms on Nightmare, <82ms on Erect, <92ms on Hard) between consecutive single notes.
+    3) Breaks robotic 2-lane spam trills (>=5 consecutive notes bouncing strictly A-B-A-B-A outside fast bursts)
+       into smooth 4-lane musical phrasing!
+    4) Breaks accidental rapid same-lane single-note jacks by shifting to opposite-hand lane (0<->2, 1<->3).
+    5) Trims sustain holds cleanly >=68ms before the next note on the same lane & removes ugly micro-holds (<155ms).
     """
     if not clean:
         return clean
 
-    # Group by side (BF 0..3 vs Opp 4..7) to enforce crisp ergonomic hand flow independently
+    eff_bpm = float(bpm or 120.0)
+    if eff_bpm < 95.0:
+        eff_bpm *= 2.0
+    step16_ms = (60000.0 / max(60.0, eff_bpm)) / 4.0
+    min_step_ms = (
+        max(115.0, step16_ms * 1.25) if diff == "easy" else
+        max(98.0, step16_ms * 1.05) if diff == "normal" else
+        max(86.0, step16_ms * 0.88) if diff == "hard" else
+        max(78.0, step16_ms * 0.82) if diff == "erect" else
+        max(70.0, step16_ms * 0.78)
+    )
     min_jack_ms = 125.0 if diff in ("easy", "normal") else (112.0 if diff == "hard" else (92.0 if diff == "erect" else 74.0))
     polished = []
     for side_off in (0, 4):
@@ -1622,14 +1756,29 @@ def _polish_human_ergonomics(clean: list, diff: str) -> list:
             [dict(n) for n in clean if (0 <= n["d"] < 4 if side_off == 0 else n["d"] >= 4)],
             key=lambda x: (x["t"], x["d"]),
         )
-        # 1) Deduplicate micro-collisions on exact same lane (<38ms)
+        # 1) Deduplicate micro-collisions on exact same lane (<38ms) AND drop unplayable single-note micro-gaps
+        t_counts_raw = {}
+        for n in side:
+            t_counts_raw[n["t"]] = t_counts_raw.get(n["t"], 0) + 1
+
         dedup = []
         last_d_t = {}
+        last_any_t = -9999.0
         for n in side:
             d = n["d"]
             if d in last_d_t and (n["t"] - last_d_t[d]) < 38.0:
                 continue
+            # Drop unplayable micro-gap single note (like 56.7ms spam!) while preserving real simultaneous chords (dt==0)
+            if (
+                dedup
+                and n["t"] > last_any_t + 1.0
+                and (n["t"] - last_any_t) < min_step_ms
+                and t_counts_raw.get(n["t"], 1) == 1
+                and "l" not in n
+            ):
+                continue
             last_d_t[d] = n["t"]
+            last_any_t = n["t"]
             dedup.append(n)
 
         # 2) Break accidental single-note rapid jacks while keeping chords intact
@@ -1647,16 +1796,38 @@ def _polish_human_ergonomics(clean: list, diff: str) -> list:
                 and (n["t"] - prev_n["t"]) < min_jack_ms
             ):
                 base_l = n["d"] - side_off
-                alt_l = (base_l + 2) % 4  # opposite-hand complementary lane (0<->2, 1<->3)
+                alt_l = (base_l + 2) % 4
                 n["d"] = side_off + alt_l
             prev_n = n
 
-        # 3) Sustain hold tail clearance (>=68ms before next note on same lane) & remove micro-holds (<155ms)
+        # 3) Anti-Robotic 2-Lane Trill Breaker: if >=5 consecutive single notes bounce ONLY between 2 lanes (A-B-A-B-A)
+        #    at moderate pace (dt >= 98ms), bend the 5th+ note smoothly into the unused 2 lanes (musical 4-lane flow!)
+        trill_streak = 0
+        for i in range(2, len(dedup)):
+            if t_counts.get(dedup[i]["t"], 1) != 1 or t_counts.get(dedup[i - 1]["t"], 1) != 1:
+                trill_streak = 0
+                continue
+            dt_i = dedup[i]["t"] - dedup[i - 1]["t"]
+            l0 = dedup[i - 2]["d"] - side_off
+            l1 = dedup[i - 1]["d"] - side_off
+            l2 = dedup[i]["d"] - side_off
+            if l0 == l2 and l0 != l1 and dt_i >= 98.0:
+                trill_streak += 1
+                if trill_streak >= 3:  # 5th consecutive A-B-A-B-A hit!
+                    unused = [u for u in (0, 1, 2, 3) if u not in (l0, l1)]
+                    # Pick unused lane on opposite hand of previous note (l1) for crisp ergonomic crossover
+                    pref = [u for u in unused if (u < 2) != (l1 < 2)]
+                    new_l = pref[0] if pref else unused[0]
+                    dedup[i]["d"] = side_off + new_l
+                    trill_streak = 0
+            else:
+                trill_streak = 0
+
+        # 4) Sustain hold tail clearance (>=68ms before next note on same lane) & remove micro-holds (<155ms)
         for i, n in enumerate(dedup):
             if "l" not in n:
                 continue
             hl = float(n["l"])
-            # Find next note on same lane
             for j in range(i + 1, len(dedup)):
                 if dedup[j]["d"] == n["d"]:
                     max_hl = (dedup[j]["t"] - n["t"]) - 68.0
@@ -1928,7 +2099,7 @@ def generate_chart(feats: dict, sections: list, bpm: float, settings: dict = Non
                     clean.append(n)
                     last_t_per_d[d_col] = t_cur
                     kept_here += 1
-        return _polish_human_ergonomics(clean, diff)
+        return _polish_human_ergonomics(clean, diff, bpm=bpm)
 
     notes_easy = build_diff("easy")
     notes_normal = build_diff("normal")

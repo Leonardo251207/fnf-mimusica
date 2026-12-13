@@ -95,17 +95,19 @@ def compute_electronic_profile(inst_m: np.ndarray, voc_active: np.ndarray, beats
     e_hi = float(np.sqrt(np.mean(sosfiltfilt(sos_hi, inst_m) ** 2)))
     elec_spec = float(np.clip((e_sub / e_tot) * 0.95 + (e_hi / e_tot) * 1.15, 0.0, 1.0))
 
-    # 3. Lead instrumental melody density (MIDI 52..90)
-    lead_notes = [n for n in (bp_inst or []) if 52 <= n["midi"] <= 90 and n.get("amp", 0.0) >= 0.36]
+    # 3. Lead & Bass instrumental musical note density (MIDI 36..96 — covers bass, 8-bit, guitar, piano & synth!)
+    lead_notes = [n for n in (bp_inst or []) if 36 <= n["midi"] <= 96 and n.get("amp", 0.0) >= 0.30]
     melody_density = len(lead_notes) / max(1.0, float(dur_s))
     mel_score = float(np.clip(melody_density / 2.2, 0.0, 1.0))
 
     electronic_score = round(0.42 * tempo_steadiness + 0.33 * elec_spec + 0.25 * mel_score, 3)
 
-    # Electronic / sparse-vocal track -> follow LEAD MELODIES instead of sparse vocals!
+    # Pure-Instrumental (no vocals, even pure drums/phonk/rhythm!) OR Electronic sparse-vocal track -> MELODY + RHYTHM mode!
+    is_pure_instrumental = (voc_coverage < 0.14)
     is_electronic_sparse = (
-        (voc_coverage < 0.24 and len(lead_notes) >= 40)
-        or (voc_coverage < 0.46 and electronic_score >= 0.52 and melody_density >= 1.05)
+        is_pure_instrumental
+        or (voc_coverage < 0.28 and len(lead_notes) >= 24)
+        or (voc_coverage < 0.46 and electronic_score >= 0.50 and melody_density >= 0.95)
     )
 
     return {
@@ -113,6 +115,7 @@ def compute_electronic_profile(inst_m: np.ndarray, voc_active: np.ndarray, beats
         "vocCoverage": round(voc_coverage, 3),
         "melodyDensity": round(melody_density, 2),
         "tempoSteadiness": round(tempo_steadiness, 3),
+        "isPureInstrumental": bool(is_pure_instrumental),
         "isElectronicSparse": bool(is_electronic_sparse),
     }
 
@@ -1782,14 +1785,13 @@ def analyze_structure_v35(
             b_rel = float(np.mean(i_bass_rms[ka:kb])) / (b_p85 + 1e-5)
             m_dens = float(np.sum(mel_inst_count[ka:kb])) / max(0.5, b - a)
 
-            # Silent / speech-only intro or outro (instrumental energy is virtually silent!)
-            if e_rel < 0.24 or (e_rel < 0.32 and m_dens < 0.65):
+            # Silent intro/outro fade-out only when instrumental energy is genuinely near zero!
+            if e_rel < 0.18 and b_rel < 0.22 and m_dens < 0.35:
                 mel_blocks.append({"t0": a, "t1": b, "type": "silence", "intensity": 0})
-            elif m_dens < 0.80 and (e_rel >= 0.40 or b_rel >= 0.48):
-                # Pure percussive / bass electronic drop without lead melody -> DISCO LIGHTS!
-                mel_blocks.append({"t0": a, "t1": b, "type": "disco", "intensity": 3})
             else:
-                inten = 3 if e_rel >= 0.85 else (2 if e_rel >= 0.58 else 1)
+                # v8.5 Pure Rhythm / Instrumental Mode: NEVER drop energetic rhythm/drum/bass sections into 0-arrow disco!
+                # Every active musical or percussive bar becomes a playable Rival <-> BF <-> Duet battle phrase!
+                inten = 3 if (e_rel >= 0.80 or b_rel >= 0.80) else (2 if e_rel >= 0.48 else 1)
                 if inten == 3 and (turn_i % 4 == 3) and voice_mode != "solo":
                     tp = "duet"
                 else:
