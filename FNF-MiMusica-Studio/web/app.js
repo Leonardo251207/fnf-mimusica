@@ -89,12 +89,13 @@
 
   const $ = (id) => document.getElementById(id);
 
-  function showToast(msg, isError = false) {
+  function showToast(msg, isError = false, durationMs = null) {
     const el = $("toast");
     el.textContent = msg;
     el.className = "toast" + (isError ? " error" : "");
     clearTimeout(showToast._t);
-    showToast._t = setTimeout(() => el.classList.add("hidden"), 4200);
+    const ms = durationMs || (isError && String(msg || "").length > 110 ? 9500 : 4200);
+    showToast._t = setTimeout(() => el.classList.add("hidden"), ms);
   }
 
   function fmtTime(sec) {
@@ -2336,8 +2337,10 @@
         }
         if (job.status === "error") {
           state.activeJobId = null;
-          showToast(`Error: ${job.error}`, true);
-          setTimeout(() => $("jobBanner").classList.add("hidden"), 5000);
+          $("jobStage").textContent = `⚠ ${job.error || "No se pudo completar el proceso"}`;
+          $("jobPct").textContent = "Aviso";
+          showToast(job.error || "Error al procesar la canción", true, 10500);
+          setTimeout(() => $("jobBanner").classList.add("hidden"), 10500);
           return;
         }
       } catch (_) {}

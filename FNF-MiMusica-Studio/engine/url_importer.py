@@ -10,20 +10,46 @@ import subprocess
 import tempfile
 from urllib.parse import urlparse
 
-from .config import MI_MUSICA_DIR, MOD_DIR, PROJECTS_DIR, STUDIO_DIR, clean_fnf_display_title
+from .config import MI_MUSICA_DIR, MOD_DIR, PROJECTS_DIR, STUDIO_DIR, IS_CLOUD_MODE, clean_fnf_display_title
 
 MAX_DURATION_SEC = 15 * 60  # 15 minutes guard so Demucs never stalls on multi-hour streams
 _ANSI_RE = re.compile(r"\x1b\[[0-9;]*m")
 
 
-def _clean_ytdlp_error(exc: Exception) -> str:
+def _clean_ytdlp_error(exc: Exception, context: str = "audio") -> str:
     msg = _ANSI_RE.sub("", str(exc or "")).strip()
     low = msg.lower()
-    if "sign in to confirm you" in low or "not a bot" in low or "cookies-from-browser" in low:
+    is_bot_block = any(
+        tok in low
+        for tok in (
+            "sign in to confirm",
+            "not a bot",
+            "cookies-from-browser",
+            "confirm your age",
+            "login required",
+            "authentication",
+            "use --cookies",
+            "http error 403",
+        )
+    )
+    if is_bot_block:
+        if context == "video":
+            return (
+                "YouTube bloqueó este video por filtro anti-bot porque no detectó una cuenta iniciada. "
+                "💡 Solución: inicia sesión en YouTube en tu navegador y vuelve a intentar, o usa el botón "
+                "'Subir MP4 local' justo debajo (100% directo y sin bloqueos)."
+            )
+        if IS_CLOUD_MODE:
+            return (
+                "YouTube activó su filtro anti-bot porque el navegador del servidor no tiene una cuenta de YouTube iniciada. "
+                "💡 No te preocupes — solución rápida: descarga el MP3 en tu celular y súbelo con 'Subir audio local', "
+                "o prueba con otro enlace de YouTube de la misma canción."
+            )
         return (
-            "YouTube pidió iniciar sesión para verificar que no eres un bot en esta descarga directa. "
-            "Usa el botón 'Subir MP4 local' justo debajo (100% directo), o coloca tu archivo oficial "
-            "cookies.txt en FNF-MiMusica-Studio/cookies.txt para autenticarte con tu cuenta."
+            "YouTube bloqueó la descarga por filtro anti-bot porque necesitas tener una cuenta iniciada en tu navegador. "
+            "💡 Solución rápida: inicia sesión con tu cuenta de Google/YouTube en Chrome, Edge o Firefox y vuelve a intentarlo, "
+            "o sube la canción en MP3/WAV desde 'Subir audio local' (100% directo). "
+            "(También puedes guardar tu cookies.txt oficial en FNF-MiMusica-Studio/cookies.txt)."
         )
     return msg
 
@@ -183,7 +209,7 @@ def probe_media_url(url: str) -> dict:
         if oembed:
             return oembed
         if last_exc is not None:
-            raise RuntimeError(f"No se pudo leer el enlace: {_clean_ytdlp_error(last_exc)}") from last_exc
+            raise RuntimeError(f"No se pudo leer el enlace: {_clean_ytdlp_error(last_exc, context='audio')}") from last_exc
         raise RuntimeError("No se encontró audio en ese enlace.")
     if info.get("is_live"):
         raise ValueError("No se pueden importar transmisiones en vivo (Live). Usa un video o canción normal.")
@@ -268,7 +294,7 @@ def download_audio_from_url(url: str, preferred_title: str = None, progress_cb=N
         with yt_dlp.YoutubeDL(opts) as ydl:
             ydl.download([clean_url])
     except Exception as exc:
-        raise RuntimeError(f"Error descargando el audio: {_clean_ytdlp_error(exc)}") from exc
+        raise RuntimeError(f"Error descargando el audio: {_clean_ytdlp_error(exc, context='audio')}") from exc
 
     if not os.path.isfile(out_mp3):
         # Fallback: look for any audio file created with base_name
@@ -371,7 +397,7 @@ def download_video_for_tvhead(
             with yt_dlp.YoutubeDL(opts) as ydl:
                 ydl.download([clean_url])
         except Exception as exc:
-            raise RuntimeError(_clean_ytdlp_error(exc)) from exc
+            raise RuntimeError(_clean_ytdlp_error(exc, context="video")) from exc
         downloaded = None
         for fn in os.listdir(tmp_dir):
             fp = os.path.join(tmp_dir, fn)
