@@ -35,6 +35,7 @@
 
   const state = {
     stages: [],
+    characters: { players: [], opponents: [], girlfriends: [] },
     miMusica: [],
     modSongs: [],
     playlists: [],
@@ -1558,6 +1559,7 @@
     const data = await res.json();
     if (!data.ok) return;
     state.stages = data.stages || [];
+    state.characters = data.characters || { players: [], opponents: [], girlfriends: [] };
     state.miMusica = data.miMusica || [];
     state.modSongs = data.modSongs || [];
     state.playlists = data.playlists || [];
@@ -1594,6 +1596,12 @@
 
     populateStagesSelect($("selStage"));
     populateStagesSelect($("modSelStage"));
+    populateCharSelect($("selPlayerChar"), state.characters.players, "bf");
+    populateCharSelect($("modSelPlayerChar"), state.characters.players, "bf");
+    populateCharSelect($("selOpponentChar"), state.characters.opponents, "dad");
+    populateCharSelect($("modSelOpponentChar"), state.characters.opponents, "dad");
+    populateCharSelect($("selGfChar"), state.characters.girlfriends, "gf");
+    populateCharSelect($("modSelGfChar"), state.characters.girlfriends, "gf");
     renderMiMusica();
     renderModSongs();
     if (window.PlaylistsUI && window.PlaylistsUI.onDataUpdated) {
@@ -1606,6 +1614,7 @@
   }
 
   function populateStagesSelect(sel) {
+    if (!sel) return;
     const prev = sel.value;
     sel.innerHTML = "";
     for (const st of state.stages) {
@@ -1615,6 +1624,24 @@
       sel.appendChild(opt);
     }
     if (prev) sel.value = prev;
+  }
+
+  function populateCharSelect(sel, list, fallbackId) {
+    if (!sel) return;
+    const prev = sel.value;
+    const items = (list && list.length) ? list : [{ id: fallbackId, label: fallbackId }];
+    sel.innerHTML = "";
+    for (const ch of items) {
+      const opt = document.createElement("option");
+      opt.value = ch.id;
+      opt.textContent = ch.label;
+      sel.appendChild(opt);
+    }
+    if (prev && items.some((c) => c.id === prev)) {
+      sel.value = prev;
+    } else if (fallbackId) {
+      sel.value = fallbackId;
+    }
   }
 
   function renderMiMusica() {
@@ -1825,6 +1852,9 @@
     $("inpBpm").value = p.bpm || 120;
     $("selChartSource").value = cfg.chartSource || "auto";
     $("selStage").value = cfg.stage || "mainStageErect";
+    if ($("selPlayerChar")) $("selPlayerChar").value = cfg.playerChar || "bf";
+    if ($("selOpponentChar")) $("selOpponentChar").value = cfg.opponentChar || "dad";
+    if ($("selGfChar")) $("selGfChar").value = cfg.gfChar || "gf";
     $("selSensitivity").value = cfg.sensitivity || "balanced";
     $("selVoiceMode").value = cfg.voiceMode || "auto";
 
@@ -1997,6 +2027,9 @@
       sections: p.sections,
       settings: {
         stage: $("selStage").value,
+        playerChar: $("selPlayerChar") ? $("selPlayerChar").value : "bf",
+        opponentChar: $("selOpponentChar") ? $("selOpponentChar").value : "dad",
+        gfChar: $("selGfChar") ? $("selGfChar").value : "gf",
         chartSource: $("selChartSource").value,
         sensitivity: $("selSensitivity").value,
         voiceMode: $("selVoiceMode").value,
@@ -2095,7 +2128,13 @@
   // =========================================================================
   // IMPORT & UPLOAD (LOCAL FILE OR YOUTUBE / MEDIA URL)
   // =========================================================================
+  function closeMobileDrawerGlobal() {
+    if ($("appSidebar")) $("appSidebar").classList.remove("mobile-open");
+    if ($("sidebarBackdrop")) $("sidebarBackdrop").classList.add("hidden");
+  }
+
   function openImportModal(filename) {
+    closeMobileDrawerGlobal();
     state.pendingImportMode = "file";
     state.pendingImportFile = filename;
     $("modalImportTitle").textContent = "Importar canción local";
@@ -2105,11 +2144,12 @@
     $("modTvRow").classList.add("hidden");
     $("modInpTitle").value = filename.replace(/\.[^.]+$/, "");
     $("modInpArtist").value = "Mi Música";
-    $("btnConfirmImport").textContent = "Procesar con IA v8.5";
+    $("btnConfirmImport").textContent = "Procesar con IA v8.6";
     $("importModal").classList.remove("hidden");
   }
 
   function openUrlImportModal(initialUrl = "") {
+    closeMobileDrawerGlobal();
     state.pendingImportMode = "url";
     state.pendingImportFile = null;
     $("modalImportTitle").textContent = "Importar desde YouTube / URL";
@@ -2121,7 +2161,7 @@
     $("modInpUrl").value = (initialUrl || "").trim();
     $("modInpTitle").value = "";
     $("modInpArtist").value = "";
-    $("btnConfirmImport").textContent = "Descargar e integrar con IA v8.5";
+    $("btnConfirmImport").textContent = "Descargar e integrar con IA v8.6";
     $("importModal").classList.remove("hidden");
     if ($("modInpUrl").value) {
       probeUrlInModal($("modInpUrl").value);
@@ -2210,10 +2250,14 @@
   }
 
   async function confirmImport() {
+    closeMobileDrawerGlobal();
     const commonSettings = {
       chartSource: $("modSelSource").value,
       voiceMode: $("modSelVoice").value,
       stage: $("modSelStage").value,
+      playerChar: $("modSelPlayerChar") ? $("modSelPlayerChar").value : "bf",
+      opponentChar: $("modSelOpponentChar") ? $("modSelOpponentChar").value : "dad",
+      gfChar: $("modSelGfChar") ? $("modSelGfChar").value : "gf",
       discoLights: $("modChkDisco").checked,
     };
 
@@ -2223,6 +2267,7 @@
         if (!url) { showToast("Pega una URL de YouTube válida primero.", true); return; }
         $("importModal").classList.add("hidden");
         $("inpUrlQuick").value = "";
+        window.scrollTo({ top: 0, behavior: "smooth" });
         const res = await fetch("/api/jobs/process-url", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -2243,6 +2288,7 @@
 
       if (!state.pendingImportFile) return;
       $("importModal").classList.add("hidden");
+      window.scrollTo({ top: 0, behavior: "smooth" });
       const res = await fetch("/api/jobs/process", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -2278,7 +2324,13 @@
           state.activeJobId = null;
           setTimeout(() => $("jobBanner").classList.add("hidden"), 2500);
           await refreshStatus();
-          showToast("✅ ¡Listo con IA v5 (Easy → Nightmare)! Pulsa F5 en FNF.");
+          const tot = (state.modSongs || []).length;
+          const isMob = Boolean(state.runtime && state.runtime.isCloud) || window.innerWidth <= 920;
+          showToast(
+            isMob
+              ? `✅ ¡Canción lista! (${tot} en tu mod). Toca "＋ Canción" para sumar más o "Android ZIP" para descargar.`
+              : `✅ ¡Listo con IA v8.6 (${tot} canciones en tu mod)! Pulsa F5 en FNF.`
+          );
           if (job.songId) openProject(job.songId);
           return;
         }
@@ -2686,12 +2738,18 @@
 
     // Android ZIP Export Modal
     const openAndroidModal = () => {
-      const hasSongs = (state.modSongs && state.modSongs.length > 0);
-      if ($("btnDownloadAndroidAll")) $("btnDownloadAndroidAll").disabled = !hasSongs;
+      const cnt = (state.modSongs && state.modSongs.length) || 0;
+      const hasSongs = cnt > 0;
+      if ($("btnDownloadAndroidAll")) {
+        $("btnDownloadAndroidAll").disabled = !hasSongs;
+        $("btnDownloadAndroidAll").textContent = hasSongs
+          ? `Descargar Pack Completo (${cnt} ${cnt === 1 ? "canción" : "canciones"} · .zip)`
+          : "Descargar Pack Android (.zip)";
+      }
       if ($("btnDownloadAndroidCur")) {
         $("btnDownloadAndroidCur").disabled = !state.project;
         $("btnDownloadAndroidCur").textContent = state.project
-          ? `Solo "${(state.project.title || state.project.id).slice(0, 18)}"`
+          ? `Solo "${(state.project.title || state.project.id).slice(0, 18)}" (apilable)`
           : "Solo canción actual";
       }
       if ($("androidExportModal")) $("androidExportModal").classList.remove("hidden");

@@ -1401,6 +1401,9 @@ def export_mod_package(
         cfg.update(settings)
 
     stage_id = cfg.get("stage", "mainStageErect")
+    player_char = str(cfg.get("playerChar") or "bf").strip() or "bf"
+    opp_char = str(cfg.get("opponentChar") or "dad").strip() or "dad"
+    gf_char = str(cfg.get("gfChar") or "gf").strip() or "gf"
     song_data_dir = os.path.join(MOD_DIR, "data", "songs", song_id)
     out_song_dir = os.path.join(MOD_DIR, "songs", song_id)
     scripts_dir = os.path.join(MOD_DIR, "scripts", "songs")
@@ -1484,9 +1487,9 @@ def export_mod_package(
             "songVariations": ["erect"] if has_erect else [],
             "difficulties": ["easy", "normal", "hard"],
             "characters": {
-                "player": "bf",
-                "girlfriend": "gf",
-                "opponent": "dad",
+                "player": player_char,
+                "girlfriend": gf_char,
+                "opponent": opp_char,
                 "instrumental": "",
                 "altInstrumentals": [],
                 "opponentVocals": ["dad"],
@@ -1533,9 +1536,9 @@ def export_mod_package(
             "playData": {
                 "difficulties": ["erect", "nightmare"],
                 "characters": {
-                    "player": "bf",
-                    "girlfriend": "gf",
-                    "opponent": "dad",
+                    "player": player_char,
+                    "girlfriend": gf_char,
+                    "opponent": opp_char,
                     "instrumental": "",
                     "altInstrumentals": [],
                     "opponentVocals": ["dad"],

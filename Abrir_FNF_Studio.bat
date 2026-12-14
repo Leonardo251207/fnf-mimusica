@@ -1,7 +1,7 @@
 @echo off
 setlocal EnableExtensions
 chcp 65001 >nul 2>nul
-title FNF MiMusica Studio v8.2
+title FNF MiMusica Studio v8.3
 cd /d "%~dp0"
 
 set "ROOT_DIR=%~dp0"
@@ -14,8 +14,8 @@ if not errorlevel 1 goto :ERR_IN_ZIP
 
 if not exist "%STUDIO_DIR%\app.py" goto :ERR_NO_STUDIO
 
-REM Asegurar que FFmpeg instalado por WinGet o local este disponible en PATH
-set "PATH=%LOCALAPPDATA%\Microsoft\WinGet\Links;%USERPROFILE%\.local\bin;%USERPROFILE%\.cargo\bin;%PATH%"
+REM Asegurar que FFmpeg portable (bin/), WinGet o local este disponible en PATH
+set "PATH=%STUDIO_DIR%\bin;%LOCALAPPDATA%\Microsoft\WinGet\Links;%USERPROFILE%\.local\bin;%USERPROFILE%\.cargo\bin;%PATH%"
 
 REM 2. Primera vez: lanzar instalador automatico si falta .venv
 if not exist "%STUDIO_DIR%\.venv\Scripts\python.exe" goto :FIRST_INSTALL
@@ -31,7 +31,7 @@ goto :START_STUDIO
 :START_STUDIO
 cd /d "%STUDIO_DIR%"
 echo ============================================================
-echo   Iniciando FNF MiMusica Studio v8.2...
+echo   Iniciando FNF MiMusica Studio v8.3...
 echo   Se abrira en tu navegador: http://127.0.0.1:8765
 echo   Manten esta ventana abierta mientras usas el Studio.
 echo ============================================================

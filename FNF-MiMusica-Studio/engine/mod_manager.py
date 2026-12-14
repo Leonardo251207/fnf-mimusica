@@ -292,7 +292,12 @@ def load_or_import_project(song_id: str):
     sections = _infer_sections_from_chart(chart_json, dur_s)
 
     settings = dict(DEFAULT_SETTINGS)
-    settings["stage"] = meta_json.get("playData", {}).get("stage", "mainStageErect")
+    play_data = meta_json.get("playData", {}) or {}
+    chars_m = play_data.get("characters", {}) or {}
+    settings["stage"] = play_data.get("stage", "mainStageErect")
+    settings["playerChar"] = str(chars_m.get("player") or "bf")
+    settings["opponentChar"] = str(chars_m.get("opponent") or "dad")
+    settings["gfChar"] = str(chars_m.get("girlfriend") or "gf")
     settings["scrollSpeed"] = chart_json.get("scrollSpeed", DEFAULT_SETTINGS["scrollSpeed"])
 
     proj = {

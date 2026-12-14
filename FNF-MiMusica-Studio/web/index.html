@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-  <title>FNF MiMusica Studio v8.2 — Auto-Charter IA v8.5, Psych Engine, Android & Playlists</title>
+  <title>FNF MiMusica Studio v8.3 — Auto-Charter IA v8.6, Personajes, Psych Engine, Android & Playlists</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
@@ -22,7 +22,7 @@
         <div class="brand-text">
           <div class="brand-title-row">
             <h1>MiMusica Studio</h1>
-            <span class="ver-badge">v8.2</span>
+            <span class="ver-badge">v8.3</span>
           </div>
           <p>FNF 0.8.6–0.8.9+ · Psych · Android</p>
         </div>
@@ -32,7 +32,7 @@
       <!-- COMPACT IMPORT CONTROLS -->
       <div class="import-box">
         <div id="dropZone" class="dropzone" title="Arrastra un MP3, WAV, OGG, FLAC o M4A o haz clic para subir">
-          <input id="fileInput" type="file" accept=".mp3,.wav,.ogg,.flac,.m4a,.aac,.opus" hidden />
+          <input id="fileInput" type="file" accept="audio/*,.mp3,.wav,.ogg,.flac,.m4a,.aac,.opus" hidden />
           <span class="drop-plus">＋</span>
           <div class="drop-copy">
             <strong>Subir audio local</strong>
@@ -353,6 +353,22 @@
                 <select id="selStage"></select>
                 <p class="field-help">Define el fondo y la iluminación de la batalla en FNF (Main Stage Erect soporta luces disco completas).</p>
               </div>
+
+              <div class="field-3col-dir">
+                <div class="field-row">
+                  <label>Jugador (Tú)</label>
+                  <select id="selPlayerChar"></select>
+                </div>
+                <div class="field-row">
+                  <label>Rival</label>
+                  <select id="selOpponentChar"></select>
+                </div>
+                <div class="field-row">
+                  <label>Bocinas (GF)</label>
+                  <select id="selGfChar"></select>
+                </div>
+              </div>
+              <p class="field-help" style="margin-top:-6px">Elige cualquier personaje oficial de FNF (BF, Pico, Darnell, Tankman, Skid &amp; Pump, Mommy Mearest, Senpai, Nene, etc.). Pulsa <em>Guardar en FNF</em> para aplicar.</p>
 
               <div class="field-2col">
                 <div class="field-row">
@@ -1123,6 +1139,20 @@
         <label>Escenario inicial</label>
         <select id="modSelStage"></select>
       </div>
+      <div class="field-3col-dir">
+        <div class="field-row">
+          <label>Jugador (Tú)</label>
+          <select id="modSelPlayerChar"></select>
+        </div>
+        <div class="field-row">
+          <label>Rival</label>
+          <select id="modSelOpponentChar"></select>
+        </div>
+        <div class="field-row">
+          <label>Bocinas (GF)</label>
+          <select id="modSelGfChar"></select>
+        </div>
+      </div>
       <div class="modal-toggles">
         <label class="toggle-item"><input id="modChkDisco" type="checkbox" checked /><div><strong>Luces disco y estrobo en drops</strong><span>Anima el escenario en partes sin voz.</span></div></label>
         <label id="modTvRow" class="toggle-item hidden"><input id="modChkVideo" type="checkbox" checked /><div><strong>TV-Head Rival con video de YouTube</strong><span>Descarga el video en 480p silencioso para proyectarlo en la pantalla del rival en vivo.</span></div></label>
@@ -1283,10 +1313,10 @@
           <h4>Cómo instalarlo en Android — ¡1 SOLO ARCHIVO (SIN descomprimir)!</h4>
           <p>
             <strong>0. Requisito:</strong> Ten instalado <strong>Friday Night Funkin' Mobile oficial</strong> (gratis en Google Play) y ábrelo una vez.<br/>
-            <strong>1.</strong> Descarga tu archivo <code>MiMusica.zip</code> arriba (el ZIP ya viene en formato nativo de Polymod).<br/>
+            <strong>1.</strong> Puedes agregar <strong>todas las canciones que quieras</strong> con <code>＋ Canción</code> antes de descargar <code>MiMusica.zip</code> (o descargar canciones sueltas: ¡ahora cada <code>MiMusica-cancion.zip</code> se suma en <code>mods/</code> sin borrar las demás!).<br/>
             <strong>2.</strong> Abre FNF Mobile → <strong>Options</strong> → toca <strong>"Open Data Folder"</strong> → abre la carpeta <code>mods</code>.<br/>
-            <strong>3.</strong> Si ya tenías una carpeta vieja <code>MiMusica/</code> adentro de <code>mods</code>, <strong>bórrala primero</strong>. Luego copia el archivo <strong><code>MiMusica.zip</code> directo (SIN descomprimir!)</strong> adentro de <code>mods/</code>.<br/>
-            <strong>4.</strong> Cierra y vuelve a abrir FNF Mobile → entra a <strong>Freeplay</strong> y juega! <em>(Copiar el <code>.zip</code> directo evita que el gestor de Android 13/14/15 pierda las carpetas <code>songs/</code> e <code>images/</code>.)</em>
+            <strong>3.</strong> Copia el archivo <strong><code>MiMusica.zip</code> directo (SIN descomprimir!)</strong> adentro de <code>mods/</code> (si ya tenías un <code>MiMusica.zip</code> viejo con menos canciones, reemplázalo por el nuevo pack completo).<br/>
+            <strong>4.</strong> Cierra y vuelve a abrir FNF Mobile → entra a <strong>Freeplay</strong> y juega!
           </p>
         </div>
       </div>

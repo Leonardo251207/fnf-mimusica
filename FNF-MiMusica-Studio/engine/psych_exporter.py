@@ -124,12 +124,44 @@ def _ensure_merged_voices_ogg(song_id: str, aud_dir: str) -> str | None:
     return v_bf
 
 
+_PSYCH_SAFE_PLAYERS = {
+    "bf": "bf",
+    "bf-car": "bf-car",
+    "bf-christmas": "bf-christmas",
+    "bf-pixel": "bf-pixel",
+    "bf-holding-gf": "bf-holding-gf",
+    "pico-playable": "pico-player",
+}
+_PSYCH_SAFE_OPPONENTS = {
+    "dad": "dad",
+    "spooky": "spooky",
+    "pico": "pico",
+    "mom-car": "mom-car",
+    "parents-christmas": "parents-christmas",
+    "monster": "monster",
+    "senpai": "senpai",
+    "senpai-angry": "senpai-angry",
+    "spirit": "spirit",
+    "tankman": "tankman",
+}
+_PSYCH_SAFE_GFS = {
+    "gf": "gf",
+    "gf-car": "gf-car",
+    "gf-christmas": "gf-christmas",
+    "gf-pixel": "gf-pixel",
+    "pico-speaker": "pico-speaker",
+}
+
+
 def _convert_vslice_to_psych_chart(
     display_name: str,
     bpm: float,
     scroll_speed: float,
     vslice_notes: list,
     focus_events: list,
+    player_char: str = "bf",
+    opp_char: str = "dad",
+    gf_char: str = "gf",
 ) -> dict:
     """
     Convert a V-Slice note array (`d` 0..3 = BF, 4..7 = Dad) into native Psych Engine JSON.
@@ -219,9 +251,9 @@ def _convert_vslice_to_psych_chart(
             "bpm": round(bpm, 2),
             "needsVoices": True,
             "speed": round(speed, 2),
-            "player1": "bf",
-            "player2": "dad",
-            "gfVersion": "gf",
+            "player1": _PSYCH_SAFE_PLAYERS.get(player_char, "bf"),
+            "player2": _PSYCH_SAFE_OPPONENTS.get(opp_char, "dad"),
+            "gfVersion": _PSYCH_SAFE_GFS.get(gf_char, "gf"),
             "stage": "stage",
             "validScore": True,
         }
@@ -394,6 +426,11 @@ def build_psych_mod_zip(song_id: str = None, progress_cb=None) -> tuple[str, str
             artist = meta.get("artist") or "MiMusica Studio v8"
             tcs = meta.get("timeChanges") or []
             bpm = float(tcs[0].get("bpm", 120.0)) if tcs else 120.0
+            chars_meta = (meta.get("playData") or {}).get("characters") or {}
+            p_char = str(chars_meta.get("player") or "bf")
+            o_char = str(chars_meta.get("opponent") or "dad")
+            g_char = str(chars_meta.get("girlfriend") or "gf")
+            o_icon = _PSYCH_SAFE_OPPONENTS.get(o_char, "dad")
 
             display_name, psych_slug = _format_psych_display_and_slug(raw_name, sid)
             if psych_slug in used_slugs:
@@ -415,7 +452,7 @@ def build_psych_mod_zip(song_id: str = None, progress_cb=None) -> tuple[str, str
                         color_rgb = _hex_to_rgb_list(bc)
                 except Exception:
                     pass
-            week_songs.append([display_name, "dad", color_rgb])
+            week_songs.append([display_name, o_icon, color_rgb])
 
             # Export all 5 difficulties cleanly into `MiMusica-Psych/data/<psych_slug>/`
             notes_std = chart_std.get("notes") or {}
@@ -434,7 +471,10 @@ def build_psych_mod_zip(song_id: str = None, progress_cb=None) -> tuple[str, str
                 ("nightmare", f"{psych_slug}-nightmare.json", notes_ere.get("nightmare") or notes_ere.get("erect") or notes_std.get("hard") or [], speeds_ere.get("nightmare", 3.3), evts_ere),
             ]
             for _, fname, nlist, spd, evs in diff_specs:
-                pj_chart = _convert_vslice_to_psych_chart(display_name, bpm, spd, nlist, evs)
+                pj_chart = _convert_vslice_to_psych_chart(
+                    display_name, bpm, spd, nlist, evs,
+                    player_char=p_char, opp_char=o_char, gf_char=g_char,
+                )
                 zf.writestr(
                     f"MiMusica-Psych/data/{psych_slug}/{fname}",
                     json.dumps(pj_chart, separators=(",", ":"), ensure_ascii=False).encode("utf-8"),

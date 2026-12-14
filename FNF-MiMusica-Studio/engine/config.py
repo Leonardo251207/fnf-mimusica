@@ -3,6 +3,12 @@ import re
 import unicodedata
 
 STUDIO_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+# Prepend portable local FFmpeg (`FNF-MiMusica-Studio/bin`) if installed by Instalar_FNF_Studio.bat
+_LOCAL_BIN_DIR = os.path.join(STUDIO_DIR, "bin")
+if os.path.isdir(_LOCAL_BIN_DIR):
+    _cur_path = os.environ.get("PATH", "")
+    if _LOCAL_BIN_DIR.lower() not in _cur_path.lower():
+        os.environ["PATH"] = _LOCAL_BIN_DIR + os.pathsep + _cur_path
 WORKSPACE_DIR = os.path.dirname(STUDIO_DIR)
 _ENV_MI_MUSICA = os.environ.get("FNF_MI_MUSICA_DIR", "").strip()
 MI_MUSICA_DIR = _ENV_MI_MUSICA if _ENV_MI_MUSICA else os.path.join(WORKSPACE_DIR, "Mi Musica")
@@ -63,10 +69,59 @@ STAGES = [
     {"id": "schoolErect", "label": "School Erect"},
 ]
 
+CHARACTERS = {
+    "players": [
+        {"id": "bf", "label": "Boyfriend (Clásico)"},
+        {"id": "pico-playable", "label": "Pico (Jugable)"},
+        {"id": "bf-dark", "label": "Boyfriend (Dark / Erect)"},
+        {"id": "pico-dark", "label": "Pico (Dark / Erect)"},
+        {"id": "bf-christmas", "label": "Boyfriend (Navidad)"},
+        {"id": "pico-christmas", "label": "Pico (Navidad)"},
+        {"id": "bf-pixel", "label": "Boyfriend (Pixel)"},
+        {"id": "pico-pixel", "label": "Pico (Pixel)"},
+        {"id": "bf-car", "label": "Boyfriend (Limo)"},
+        {"id": "bf-holding-gf", "label": "Boyfriend (Cargando a GF)"},
+        {"id": "pico-holding-nene", "label": "Pico (Cargando a Nene)"},
+    ],
+    "opponents": [
+        {"id": "dad", "label": "Daddy Dearest (Clásico)"},
+        {"id": "pico", "label": "Pico (Rival)"},
+        {"id": "darnell", "label": "Darnell (Weekend 1)"},
+        {"id": "spooky", "label": "Skid & Pump (Spooky Kids)"},
+        {"id": "spooky-dark", "label": "Skid & Pump (Dark)"},
+        {"id": "mom-car", "label": "Mommy Mearest"},
+        {"id": "parents-christmas", "label": "Parents (Navidad)"},
+        {"id": "monster", "label": "Monster (Lemon Demon)"},
+        {"id": "senpai", "label": "Senpai (Pixel)"},
+        {"id": "senpai-angry", "label": "Senpai Enojado (Pixel)"},
+        {"id": "spirit", "label": "Spirit (Pixel)"},
+        {"id": "tankman", "label": "Tankman (Week 7)"},
+        {"id": "tankman-bloody", "label": "Tankman (Bloody)"},
+    ],
+    "girlfriends": [
+        {"id": "gf", "label": "Girlfriend (Clásica)"},
+        {"id": "nene", "label": "Nene (Weekend 1)"},
+        {"id": "gf-dark", "label": "Girlfriend (Dark)"},
+        {"id": "nene-dark", "label": "Nene (Dark)"},
+        {"id": "gf-christmas", "label": "Girlfriend (Navidad)"},
+        {"id": "nene-christmas", "label": "Nene (Navidad)"},
+        {"id": "gf-pixel", "label": "Girlfriend (Pixel)"},
+        {"id": "nene-pixel", "label": "Nene (Pixel)"},
+        {"id": "gf-car", "label": "Girlfriend (Limo)"},
+        {"id": "gf-tankmen", "label": "Girlfriend (Tankman)"},
+        {"id": "nene-tankmen", "label": "Nene (Tankman)"},
+        {"id": "pico-speaker", "label": "Pico (En Bocinas)"},
+        {"id": "otis-speaker", "label": "Otis (En Bocinas)"},
+    ],
+}
+
 ALL_DIFFS = ("easy", "normal", "hard", "erect", "nightmare")
 
 DEFAULT_SETTINGS = {
     "stage": "mainStageErect",
+    "playerChar": "bf",
+    "opponentChar": "dad",
+    "gfChar": "gf",
     "chartSource": "auto",      # auto | vocals | melody | hybrid
     "voiceMode": "auto",        # auto | solo | duet | rap_battle
     "sensitivity": "balanced",  # soft | balanced | detailed

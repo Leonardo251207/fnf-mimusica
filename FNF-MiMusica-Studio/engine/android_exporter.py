@@ -250,7 +250,7 @@ def build_android_mod_zip(
     with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as zf:
         zf.writestr("LEEME_ANDROID.txt", LEEME_ANDROID.encode("utf-8"))
 
-        # 1) Root polymod metadata (with selected FNF API version!) & icon
+        # 1) Root polymod metadata (with selected FNF API version + unique title for single-song stackable ZIPs!)
         meta_path = os.path.join(MOD_DIR, "_polymod_meta.json")
         if os.path.isfile(meta_path):
             try:
@@ -258,8 +258,18 @@ def build_android_mod_zip(
                     meta_obj = json.load(mf)
             except Exception:
                 meta_obj = {"title": "Mi Musica Mod Pack", "author": "FNF MiMusica Studio", "license": "MIT"}
+            if song_filter:
+                # Unique title so multiple single-song ZIPs stack cleanly inside FNF Mobile `mods/`!
+                s_title = song_filter
+                try:
+                    sm_p = os.path.join(MOD_DIR, "data", "songs", song_filter, f"{song_filter}-metadata.json")
+                    if os.path.isfile(sm_p):
+                        s_title = str(json.load(open(sm_p, "r", encoding="utf-8")).get("songName") or song_filter)
+                except Exception:
+                    pass
+                meta_obj["title"] = f"Mi Musica - {s_title}"
             meta_obj["api_version"] = target_api
-            meta_obj["mod_version"] = "8.2.3"
+            meta_obj["mod_version"] = "8.3.0"
             zf.writestr("_polymod_meta.json", json.dumps(meta_obj, indent=2, ensure_ascii=False).encode("utf-8"))
             files_added += 1
         icon_path = os.path.join(MOD_DIR, "_polymod_icon.png")
@@ -275,7 +285,7 @@ def build_android_mod_zip(
                     zf.write(os.path.join(mod_scripts_dir, fn), f"scripts/modules/{fn}")
                     files_added += 1
 
-        # 3) Level json (always synced 1:1 to validated selected_ids!)
+        # 3) Level json (unique per-song filename for single-song ZIPs so multiple ZIPs stack in Freeplay!)
         lvl_obj = {
             "version": "1.0.0",
             "name": "MI MUSICA",
@@ -293,8 +303,9 @@ def build_android_mod_zip(
             lvl_copy = dict(existing_lvl)
             lvl_copy["songs"] = list(selected_ids)
             lvl_obj = lvl_copy
+        level_zip_rel = f"data/levels/mimusica-{song_filter}.json" if song_filter else "data/levels/mimusica.json"
         zf.writestr(
-            "data/levels/mimusica.json",
+            level_zip_rel,
             json.dumps(lvl_obj, indent=2, ensure_ascii=False).encode("utf-8"),
         )
         files_added += 1
@@ -477,11 +488,14 @@ def import_existing_android_zip(zip_path: str) -> dict:
             if not rel or ".." in rel.split("/") or rel.startswith("/"):
                 continue
 
-            if rel == "data/levels/mimusica.json":
+            if rel == "data/levels/mimusica.json" or (rel.startswith("data/levels/mimusica-") and rel.endswith(".json")):
                 try:
                     lvl_d = json.loads(zf.read(orig_name).decode("utf-8", errors="replace"))
                     if isinstance(lvl_d, dict) and isinstance(lvl_d.get("songs"), list):
-                        zip_level_songs = [str(s).strip() for s in lvl_d["songs"] if str(s).strip()]
+                        for s_item in lvl_d["songs"]:
+                            s_clean = str(s_item).strip()
+                            if s_clean and s_clean not in zip_level_songs:
+                                zip_level_songs.append(s_clean)
                 except Exception:
                     pass
                 continue
