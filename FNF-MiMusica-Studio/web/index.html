@@ -368,12 +368,12 @@
                 <div class="field-row">
                   <label>División de voces</label>
                   <select id="selVoiceMode">
-                    <option value="auto" selected>Auto (1, 2+ o Rap 1v1)</option>
-                    <option value="rap_battle">Batalla Rap 1v1 (Voz fiel)</option>
-                    <option value="solo">Solista (Turnos clásicos)</option>
-                    <option value="duet">Dueto (Más coros juntos)</option>
+                    <option value="auto" selected>Auto (Recomendado — detecta 1 o 2 cantantes)</option>
+                    <option value="rap_battle">Batalla Rap 1v1 (Voz 1 = Rival · Voz 2 = BF)</option>
+                    <option value="solo">Solista (1 cantante alternado entre Rival y BF)</option>
+                    <option value="duet">Dueto / Collab (2+ cantantes + coros juntos)</option>
                   </select>
-                  <p class="field-help">En <strong>Batalla Rap 1v1</strong> cada rapero conserva su carril todo su verso.</p>
+                  <p id="voiceModeHelp" class="field-help"><strong>Auto:</strong> La IA analiza si hay 1 cantante, colaboración o batalla de rap y asigna los turnos automáticamente.</p>
                 </div>
               </div>
 
@@ -1111,11 +1111,12 @@
         <div class="field-row">
           <label>División de voces</label>
           <select id="modSelVoice">
-            <option value="auto" selected>Auto (Detecta Rap 1v1 / Duetos)</option>
-            <option value="rap_battle">Batalla Rap 1v1 (Respetar cada voz)</option>
-            <option value="solo">Solista (Turnos clásicos)</option>
-            <option value="duet">Dueto (2+ voces)</option>
+            <option value="auto" selected>Auto (Recomendado — detecta 1 o 2 cantantes)</option>
+            <option value="rap_battle">Batalla Rap 1v1 (Voz 1 = Rival · Voz 2 = BF)</option>
+            <option value="solo">Solista (1 cantante alternado entre Rival y BF)</option>
+            <option value="duet">Dueto / Collab (2+ cantantes + coros juntos)</option>
           </select>
+          <p id="modVoiceModeHelp" class="field-help"><strong>Auto:</strong> La IA analiza si hay 1 cantante, colaboración o batalla de rap y reparte los turnos automáticamente.</p>
         </div>
       </div>
       <div class="field-row">

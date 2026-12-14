@@ -2833,6 +2833,26 @@
     if ($("btnDownloadAndroidAll")) $("btnDownloadAndroidAll").onclick = () => triggerAndroidDownload(false);
     if ($("btnDownloadAndroidCur")) $("btnDownloadAndroidCur").onclick = () => triggerAndroidDownload(true);
 
+    // Dynamic plain-Spanish explanations for "División de voces" in both Studio & Import Modal
+    const VOICE_MODE_HELP = {
+      auto: "Auto: La IA detecta automáticamente si hay 1 cantante, colaboración o batalla de rap 1v1 y reparte los turnos de Rival y Boyfriend.",
+      rap_battle: "Batalla Rap 1v1: Ideal para 'A vs B'. Identifica cada voz para que el Rival cante siempre con el personaje 1 y tú (Boyfriend) con el personaje 2 (sin mezclarse).",
+      solo: "Solista: Para canciones de 1 solo cantante. Divide la canción en turnos clásicos de FNF (canta un verso el Rival y respondes tú con Boyfriend).",
+      duet: "Dueto / Collab: Para canciones con 2 o más cantantes (feat.). Alterna voces según quién canta y agrega más coros donde ambos cantan a la vez.",
+    };
+    const bindVoiceHelp = (selId, helpId) => {
+      const sel = $(selId);
+      const help = $(helpId);
+      if (!sel || !help) return;
+      const sync = () => {
+        help.textContent = VOICE_MODE_HELP[sel.value] || VOICE_MODE_HELP.auto;
+      };
+      sel.addEventListener("change", sync);
+      sync();
+    };
+    bindVoiceHelp("selVoiceMode", "voiceModeHelp");
+    bindVoiceHelp("modSelVoice", "modVoiceModeHelp");
+
     // Restore / Merge existing MiMusica.zip (prevents losing songs/playlists on new Colab sessions!)
     const triggerRestoreZip = () => {
       if ($("modZipInput")) {
