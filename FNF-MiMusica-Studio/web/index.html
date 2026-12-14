@@ -44,6 +44,12 @@
           <input id="inpUrlQuick" type="url" placeholder="Pegar URL de YouTube..." autocomplete="off" />
           <button id="btnUrlQuick" class="btn-url" title="Importar desde YouTube">Importar</button>
         </div>
+
+        <input id="modZipInput" type="file" accept=".zip,application/zip" hidden />
+        <button id="btnRestoreModZip" type="button" class="btn-restore-zip" title="Carga un MiMusica.zip que ya habías descargado para sumar nuevas canciones y recuperar tus playlists sin volver a procesar nada">
+          📥 Cargar MiMusica.zip anterior
+        </button>
+        <div id="cloudPersistBanner" class="cloud-persist-pill hidden"></div>
       </div>
 
       <!-- SIDEBAR LIBRARY -->
@@ -1242,6 +1248,10 @@
             Solo canción actual
           </button>
         </div>
+
+        <button id="btnModalRestoreZip" type="button" class="btn btn-secondary btn-full" style="margin-top:8px; font-size:12.5px;">
+          📥 Cargar MiMusica.zip anterior (recuperar canciones y playlists)
+        </button>
 
         <div id="androidExportProg" class="export-prog-box hidden">
           <div class="export-prog-head">

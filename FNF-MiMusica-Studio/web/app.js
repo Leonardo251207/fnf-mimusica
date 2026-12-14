@@ -1564,9 +1564,28 @@
     state.runtime = data.runtime || {};
     if ($("plNavCount")) $("plNavCount").textContent = state.playlists.length;
     if ($("runtimeDeviceLabel") && state.runtime.device) {
-      $("runtimeDeviceLabel").textContent = state.runtime.isCloud
-        ? `Colab Nube · ${state.runtime.device}`
-        : `${state.runtime.device} · Easy → Nightmare`;
+      if (state.runtime.isCloud) {
+        $("runtimeDeviceLabel").textContent = state.runtime.drivePersistent
+          ? `Colab + Drive ☁️ · ${state.runtime.device}`
+          : `Colab Temporal · ${state.runtime.device}`;
+      } else {
+        $("runtimeDeviceLabel").textContent = `${state.runtime.device} · Easy → Nightmare`;
+      }
+    }
+    const persistEl = $("cloudPersistBanner");
+    if (persistEl) {
+      if (state.runtime.isCloud) {
+        persistEl.classList.remove("hidden", "ok", "warn");
+        if (state.runtime.drivePersistent) {
+          persistEl.classList.add("ok");
+          persistEl.textContent = "☁️ Guardado automático activo en tu Google Drive (no perderás tus canciones ni playlists al cerrar Colab).";
+        } else {
+          persistEl.classList.add("warn");
+          persistEl.textContent = "⚠ Sesión temporal de Colab: activa Google Drive en Colab o usa el botón de arriba para cargar tu MiMusica.zip anterior.";
+        }
+      } else {
+        persistEl.classList.add("hidden");
+      }
     }
     if ($("btnAndroidModal") && state.runtime.isCloud) {
       $("btnAndroidModal").classList.add("pulse-cloud");
@@ -2802,6 +2821,46 @@
     }
     if ($("btnDownloadAndroidAll")) $("btnDownloadAndroidAll").onclick = () => triggerAndroidDownload(false);
     if ($("btnDownloadAndroidCur")) $("btnDownloadAndroidCur").onclick = () => triggerAndroidDownload(true);
+
+    // Restore / Merge existing MiMusica.zip (prevents losing songs/playlists on new Colab sessions!)
+    const triggerRestoreZip = () => {
+      if ($("modZipInput")) {
+        $("modZipInput").value = "";
+        $("modZipInput").click();
+      }
+    };
+    if ($("btnRestoreModZip")) $("btnRestoreModZip").onclick = triggerRestoreZip;
+    if ($("btnModalRestoreZip")) $("btnModalRestoreZip").onclick = triggerRestoreZip;
+    if ($("modZipInput")) {
+      $("modZipInput").onchange = async (e) => {
+        const f = e.target.files && e.target.files[0];
+        if (!f) return;
+        const btn1 = $("btnRestoreModZip");
+        const btn2 = $("btnModalRestoreZip");
+        if (btn1) { btn1.disabled = true; btn1.textContent = "⏳ Restaurando canciones y playlists..."; }
+        if (btn2) { btn2.disabled = true; btn2.textContent = "⏳ Restaurando canciones y playlists..."; }
+        showToast(`Cargando ${f.name} (${(f.size / (1024 * 1024)).toFixed(1)} MB)...`);
+        try {
+          const res = await fetch("/api/import-mod-zip", {
+            method: "POST",
+            headers: { "X-Filename": encodeURIComponent(f.name) },
+            body: f,
+          });
+          const d = await safeReadJson(res);
+          if (!res.ok || !d.ok) throw new Error((d && d.error) || `Error HTTP ${res.status}`);
+          const st = d.stats || {};
+          await refreshStatus();
+          if ($("androidExportModal")) $("androidExportModal").classList.add("hidden");
+          const plMsg = st.playlistsRestored ? ` y ${st.playlistsRestored} playlist(s)` : "";
+          showToast(`✅ ¡Recuperadas ${st.songsCount || 0} canciones${plMsg}! Ahora ya puedes sumar más y volver a exportar.`);
+        } catch (err) {
+          showToast(err.message || "No se pudo cargar el ZIP anterior", true);
+        } finally {
+          if (btn1) { btn1.disabled = false; btn1.textContent = "📥 Cargar MiMusica.zip anterior"; }
+          if (btn2) { btn2.disabled = false; btn2.textContent = "📥 Cargar MiMusica.zip anterior (recuperar canciones y playlists)"; }
+        }
+      };
+    }
 
     // Psych Engine ZIP Export Modal (0.6.3 / 0.7.3 / 1.0 PC & Android)
     const openPsychModal = () => {

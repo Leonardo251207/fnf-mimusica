@@ -4,12 +4,18 @@ import unicodedata
 
 STUDIO_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 WORKSPACE_DIR = os.path.dirname(STUDIO_DIR)
-MI_MUSICA_DIR = os.path.join(WORKSPACE_DIR, "Mi Musica")
+_ENV_MI_MUSICA = os.environ.get("FNF_MI_MUSICA_DIR", "").strip()
+MI_MUSICA_DIR = _ENV_MI_MUSICA if _ENV_MI_MUSICA else os.path.join(WORKSPACE_DIR, "Mi Musica")
 _PC_FUNKIN_DIR = os.path.join(WORKSPACE_DIR, "funkin-windows-64bit")
 _ENV_MOD_DIR = os.environ.get("FNF_MOD_DIR", "").strip()
+_ENV_PROJECTS_DIR = os.environ.get("FNF_PROJECTS_DIR", "").strip()
 IS_CLOUD_MODE = bool(
     os.environ.get("FNF_CLOUD_MODE", "").strip() in ("1", "true", "yes")
     or os.path.exists("/content")
+)
+DRIVE_PERSISTENT = bool(
+    os.environ.get("FNF_DRIVE_PERSISTENT", "").strip() in ("1", "true", "yes")
+    or (_ENV_MOD_DIR and "/drive/" in _ENV_MOD_DIR.replace("\\", "/"))
 )
 HAS_LOCAL_FNF = os.path.isfile(os.path.join(_PC_FUNKIN_DIR, "Funkin.exe"))
 if _ENV_MOD_DIR:
@@ -18,7 +24,7 @@ elif os.path.isdir(_PC_FUNKIN_DIR) or not IS_CLOUD_MODE:
     MOD_DIR = os.path.join(_PC_FUNKIN_DIR, "mods", "MiMusica")
 else:
     MOD_DIR = os.path.join(STUDIO_DIR, "android_mod", "MiMusica")
-PROJECTS_DIR = os.path.join(STUDIO_DIR, "projects")
+PROJECTS_DIR = _ENV_PROJECTS_DIR if _ENV_PROJECTS_DIR else os.path.join(STUDIO_DIR, "projects")
 WEB_DIR = os.path.join(STUDIO_DIR, "web")
 
 
@@ -35,6 +41,7 @@ def get_runtime_info() -> dict:
         pass
     return {
         "isCloud": IS_CLOUD_MODE,
+        "drivePersistent": DRIVE_PERSISTENT,
         "hasLocalFnf": HAS_LOCAL_FNF,
         "hasCuda": has_cuda,
         "device": f"GPU CUDA ({gpu_name})" if has_cuda else "CPU Local",

@@ -349,3 +349,212 @@ def build_android_mod_zip(
         "liteVideo": bool(lite_video),
     }
     return zip_path, dl_name, stats
+
+
+def import_existing_android_zip(zip_path: str) -> dict:
+    """
+    Restore & MERGE an existing `MiMusica.zip` (either root-level v8.2.3+ or legacy `MiMusica/`-prefixed)
+    directly into `MOD_DIR` so mobile Colab users NEVER lose their previous songs, covers, TV-Head videos,
+    or Spotify-style Playlists when starting a new Colab session!
+    """
+    if not os.path.isfile(zip_path):
+        raise FileNotFoundError("Archivo ZIP no encontrado.")
+    if not zipfile.is_zipfile(zip_path):
+        raise ValueError("El archivo seleccionado no es un .zip válido de FNF MiMusica.")
+
+    os.makedirs(MOD_DIR, exist_ok=True)
+    ensure_polymod_meta()
+
+    allowed_prefixes = (
+        "data/songs/",
+        "songs/",
+        "scripts/songs/",
+        "data/ui/freeplay/albums/",
+        "images/freeplay/albumRoll/",
+        "images/mimusica/",
+        "videos/videos/",
+    )
+
+    imported_songs = set()
+    files_extracted = 0
+    zip_level_songs = []
+    zip_themes = None
+    zip_playlists = None
+
+    with zipfile.ZipFile(zip_path, "r") as zf:
+        raw_names = [n for n in zf.namelist() if n and not n.endswith("/")]
+        if not raw_names:
+            raise ValueError("El archivo ZIP está vacío.")
+
+        # Auto-detect optional top-level wrapper folder (e.g. legacy `MiMusica/` prefix)
+        strip_prefix = ""
+        for cand in raw_names:
+            norm = cand.replace("\\", "/").lstrip("/")
+            if norm == "_polymod_meta.json":
+                strip_prefix = ""
+                break
+            if norm.endswith("/_polymod_meta.json"):
+                strip_prefix = norm[:-len("_polymod_meta.json")]
+                break
+
+        for orig_name in raw_names:
+            norm = orig_name.replace("\\", "/").lstrip("/")
+            if strip_prefix and norm.startswith(strip_prefix):
+                rel = norm[len(strip_prefix):]
+            else:
+                rel = norm
+            # Block path traversal
+            if not rel or ".." in rel.split("/") or rel.startswith("/"):
+                continue
+
+            if rel == "data/levels/mimusica.json":
+                try:
+                    lvl_d = json.loads(zf.read(orig_name).decode("utf-8", errors="replace"))
+                    if isinstance(lvl_d, dict) and isinstance(lvl_d.get("songs"), list):
+                        zip_level_songs = [str(s).strip() for s in lvl_d["songs"] if str(s).strip()]
+                except Exception:
+                    pass
+                continue
+
+            if rel == "data/ui/freeplay/mimusica_themes.json":
+                try:
+                    zip_themes = json.loads(zf.read(orig_name).decode("utf-8", errors="replace"))
+                except Exception:
+                    pass
+                continue
+
+            if rel == "data/playlists.json":
+                try:
+                    zip_playlists = json.loads(zf.read(orig_name).decode("utf-8", errors="replace"))
+                except Exception:
+                    pass
+                continue
+
+            if not rel.startswith(allowed_prefixes):
+                continue
+
+            # Track discovered song IDs from data/songs/<sid>/
+            if rel.startswith("data/songs/"):
+                parts = rel.split("/")
+                if len(parts) >= 4 and parts[2]:
+                    imported_songs.add(parts[2])
+
+            dst = os.path.join(MOD_DIR, *rel.split("/"))
+            os.makedirs(os.path.dirname(dst), exist_ok=True)
+            with zf.open(orig_name, "r") as src_f, open(dst, "wb") as out_f:
+                while True:
+                    chunk = src_f.read(65536)
+                    if not chunk:
+                        break
+                    out_f.write(chunk)
+            files_extracted += 1
+
+    # Validate imported songs actually have metadata + chart + Inst.ogg
+    valid_imported = [sid for sid in sorted(imported_songs) if _is_valid_mod_song(sid)]
+    if not valid_imported:
+        raise ValueError(
+            "No se encontraron canciones completas de FNF MiMusica dentro de ese .zip "
+            "(asegúrate de elegir tu archivo MiMusica.zip generado por el Studio)."
+        )
+
+    # 1) Merge data/levels/mimusica.json preserving existing songs + imported order
+    lvl_path = os.path.join(MOD_DIR, "data", "levels", "mimusica.json")
+    lvl_obj = None
+    if os.path.isfile(lvl_path):
+        try:
+            lvl_obj = json.load(open(lvl_path, "r", encoding="utf-8"))
+        except Exception:
+            lvl_obj = None
+    if not isinstance(lvl_obj, dict):
+        lvl_obj = {
+            "version": "1.0.0",
+            "name": "MI MUSICA",
+            "titleAsset": "storymenu/titles/week1",
+            "props": [
+                {"assetPath": "storymenu/props/dad", "scale": 1.0, "offsets": [100, 60], "animations": [{"name": "idle", "prefix": "idle0", "frameRate": 24}]},
+                {"assetPath": "storymenu/props/bf", "scale": 1.0, "offsets": [150, 80], "animations": [{"name": "idle", "prefix": "idle0", "frameRate": 24}, {"name": "confirm", "prefix": "confirm0", "frameRate": 24}]},
+                {"assetPath": "storymenu/props/gf", "scale": 1.0, "offsets": [200, 80], "animations": [{"name": "idle", "prefix": "idle0", "frameRate": 24}]},
+            ],
+            "background": "#F9CF51",
+            "songs": [],
+            "visible": True,
+        }
+    merged_songs = list(lvl_obj.get("songs") or [])
+    ordered_incoming = [s for s in zip_level_songs if s in valid_imported] + [
+        s for s in valid_imported if s not in zip_level_songs
+    ]
+    added_new = 0
+    for sid in ordered_incoming:
+        if sid not in merged_songs:
+            merged_songs.append(sid)
+            added_new += 1
+    lvl_obj["songs"] = merged_songs
+    os.makedirs(os.path.dirname(lvl_path), exist_ok=True)
+    with open(lvl_path, "w", encoding="utf-8") as f:
+        json.dump(lvl_obj, f, indent=2, ensure_ascii=False)
+
+    # 2) Merge Freeplay themes JSON (preserves album colors & preview windows)
+    if isinstance(zip_themes, dict):
+        themes_path = os.path.join(MOD_DIR, "data", "ui", "freeplay", "mimusica_themes.json")
+        cur_themes = {}
+        if os.path.isfile(themes_path):
+            try:
+                cur_themes = json.load(open(themes_path, "r", encoding="utf-8")) or {}
+            except Exception:
+                cur_themes = {}
+        if isinstance(zip_themes.get("songs"), dict):
+            cur_songs_map = cur_themes.get("songs") if isinstance(cur_themes.get("songs"), dict) else {}
+            for k, v in zip_themes["songs"].items():
+                if k not in cur_songs_map:
+                    cur_songs_map[k] = v
+            cur_themes["version"] = cur_themes.get("version", "1.0.0")
+            cur_themes["songs"] = cur_songs_map
+        else:
+            for k, v in zip_themes.items():
+                if k not in cur_themes:
+                    cur_themes[k] = v
+        os.makedirs(os.path.dirname(themes_path), exist_ok=True)
+        with open(themes_path, "w", encoding="utf-8") as f:
+            json.dump(cur_themes, f, indent=2, ensure_ascii=False)
+
+    # 3) Merge Spotify-style Playlists into Studio + Mod!
+    playlists_restored = 0
+    if isinstance(zip_playlists, dict) and isinstance(zip_playlists.get("playlists"), list):
+        try:
+            from .playlist_manager import load_playlists, save_playlists
+            cur_pls = load_playlists()
+            by_id = {p["id"]: p for p in cur_pls}
+            for pl in zip_playlists["playlists"]:
+                if not isinstance(pl, dict):
+                    continue
+                pid = str(pl.get("id") or "").strip()
+                if not pid:
+                    continue
+                if pid not in by_id:
+                    cur_pls.append(pl)
+                    by_id[pid] = pl
+                    playlists_restored += 1
+                else:
+                    # Merge any songs from imported playlist into existing one
+                    ex_songs = list(by_id[pid].get("songs") or [])
+                    for sid in (pl.get("songs") or []):
+                        if sid not in ex_songs:
+                            ex_songs.append(sid)
+                    by_id[pid]["songs"] = ex_songs
+            save_playlists(cur_pls)
+        except Exception:
+            pass
+
+    # Refresh latest touch-enabled modules
+    ensure_freeplay_theme_module()
+    ensure_pause_difficulty_module()
+    ensure_playlist_module()
+
+    return {
+        "songsImported": valid_imported,
+        "songsCount": len(valid_imported),
+        "songsAdded": added_new,
+        "playlistsRestored": playlists_restored,
+        "filesExtracted": files_extracted,
+        "totalModSongs": len(merged_songs),
+    }

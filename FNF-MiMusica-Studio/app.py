@@ -24,7 +24,7 @@ from engine.config import (
     ensure_dirs,
     get_runtime_info,
 )
-from engine.android_exporter import build_android_mod_zip
+from engine.android_exporter import build_android_mod_zip, import_existing_android_zip
 from engine.psych_exporter import build_psych_mod_zip
 from engine.mod_manager import (
     list_mi_musica_files,
@@ -678,6 +678,33 @@ class StudioHandler(BaseHTTPRequestHandler):
                         out.write(chunk)
                         rem -= len(chunk)
                 self._send_json({"ok": True, "filename": fname, "path": dst})
+                return
+
+            if path == "/api/import-mod-zip":
+                import tempfile as _tf
+                length = int(self.headers.get("Content-Length", "0") or "0")
+                if length <= 0 or length > 850 * 1024 * 1024:
+                    self._send_error_json("Tamaño de archivo ZIP inválido (máximo 850 MB).")
+                    return
+                tmp_fd, tmp_zip = _tf.mkstemp(prefix="mimusica_restore_", suffix=".zip")
+                os.close(tmp_fd)
+                try:
+                    with open(tmp_zip, "wb") as out:
+                        rem = length
+                        while rem > 0:
+                            chunk = self.rfile.read(min(131072, rem))
+                            if not chunk:
+                                break
+                            out.write(chunk)
+                            rem -= len(chunk)
+                    stats = import_existing_android_zip(tmp_zip)
+                    self._send_json({"ok": True, "stats": stats})
+                finally:
+                    try:
+                        if os.path.isfile(tmp_zip):
+                            os.remove(tmp_zip)
+                    except OSError:
+                        pass
                 return
 
             if path == "/api/url/probe":

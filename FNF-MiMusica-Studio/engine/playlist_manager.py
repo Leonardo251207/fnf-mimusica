@@ -12,7 +12,8 @@ import re
 from .config import STUDIO_DIR, MOD_DIR, ALL_DIFFS, slugify_song_id
 from .mod_manager import list_mod_songs
 
-STUDIO_PLAYLISTS_PATH = os.path.join(STUDIO_DIR, "playlists.json")
+_ENV_PLAYLISTS = os.environ.get("FNF_PLAYLISTS_PATH", "").strip()
+STUDIO_PLAYLISTS_PATH = _ENV_PLAYLISTS if _ENV_PLAYLISTS else os.path.join(STUDIO_DIR, "playlists.json")
 MOD_PLAYLISTS_PATH = os.path.join(MOD_DIR, "data", "playlists.json")
 PLAYLIST_HXC_SRC = os.path.join(os.path.dirname(os.path.abspath(__file__)), "mod_assets", "MiMusicaPlaylistModule.hxc")
 PLAYLIST_HXC_DST = os.path.join(MOD_DIR, "scripts", "modules", "MiMusicaPlaylistModule.hxc")
