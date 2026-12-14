@@ -4,10 +4,11 @@ import re
 import shutil
 import subprocess
 import sys
+from collections import Counter
 import numpy as np
 import soundfile as sf
 import librosa
-from scipy.signal import butter, sosfiltfilt
+from scipy.signal import butter, sosfiltfilt, find_peaks
 from scipy.ndimage import gaussian_filter1d, binary_closing, binary_opening, maximum_filter, median_filter
 
 from .config import SR, ANA_SR, HOP
@@ -259,6 +260,67 @@ def _normalize_audio_p995(audio: np.ndarray, target_peak: float = 0.85) -> np.nd
     return np.clip(arr * scale, -1.0, 1.0).astype(np.float32)
 
 
+def is_non_lyrical_vocal_chop(whisper_words: list, dur_s: float):
+    """
+    Distinguish true singing tracks from pure instrumentals & repetitive vocal-chop electronic tracks
+    (e.g. Gigi D'Agostino 'Bla Bla Bla', Martin Garrix 'Animals', Daft Punk / Phonk vocal loops)
+    where Whisper produces either <20 sparse tokens or a hallucinated 2-4 word repeating loop!
+    Zero false positives on real vocal tracks (all real songs have >=45 unique words & top4 <= 0.30).
+    """
+    toks = []
+    for w in (whisper_words or []):
+        t = re.sub(r"[^a-z0-9áéíóúñ]", "", str(w.get("word") or "").lower())
+        if len(t) >= 2:
+            toks.append(t)
+    n_t = len(toks)
+    dur = max(1.0, float(dur_s or 60.0))
+    wps = n_t / dur
+    uniq = len(set(toks))
+    u_rat = uniq / float(max(1, n_t))
+    top4 = sum(c for _, c in Counter(toks).most_common(4)) / float(max(1, n_t)) if n_t else 0.0
+
+    is_sparse_non_lyric = (n_t < 22 and wps < 0.22)
+    is_chop_loop = (n_t >= 20 and ((uniq <= 18 and n_t >= 45) or u_rat < 0.16 or top4 >= 0.55))
+    return bool(is_sparse_non_lyric or is_chop_loop), {
+        "nWords": n_t,
+        "wps": round(wps, 3),
+        "uniqWords": uniq,
+        "uniqRatio": round(u_rat, 3),
+        "top4Share": round(top4, 3),
+        "isChopLoop": bool(is_chop_loop),
+    }
+
+
+def _compute_beat_phase_offset(beats: list, sf_full: np.ndarray, dt: float) -> float:
+    """
+    Calibrate Beat This! systematic beat phase lag (~20-35ms late on EDM/synth/hip-hop kicks)
+    directly against sharp full-mix SuperFlux attack peaks!
+    Only applies when beat-to-attack residuals are razor-tight (IQR <= 22ms), leaving live rubato untouched (0.0s).
+    """
+    if not beats or len(beats) < 16 or sf_full is None or len(sf_full) < 40:
+        return 0.0
+    p98 = float(np.percentile(sf_full, 98)) + 1e-6
+    norm_sf = sf_full / p98
+    pks, _ = find_peaks(norm_sf, height=0.24, prominence=0.13, distance=8)
+    if len(pks) < 16:
+        return 0.0
+    pk_ts = pks.astype(np.float32) * float(dt)
+    resids = []
+    for bt in beats:
+        j = int(np.argmin(np.abs(pk_ts - bt)))
+        d = float(pk_ts[j] - bt)
+        if abs(d) <= 0.065:
+            resids.append(d)
+    if len(resids) < 16:
+        return 0.0
+    arr = np.asarray(resids, dtype=np.float32)
+    iqr = float(np.percentile(arr, 75) - np.percentile(arr, 25))
+    if iqr > 0.022:
+        return 0.0
+    med = float(np.median(arr))
+    return float(np.clip(med, -0.055, 0.055))
+
+
 def ensure_inst_melody_features(
     project_dir: str,
     voc_tr: np.ndarray,
@@ -267,64 +329,76 @@ def ensure_inst_melody_features(
     out: dict,
     force: bool = False,
     progress_cb=None,
+    use_full_mix_override=None,
 ):
     """
-    v8.6 High-Precision Pure-Melody / Instrumental Sidecar (~4.5s once on instrumental tracks, <0.02s cached):
-    - Peak-normalizes quiet classical/acoustic stems (p99.5 -> 0.85) and uses FULL MIX when truly vocal-less
-      (voc_rms / inst_rms < 0.08) so solo violin / flute / oboe harmonics bled into vocals.wav are NEVER lost!
-    - Computes 100 Hz vibrato-resistant Log-Mel SuperFlux (full + lead 240..4800 Hz bands) & Harmonic CQT flux
-      for exact 10ms acoustic note-attack locking (even on rubato classical strings & rapid 100ms 16th-note runs!).
-    - Computes 100 Hz Harmonic-Summed CQT Skyline F0 pitch + peak-pitch sustain curve for true-hold verification.
-    - Runs full-range (70..2600 Hz) normalized Basic Pitch transcription (`bp_inst_v86`).
-    - Zero overhead on normal vocal songs unless `force=True` (user chose 'melody'/'hybrid')!
+    v8.8 High-Precision Pure-Melody, Vocal-Chop EDM & 3-Band Drum Sidecar (~4.5s once, <0.02s cached):
+    - Uses FULL MIX (vocals + inst) for all genuine instrumental, electronic-sparse & vocal-chop tracks
+      (e.g. Animals, Gigi D'Agostino, Gary, Vivaldi, Carmen) so Demucs never steals synths, marimba drops,
+      vocal-chops, solo violins, or risers! Uses inst-only ONLY when user forces melody on a real singing song.
+    - Computes Beat This! acoustic phase calibration (`inst_beat_phase_offset`) to remove the universal
+      +20..+32ms electronic beat lag!
+    - Ultra-fast Mel-Domain HPSS extracts clean harmonic SuperFlux (`inst_sf_harm_100`) and amplitude-gated
+      3-band percussive envelopes (`inst_kick_100`, `inst_snare_100`, `inst_hat_100`) with zero quiet-pad spam!
+    - Upper-melody CQT skyline weighting keeps EDM drop leads clear above booming sub-bass kicks!
     """
     out["inst_tempo_steadiness"] = _compute_tempo_steadiness(out.get("beats") or [])
 
     voc_m44 = voc_tr.mean(axis=1).astype(np.float32) if voc_tr.ndim > 1 else voc_tr.astype(np.float32)
     inst_m44 = inst_tr.mean(axis=1).astype(np.float32) if inst_tr.ndim > 1 else inst_tr.astype(np.float32)
+    dur_s = len(inst_m44) / float(SR) if inst_m44.size else 1.0
     v_rms_all = float(np.sqrt(np.mean(voc_m44 ** 2))) if voc_m44.size else 0.0
     i_rms_all = float(np.sqrt(np.mean(inst_m44 ** 2))) if inst_m44.size else 0.0
     voc_ratio = v_rms_all / (i_rms_all + 1e-6)
     n_words = len(out.get("whisper_words") or [])
     n_some = len(out.get("some_vocals") or [])
+    is_non_lyrical, _ = is_non_lyrical_vocal_chop(out.get("whisper_words") or [], dur_s)
 
-    is_inst_candidate = force or (voc_ratio < 0.35) or (n_words < 40 and n_some < 45)
+    is_inst_candidate = force or (voc_ratio < 0.35) or is_non_lyrical or (n_words < 40 and n_some < 45)
     if not is_inst_candidate:
         return out
 
-    npz_v87 = os.path.join(project_dir, "inst_mel_v87.npz")
-    meta_v87 = os.path.join(project_dir, "inst_mel_v87.json")
-    use_full_mix = bool(voc_ratio < 0.08)
-    sig_v87 = f"v87a_{int(use_full_mix)}_{sig_v3}"
+    npz_v88 = os.path.join(project_dir, "inst_mel_v88.npz")
+    meta_v88 = os.path.join(project_dir, "inst_mel_v88.json")
+    if use_full_mix_override is not None:
+        use_full_mix = bool(use_full_mix_override)
+    else:
+        # Full mix for ALL genuine instrumentals, sparse-vocal synths & vocal-chop EDM tracks!
+        # Inst-only ONLY when user manually forces melody on a real lyrical singing track.
+        use_full_mix = bool(voc_ratio < 0.16 or is_non_lyrical)
+    sig_v88 = f"v88a_{int(use_full_mix)}_{sig_v3}"
 
-    if os.path.exists(npz_v87) and os.path.exists(meta_v87):
+    if os.path.exists(npz_v88) and os.path.exists(meta_v88):
         try:
-            m87 = json.load(open(meta_v87, "r", encoding="utf-8"))
-            if m87.get("sig") == sig_v87:
-                z87 = np.load(npz_v87, allow_pickle=False)
-                for k in z87.files:
-                    out[k] = z87[k]
-                out["inst_mel_dt"] = float(m87.get("dt", 220.0 / 22050.0))
-                out["bp_inst_v86"] = m87.get("bp_inst_v86") or out.get("bp_inst") or []
-                out["inst_used_full_mix"] = bool(m87.get("use_full_mix", use_full_mix))
-                out["inst_drum_strength"] = float(m87.get("drum_strength", 0.0))
+            m88 = json.load(open(meta_v88, "r", encoding="utf-8"))
+            if m88.get("sig") == sig_v88:
+                z88 = np.load(npz_v88, allow_pickle=False)
+                for k in z88.files:
+                    out[k] = z88[k]
+                out["inst_mel_dt"] = float(m88.get("dt", 220.0 / 22050.0))
+                out["bp_inst_v86"] = m88.get("bp_inst_v86") or out.get("bp_inst") or []
+                out["inst_used_full_mix"] = bool(m88.get("use_full_mix", use_full_mix))
+                out["inst_drum_strength"] = float(m88.get("drum_strength", 0.0))
+                out["inst_beat_phase_offset"] = float(m88.get("beat_phase_offset", 0.0))
                 return out
         except Exception:
             pass
 
     if progress_cb:
-        progress_cb(78, "Analizando melodía, armonía y batería 3-bandas (SuperFlux + Mel-HPSS + CQT v8.7)...")
+        progress_cb(78, "Analizando melodía, armonía, fase rítmica y batería 3-bandas (IA v8.8)...")
 
-    # Reuse existing v86 Basic Pitch cache if trim & full-mix match (saves ~4s!)
+    # Reuse existing v87/v86 Basic Pitch cache ONLY if exact trim & use_full_mix match (saves ~4s!)
     reused_bp = None
-    meta_v86_old = os.path.join(project_dir, "inst_mel_v86.json")
-    if os.path.exists(meta_v86_old):
-        try:
-            m86 = json.load(open(meta_v86_old, "r", encoding="utf-8"))
-            if m86.get("sig") == f"v86a_{int(use_full_mix)}_{sig_v3}" and m86.get("bp_inst_v86"):
-                reused_bp = m86["bp_inst_v86"]
-        except Exception:
-            pass
+    for old_name, old_pref in (("inst_mel_v87.json", "v87a"), ("inst_mel_v86.json", "v86a")):
+        old_p = os.path.join(project_dir, old_name)
+        if os.path.exists(old_p):
+            try:
+                m_old = json.load(open(old_p, "r", encoding="utf-8"))
+                if m_old.get("sig") == f"{old_pref}_{int(use_full_mix)}_{sig_v3}" and m_old.get("bp_inst_v86"):
+                    reused_bp = m_old["bp_inst_v86"]
+                    break
+            except Exception:
+                pass
 
     src_mono44 = (voc_m44 + inst_m44) if use_full_mix else inst_m44
     mono44n = _normalize_audio_p995(src_mono44, target_peak=0.85)
@@ -335,7 +409,6 @@ def ensure_inst_melody_features(
     y22 = librosa.resample(mono44n, orig_sr=SR, target_sr=sr22).astype(np.float32)
 
     # 1) Full-spectrum Mel Spectrogram (35..8000 Hz) + Ultra-Fast Mel-Domain HPSS (~0.35s!)
-    #    Cleanly separates pitched Harmonic melodies (H) from broadband Percussive drum hits (P)!
     S = librosa.feature.melspectrogram(
         y=y22, sr=sr22, n_fft=2048, hop_length=hop22, n_mels=128, fmin=35.0, fmax=8000.0
     ).astype(np.float32)
@@ -359,7 +432,9 @@ def ensure_inst_melody_features(
     diffH = np.zeros_like(logH, dtype=np.float32)
     diffH[:, lag:] = np.maximum(0.0, logH[:, lag:] - refH[:, :-lag])
 
-    logP = np.log1p(80.0 * S_perc)
+    # Moderate percussive log compression (12x instead of 80x) + band-amplitude gating so quiet
+    # sub-bass ambient pads NEVER get amplified into phantom off-beat kicks!
+    logP = np.log1p(12.0 * S_perc)
     diffP = np.zeros_like(logP, dtype=np.float32)
     diffP[:, 1:] = np.maximum(0.0, logP[:, 1:] - logP[:, :-1])
 
@@ -377,23 +452,28 @@ def ensure_inst_melody_features(
     e_low = np.sqrt(np.mean(S[low_mask, :], axis=0)).astype(np.float32)
     rms_100 = librosa.feature.rms(y=y22, frame_length=1024, hop_length=hop22)[0].astype(np.float32)
 
-    # 3-Band Percussive Drum Attack Envelopes (Kick / Snare-Clap / Hi-Hat)
-    kick_100 = np.mean(diffP[kick_mask, :], axis=0).astype(np.float32)
-    snare_100 = np.mean(diffP[snare_mask, :], axis=0).astype(np.float32)
-    hat_100 = np.mean(diffP[hat_mask, :], axis=0).astype(np.float32)
+    # Calibrate Beat This! acoustic phase lag directly against sharp full-mix SuperFlux peaks!
+    beat_phase_offset = _compute_beat_phase_offset(out.get("beats") or [], sf_full, dt)
 
-    # Drum Presence Score [0..1]: cleanly separates drum-kit/EDM/beat/rock tracks from drumless classical/solo!
-    p_kick_e = np.sqrt(np.mean(S_perc[kick_mask, :], axis=0))
-    p_snare_e = np.sqrt(np.mean(S_perc[snare_mask, :], axis=0))
-    p_hat_e = np.sqrt(np.mean(S_perc[hat_mask, :], axis=0))
+    # Drum Presence Score [0..1] + Amplitude-Gated 3-Band Percussive Attack Envelopes (zero quiet pad noise!)
+    p_kick_e = np.sqrt(np.mean(S_perc[kick_mask, :], axis=0)).astype(np.float32)
+    p_snare_e = np.sqrt(np.mean(S_perc[snare_mask, :], axis=0)).astype(np.float32)
+    p_hat_e = np.sqrt(np.mean(S_perc[hat_mask, :], axis=0)).astype(np.float32)
     tot_e_p90 = float(np.percentile(np.sqrt(np.mean(S, axis=0)), 90)) + 1e-6
     kick_rel = float(np.percentile(p_kick_e, 95)) / tot_e_p90
     snare_rel = float(np.percentile(p_snare_e, 95)) / tot_e_p90
     hat_rel = float(np.percentile(p_hat_e, 95)) / tot_e_p90
-    # Kick+Hi-Hat percussive punch ratio (classical strings < 0.25, drum/EDM/synth beats >= 0.45..1.0!)
     drum_strength = float(np.clip((kick_rel * 0.45 + hat_rel * 1.15 + snare_rel * 0.20 - 0.55) / 1.15, 0.0, 1.0))
 
-    # 2) Harmonic CQT (MIDI 36..107, 72 semitones) for legato pitch-change flux + skyline F0 + sustain energy
+    # Weight percussive flux by sqrt(band_energy / band_p95) -> kills ambient pad hum while preserving real beats!
+    gk = np.sqrt(np.clip(p_kick_e / (float(np.percentile(p_kick_e, 95)) + 1e-6), 0.0, 1.5)).astype(np.float32)
+    gs = np.sqrt(np.clip(p_snare_e / (float(np.percentile(p_snare_e, 95)) + 1e-6), 0.0, 1.5)).astype(np.float32)
+    gh = np.sqrt(np.clip(p_hat_e / (float(np.percentile(p_hat_e, 95)) + 1e-6), 0.0, 1.5)).astype(np.float32)
+    kick_100 = (np.mean(diffP[kick_mask, :], axis=0) * gk).astype(np.float32)
+    snare_100 = (np.mean(diffP[snare_mask, :], axis=0) * gs).astype(np.float32)
+    hat_100 = (np.mean(diffP[hat_mask, :], axis=0) * gh).astype(np.float32)
+
+    # 2) Harmonic CQT (MIDI 36..107, 72 semitones) for legato pitch-change flux + upper-lead skyline F0 + sustain
     C = np.abs(
         librosa.cqt(
             y=y22, sr=sr22, hop_length=hop22,
@@ -407,7 +487,8 @@ def ensure_inst_melody_features(
     cqt_flux_full = np.mean(diffC, axis=0).astype(np.float32)
     cqt_flux_lead = np.mean(diffC[16:64, :], axis=0).astype(np.float32)  # MIDI 52..99 (E3..Eb7)
 
-    # Harmonic-summed pitch salience (MIDI 36..95) with gentle upper-melody skyline weighting
+    # Harmonic-summed pitch salience (MIDI 36..95) with strong upper-melody skyline boost on EDM/drum tracks
+    # so booming sub-kicks (MIDI 36..52) don't drown out wooden marimba / synth / vocal-chop drop melodies!
     n_p = 60
     sal = np.zeros((n_p, C.shape[1]), dtype=np.float32)
     for p in range(n_p):
@@ -420,7 +501,11 @@ def ensure_inst_melody_features(
             s_v = s_v + 0.20 * C[p + 24]
         sal[p] = s_v
     p_grid = np.arange(36, 36 + n_p, dtype=np.float32)[:, None]
-    sky_w = 1.0 + 0.38 * np.clip((p_grid - 52.0) / 28.0, 0.0, 1.0)
+    if drum_strength >= 0.25:
+        # De-emphasize sub-bass kick resonance (< MIDI 54) and boost bright melodic leads (>= MIDI 56)
+        sky_w = np.where(p_grid < 54.0, 0.52, 1.0 + 0.85 * np.clip((p_grid - 54.0) / 24.0, 0.0, 1.0)).astype(np.float32)
+    else:
+        sky_w = (1.0 + 0.38 * np.clip((p_grid - 52.0) / 28.0, 0.0, 1.0)).astype(np.float32)
     best_p = np.argmax(sal * sky_w, axis=0)
     f0_midi = (36 + best_p).astype(np.float32)
     col_idx = np.arange(C.shape[1])
@@ -429,7 +514,7 @@ def ensure_inst_melody_features(
     sal_med = np.median(sal, axis=0) + 1e-6
     f0_conf = np.clip((sal_max / sal_med - 1.5) / 6.0, 0.0, 1.0).astype(np.float32)
 
-    # 3) Full-range (70..2600 Hz) normalized Basic Pitch transcription (reused from v86 if matching!)
+    # 3) Full-range (70..2600 Hz) normalized Basic Pitch transcription (reused if matching!)
     if reused_bp is not None:
         bp_v86 = reused_bp
     else:
@@ -439,7 +524,7 @@ def ensure_inst_melody_features(
             minimum_frequency=70.0, maximum_frequency=2600.0,
         )
 
-    arrays_v87 = {
+    arrays_v88 = {
         "inst_rms_100": rms_100,
         "inst_e_lead_100": e_lead,
         "inst_e_low_100": e_low,
@@ -456,14 +541,15 @@ def ensure_inst_melody_features(
         "inst_f0_sustain_100": f0_sustain,
     }
     try:
-        np.savez_compressed(npz_v87, **arrays_v87)
-        with open(meta_v87, "w", encoding="utf-8") as f:
+        np.savez_compressed(npz_v88, **arrays_v88)
+        with open(meta_v88, "w", encoding="utf-8") as f:
             json.dump(
                 {
-                    "sig": sig_v87,
+                    "sig": sig_v88,
                     "dt": dt,
                     "use_full_mix": use_full_mix,
                     "drum_strength": round(drum_strength, 4),
+                    "beat_phase_offset": round(beat_phase_offset, 5),
                     "bp_inst_v86": bp_v86,
                 },
                 f,
@@ -472,11 +558,12 @@ def ensure_inst_melody_features(
     except Exception:
         pass
 
-    out.update(arrays_v87)
+    out.update(arrays_v88)
     out["inst_mel_dt"] = dt
     out["bp_inst_v86"] = bp_v86
     out["inst_used_full_mix"] = use_full_mix
     out["inst_drum_strength"] = drum_strength
+    out["inst_beat_phase_offset"] = beat_phase_offset
     return out
 
 

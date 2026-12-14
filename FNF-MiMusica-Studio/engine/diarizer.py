@@ -15,6 +15,7 @@ from sklearn.metrics import silhouette_score
 
 from .config import SR, ANA_SR, is_rap_battle_title
 from .speaker_id import extract_block_embeddings, extract_sliding_embeddings
+from .analyzer import is_non_lyrical_vocal_chop
 
 
 def _nearest_downbeat(t: float, downbeats: list, max_dist: float = 0.70) -> float:
@@ -70,9 +71,16 @@ def compute_polyphonic_duet_curve(bp_vocals: list, n_grid: int, step_s: float = 
     return gaussian_filter1d(poly_ratio, sigma=1.8).astype(np.float32)
 
 
-def compute_electronic_profile(inst_m: np.ndarray, voc_active: np.ndarray, beats: list, bp_inst: list, dur_s: float):
+def compute_electronic_profile(
+    inst_m: np.ndarray,
+    voc_active: np.ndarray,
+    beats: list,
+    bp_inst: list,
+    dur_s: float,
+    whisper_words: list = None,
+):
     """
-    Measure how electronic/synth-driven a song is and whether melodies dominate over sparse vocals.
+    Measure how electronic/synth-driven a song is and whether melodies/vocal-chops dominate over real lyrics.
     """
     voc_coverage = float(np.mean(voc_active)) if len(voc_active) else 0.0
 
@@ -102,10 +110,23 @@ def compute_electronic_profile(inst_m: np.ndarray, voc_active: np.ndarray, beats
 
     electronic_score = round(0.42 * tempo_steadiness + 0.33 * elec_spec + 0.25 * mel_score, 3)
 
-    # Pure-Instrumental (no vocals, even pure drums/phonk/rhythm!) OR Electronic sparse-vocal track -> MELODY + RHYTHM mode!
+    # 4. Vocal-Chop / Repetitive-Sample Electronic Detector (e.g. Gigi D'Agostino 'Bla Bla Bla', Animals, Phonk!):
+    # When an electronic track has NO real singing lyrics (either <22 sparse words OR a hallucinated repeating
+    # 2-4 word Whisper chop loop), route it to Full-Mix Melody+Rhythm mode instead of broken vocals + 90s disco!
+    is_non_lyrical, lyr_stats = is_non_lyrical_vocal_chop(whisper_words or [], dur_s)
+    is_vocal_chop_elec = bool(
+        electronic_score >= 0.65
+        and (
+            lyr_stats["isChopLoop"]
+            or (is_non_lyrical and voc_coverage < 0.48)
+        )
+    )
+
+    # Pure-Instrumental (no vocals, even pure drums/phonk/rhythm!) OR Electronic sparse/vocal-chop -> MELODY + RHYTHM!
     is_pure_instrumental = (voc_coverage < 0.14)
     is_electronic_sparse = (
         is_pure_instrumental
+        or is_vocal_chop_elec
         or (voc_coverage < 0.28 and len(lead_notes) >= 24)
         or (voc_coverage < 0.46 and electronic_score >= 0.50 and melody_density >= 0.95)
     )
@@ -116,6 +137,7 @@ def compute_electronic_profile(inst_m: np.ndarray, voc_active: np.ndarray, beats
         "melodyDensity": round(melody_density, 2),
         "tempoSteadiness": round(tempo_steadiness, 3),
         "isPureInstrumental": bool(is_pure_instrumental),
+        "isVocalChopElectronic": bool(is_vocal_chop_elec),
         "isElectronicSparse": bool(is_electronic_sparse),
     }
 
@@ -1684,7 +1706,7 @@ def analyze_structure_v35(
     voc_active = binary_closing(voc_active, structure=np.ones(4))
     voc_active = binary_opening(voc_active, structure=np.ones(3))
 
-    elec_prof = compute_electronic_profile(inst_m, voc_active, beats, bp_inst, dur_s)
+    elec_prof = compute_electronic_profile(inst_m, voc_active, beats, bp_inst, dur_s, whisper_words=words)
 
     eff_source = chart_source
     if eff_source == "auto":
@@ -1809,7 +1831,8 @@ def analyze_structure_v35(
             float(elec_prof.get("tempoSteadiness", 0.0)),
             float(feats.get("inst_tempo_steadiness", 0.0)),
         )
-        db = [float(d) for d in downbeats if 0.2 <= d <= dur_s - 0.5]
+        phase_off = float(feats.get("inst_beat_phase_offset", 0.0))
+        db = [max(0.0, float(d) + phase_off - 0.025) for d in downbeats if 0.2 <= d <= dur_s - 0.5]
         target_turn_s = float(np.clip(bar_s * (4.0 if bar_s <= 2.4 else 2.0), 4.8, 9.2))
         min_turn_s = max(2.8, target_turn_s * 0.55)
 

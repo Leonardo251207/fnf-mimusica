@@ -25,6 +25,7 @@ def snap_to_beat_grid(
     max_snap_s: float = 0.068,
     min_allowed_t: float = None,
     hard_lock: bool = False,
+    allow_triplets: bool = True,
 ) -> float:
     """
     v8.5 Pro Musical Grid Quantizer (Human-Charter Zero-Slop Lock):
@@ -64,8 +65,10 @@ def snap_to_beat_grid(
                 eff_blen = blen
                 subs = [
                     (0.0, 0.0), (0.5, 0.003), (0.25, 0.008), (0.75, 0.008),
-                    (1.0, 0.0), (1.0 / 3.0, 0.016), (2.0 / 3.0, 0.016),
+                    (1.0, 0.0),
                 ]
+                if allow_triplets:
+                    subs.extend([(1.0 / 3.0, 0.016), (2.0 / 3.0, 0.016)])
                 if blen >= 0.62:
                     # Half-time feel (< 97 BPM) -> unlock true double-time 1/16th steps!
                     subs.extend([(0.125, 0.012), (0.375, 0.012), (0.625, 0.012), (0.875, 0.012)])
@@ -713,16 +716,17 @@ def _prepare_melody_song_cache(feats: dict):
         snare_n = np.zeros(n_f, dtype=np.float32)
         hat_n = np.zeros(n_f, dtype=np.float32)
 
-    # Smooth lead-vs-bass balance: shifts cleanly to lead melody when upper instruments sing,
+    # Smooth lead-vs-bass balance: shifts cleanly to lead melody (240..4800 Hz) when upper instruments sing,
     # and to full-band flux during bass-only intros / breaks (e.g. Carmen Habanera intro!).
-    # On drum-heavy tracks (drum_strength >= 0.25), blend clean Harmonic Mel-HPSS flux so hi-hat
-    # sizzle never pollutes the lead melody while real drums are tracked cleanly on 3 bands!
+    # CRITICAL (v8.8): NEVER feed median-filtered `sf_harm` into `oenv_raw`! Horizontal median_filter(1, 17)
+    # introduces +55ms group delay on sharp percussive melodies (like Martin Garrix 'Animals' marimba drop!).
+    # `sf_lead` (240..4800 Hz) already rejects sub-bass kick (<240 Hz) AND hi-hat sizzle (>4800 Hz) with 0ms lag!
     lead_ratio = gaussian_filter1d(e_lead / (e_lead + e_low + 1e-6), sigma=15).astype(np.float32)
     w_lead = np.clip((lead_ratio - 0.18) / 0.25, 0.0, 1.0).astype(np.float32)
     if has_hpss and drum_strength >= 0.25:
         oenv_raw = (
-            w_lead * (0.44 * sf_h + 0.34 * cf_l + 0.22 * sf_l)
-            + (1.0 - w_lead) * (0.42 * sf_h + 0.30 * sf_f + 0.28 * cf_f)
+            w_lead * (0.56 * sf_l + 0.30 * cf_l + 0.14 * sf_f)
+            + (1.0 - w_lead) * (0.54 * sf_f + 0.32 * cf_f + 0.14 * sf_l)
         ).astype(np.float32)
     else:
         oenv_raw = (
@@ -872,7 +876,9 @@ def _extract_melody_events_v4(sec: dict, feats: dict, beats: list, bpm: float, c
         sky_bp = mc["sky_bp"]
         sky_starts = mc["sky_starts"]
         steady = float(feats.get("inst_tempo_steadiness", 0.0))
-        is_steady_groove = bool(use_beat_snap and beats and (steady >= 0.68 or drum_strength >= 0.45))
+        beat_phase_offset = float(feats.get("inst_beat_phase_offset", 0.0))
+        beats_eff = [max(0.0, float(b) + beat_phase_offset) for b in beats] if beats else []
+        is_steady_groove = bool(use_beat_snap and beats_eff and (steady >= 0.68 or drum_strength >= 0.45))
 
         fa = max(0, int(round(t0 / dt)))
         fb = min(n_f, int(round(t1 / dt)))
@@ -946,8 +952,8 @@ def _extract_melody_events_v4(sec: dict, feats: dict, beats: list, bpm: float, c
             cand_events.append((t_n, float(bn["amp"]) * 0.42, "legato_bp"))
 
         # Fallback for ultra-smooth drumless sections with sparse peaks
-        if drum_strength < 0.28 and len(cand_events) < max(2, int((t1 - t0) * 0.4)) and beats:
-            sec_beats = [float(b) for b in beats if t0 + 0.04 <= b <= t1 - 0.06]
+        if drum_strength < 0.28 and len(cand_events) < max(2, int((t1 - t0) * 0.4)) and beats_eff:
+            sec_beats = [float(b) for b in beats_eff if t0 + 0.04 <= b <= t1 - 0.06]
             for bt in sec_beats:
                 k = min(n_f - 1, max(0, int(round(bt / dt))))
                 if rms[k] >= rms_p90 * 0.14 and not any(abs(bt - c[0]) < min_gap_s for c in cand_events):
@@ -962,11 +968,15 @@ def _extract_melody_events_v4(sec: dict, feats: dict, beats: list, bpm: float, c
         events = []
         prev_m = None
         for t_raw, val, src in cand_events:
-            # Smart Groove Quantization: tight <=30ms grid lock on quantized electronic/synth/hip-hop beats,
-            # while keeping 0ms rubato-safe raw acoustic precision on live classical/acoustic orchestras!
+            # v8.8 Phase-Aligned Groove Quantization:
+            # beats_eff is calibrated to the exact acoustic attack transient (eliminating Beat This! +20..30ms lag!).
+            # On quantized EDM/synth/hip-hop tracks, lock tightly onto aligned subdivisions (<=36ms) AND drop
+            # weak off-grid ambient pad ripples (< 2.3x h_thr); keep 0ms raw precision on live classical rubato!
             if is_steady_groove:
-                qt = snap_to_beat_grid(t_raw, beats, bpm, max_snap_s=0.030, hard_lock=False)
-                if abs(qt - t_raw) > 0.032:
+                qt = snap_to_beat_grid(t_raw, beats_eff, bpm, max_snap_s=0.036, hard_lock=False, allow_triplets=True)
+                if abs(qt - t_raw) > 0.038:
+                    if drum_strength >= 0.25 and val < (h_thr * 2.35):
+                        continue  # Kill weak off-grid ambient pad/sweep artifacts in quantized EDM/dance tracks!
                     qt = round(float(t_raw), 4)
             else:
                 qt = round(float(t_raw), 4)
@@ -984,6 +994,12 @@ def _extract_melody_events_v4(sec: dict, feats: dict, beats: list, bpm: float, c
             # Resolve exact octave-continuous Skyline MIDI pitch (NO scale-quantization crushing chromatic lines!)
             near_start = [bn for bn in sec_sky if (bn["t0"] - 0.045) <= t_raw <= (bn["t0"] + 0.055)]
             near_active = near_start if near_start else [bn for bn in sec_sky if bn["t0"] <= t_raw + 0.03 and bn["t1"] >= t_raw + 0.02]
+            # If no new BP note started here and only a long sub-bass note (<= MIDI 53) is ringing underneath a
+            # sharp upper percussive/marimba lead hit, prefer CQT upper-lead f0_midi instead of repeating bass!
+            if (not near_start) and near_active and drum_strength >= 0.25:
+                k_chk = min(n_f - 1, max(0, int(round(t_raw / dt))))
+                if max(bn["midi"] for bn in near_active) <= 53 and float(sf_l[k_chk]) >= 0.24:
+                    near_active = []
 
             has_real_chord = False
             bp_matched = None
@@ -1000,11 +1016,20 @@ def _extract_melody_events_v4(sec: dict, feats: dict, beats: list, bpm: float, c
                     if len(strong_pcs) >= 2:
                         has_real_chord = True
 
+                has_upper_lead = (drum_strength >= 0.25) and any(bn["midi"] >= 56 and bn["amp"] >= 0.34 for bn in near_active)
+
                 def _score_sky(bn):
                     m_v = bn["midi"]
-                    s = bn["amp"] * 1.45 + max(0, m_v - 48) * 0.024 - abs(bn["t0"] - t_raw) * 3.8
+                    s = bn["amp"] * 1.45 + max(0, m_v - 48) * 0.026 - abs(bn["t0"] - t_raw) * 3.8
                     if top_by_pc.get(m_v % 12) is bn and m_v >= 55:
                         s += 0.28
+                    # On drum-heavy EDM/dance tracks (e.g. Animals drop, Gigi Bla Bla), prefer upper synth/marimba
+                    # lead over booming sub-bass kick thumps (<= MIDI 53) so arrows dance with the real melody!
+                    if has_upper_lead:
+                        if m_v >= 56:
+                            s += 0.48
+                        elif m_v <= 52:
+                            s -= 0.35
                     if prev_m is not None:
                         d = abs(m_v - prev_m)
                         if d <= 5:
@@ -1098,31 +1123,43 @@ def _extract_melody_events_v4(sec: dict, feats: dict, beats: list, bpm: float, c
                 s_dist = max(10, int(round(max(min_drum_gap, 0.145) / dt)))
                 h_dist = max(9, int(round(max(min_drum_gap, 0.120) / dt)))
 
-                k_pks, _ = find_peaks(kick_net[fa:fb], height=0.23 * sens_mul, prominence=0.13 * sens_mul, distance=k_dist)
-                s_pks, _ = find_peaks(snare_net[fa:fb], height=0.23 * sens_mul, prominence=0.13 * sens_mul, distance=s_dist)
+                k_pks, _ = find_peaks(kick_net[fa:fb], height=0.28 * sens_mul, prominence=0.17 * sens_mul, distance=k_dist)
+                s_pks, _ = find_peaks(snare_net[fa:fb], height=0.28 * sens_mul, prominence=0.17 * sens_mul, distance=s_dist)
                 use_hats = (diff_style in ("pro", "extreme")) or (sensitivity != "soft" and drum_strength >= 0.52)
                 if use_hats:
-                    hat_h = (0.28 if diff_style == "extreme" else (0.31 if diff_style == "pro" else 0.36)) * sens_mul
-                    h_pks, _ = find_peaks(hat_net[fa:fb], height=hat_h, prominence=hat_h * 0.62, distance=h_dist)
+                    hat_h = (0.30 if diff_style == "extreme" else (0.34 if diff_style == "pro" else 0.40)) * sens_mul
+                    h_pks, _ = find_peaks(hat_net[fa:fb], height=hat_h, prominence=hat_h * 0.65, distance=h_dist)
                 else:
                     h_pks = []
+
+                def _confirm_drum_transient(pk_idx: int, band_v: float) -> bool:
+                    # Confirm real acoustic transient (kills quiet sub-bass pad hum & ambient risers!)
+                    if band_v >= 0.52:
+                        return True
+                    ka_d = max(0, pk_idx - 1)
+                    kb_d = min(n_f, pk_idx + 2)
+                    o_pk = float(np.max(oenv_sm[ka_d:kb_d])) if kb_d > ka_d else 0.0
+                    return o_pk >= max(0.13, float(loc_q25[pk_idx]) * 1.40)
 
                 raw_drums = []
                 for pk_loc in k_pks:
                     pk = fa + int(pk_loc)
                     t_pk = pk * dt
-                    if rms[pk] >= rms_p90 * 0.065 and any(wa <= t_pk <= wb for wa, wb in drum_windows):
-                        raw_drums.append((t_pk, float(kick_net[pk]), "kick"))
+                    vk = float(kick_net[pk])
+                    if rms[pk] >= rms_p90 * 0.085 and _confirm_drum_transient(pk, vk) and any(wa <= t_pk <= wb for wa, wb in drum_windows):
+                        raw_drums.append((t_pk, vk, "kick"))
                 for pk_loc in s_pks:
                     pk = fa + int(pk_loc)
                     t_pk = pk * dt
-                    if rms[pk] >= rms_p90 * 0.065 and any(wa <= t_pk <= wb for wa, wb in drum_windows):
-                        raw_drums.append((t_pk, float(snare_net[pk]), "snare"))
+                    vs = float(snare_net[pk])
+                    if rms[pk] >= rms_p90 * 0.085 and _confirm_drum_transient(pk, vs) and any(wa <= t_pk <= wb for wa, wb in drum_windows):
+                        raw_drums.append((t_pk, vs, "snare"))
                 for pk_loc in h_pks:
                     pk = fa + int(pk_loc)
                     t_pk = pk * dt
-                    if rms[pk] >= rms_p90 * 0.080 and any(wa <= t_pk <= wb for wa, wb in drum_windows):
-                        raw_drums.append((t_pk, float(hat_net[pk]), "hat"))
+                    vh = float(hat_net[pk])
+                    if rms[pk] >= rms_p90 * 0.100 and _confirm_drum_transient(pk, vh) and any(wa <= t_pk <= wb for wa, wb in drum_windows):
+                        raw_drums.append((t_pk, vh, "hat"))
 
                 raw_drums.sort(key=lambda x: x[0])
 
@@ -1142,9 +1179,10 @@ def _extract_melody_events_v4(sec: dict, feats: dict, beats: list, bpm: float, c
                 drum_events = []
                 for td, vd, dk in merged_drums:
                     if is_steady_groove:
-                        qt = snap_to_beat_grid(td, beats, bpm, max_snap_s=0.032, hard_lock=False)
-                        if abs(qt - td) > 0.034:
-                            qt = round(float(td), 4)
+                        # On quantized EDM/hip-hop tracks, drum filler hits MUST sit cleanly on aligned 1/4, 1/8, or 1/16 beats!
+                        qt = snap_to_beat_grid(td, beats_eff, bpm, max_snap_s=0.032, hard_lock=False, allow_triplets=False)
+                        if abs(qt - td) > 0.033:
+                            continue  # Reject off-beat ambient pad/wobble phantom kicks!
                     else:
                         qt = round(float(td), 4)
                     if qt < t0 + 0.01 or qt > t1 - 0.035:
@@ -2917,6 +2955,9 @@ def generate_chart(feats: dict, sections: list, bpm: float, settings: dict = Non
 
     beats = feats.get("beats") or []
     downbeats = feats.get("downbeats") or []
+    phase_off_mel = float(feats.get("inst_beat_phase_offset", 0.0))
+    beats_mel = [max(0.0, float(b) + phase_off_mel) for b in beats] if phase_off_mel != 0.0 else beats
+    downbeats_mel = [max(0.0, float(d) + phase_off_mel) for d in downbeats] if phase_off_mel != 0.0 else downbeats
     inst_punch_100 = feats.get("inst_punch_100")
     beat_s = 60.0 / max(50.0, float(bpm))
     hold_min = float(np.clip(0.45 * beat_s, 0.21, 0.27))
@@ -2973,10 +3014,11 @@ def generate_chart(feats: dict, sections: list, bpm: float, settings: dict = Non
         for sec in active_secs:
             raw = raw_map[sec["id"]]
             sub = raw if is_hard_plus else _thin_for_difficulty(raw, sec, diff)
+            is_mel_s = (eff_source == "melody") or (sec["type"] == "melody")
             by_sec[sec["id"]] = _assign_lanes_pro4k(
-                sub, global_qs, downbeats, bpm,
+                sub, global_qs, downbeats_mel if is_mel_s else downbeats, bpm,
                 diff=diff, diff_style=diff_style, enable_chords=enable_chords,
-                inst_punch_100=inst_punch_100, ai_dir=ai_dir, beats=beats,
+                inst_punch_100=inst_punch_100, ai_dir=ai_dir, beats=beats_mel if is_mel_s else beats,
             )
 
         # Repeated chorus/verse motif memory FIRST (whole-section + v8 2-bar sub-phrase hooks!),
