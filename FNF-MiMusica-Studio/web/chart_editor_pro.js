@@ -1,101 +1,73 @@
-/**
- * FNF MiMusica Studio v7 — Dedicated Pro Vertical 8-Column FNF Chart Editor
- * Modeled after the official Friday Night Funkin' V-Slice & Psych Engine Chart Editors:
- * - Full-height virtualized vertical 8-column checkerboard grid (Rival ←↓↑→ | BF ←↓↑→)
- * - Vertical vocal/instrumental waveform overlay behind the lanes for ms-exact alignment
- * - Real FNF vector arrows, draggable vertical Hold tails, hover ghost preview, marquee box select
- * - Q/E sustain step editing, 1-8 playhead quick-charting, Ctrl+C/X/V, Copy from diff, Metronome
- * - Side-by-side Live Mini-Highway Preview + Precision ms Note Inspector + 4K Pattern Stamps
- */
 (() => {
   const $ = (id) => document.getElementById(id);
-  const B = () => window.StudioBridge;
+  const B = window.StudioBridge;
+  if (!B) return;
 
-  const RULER_W = 66;
-  const SEP_W = 6;
-  const TOP_PAD = 24;
-  const BASE_PX_PER_BEAT = 96;
-  const SNAP_LIST = [4, 8, 12, 16, 24, 32, 0];
-
-  const COL_NAMES = [
+  // Visual column order (left -> right):
+  //   0..3 = Rival (d = 4, 5, 6, 7) -> ← ↓ ↑ →
+  //   4..7 = Boyfriend (d = 0, 1, 2, 3) -> ← ↓ ↑ →
+  const COL_TO_D = [4, 5, 6, 7, 0, 1, 2, 3];
+  const D_TO_COL = [4, 5, 6, 7, 0, 1, 2, 3];
+  const LANE_NAMES = [
+    "BF ←", "BF ↓", "BF ↑", "BF →",
     "Rival ←", "Rival ↓", "Rival ↑", "Rival →",
-    "BF ←",    "BF ↓",    "BF ↑",    "BF →",
   ];
+  const ZOOM_LEVELS = [0.75, 1, 1.5, 2, 3];
+  const SNAP_STEPS = [4, 8, 12, 16, 24, 32, 0];
+  const BASE_PX_PER_BEAT = 104;
+  const GRID_TOP_PAD = 36;
+  const DEFAULT_PAT_HINT = "Pasa el cursor sobre un patrón para ver qué hace. Si el compás está vacío, ¡crea flechas nuevas automáticamente!";
 
   const ce = {
-    tool: "brush",       // brush | select | erase
-    snap: 16,            // 4 | 8 | 12 | 16 | 24 | 32 | 0
-    zoom: 1.5,           // 0.75 | 1 | 1.5 | 2 | 3
-    waveMode: "vocals",  // vocals | inst | both | off
+    tool: "brush",          // brush | select | erase
+    snap: 16,               // 4, 8, 12, 16, 24, 32, 0 (free)
+    zoom: 1.5,              // 0.75 .. 3
+    waveMode: "side",       // side | vocals | inst | both | off
     metronome: false,
-    lastMetBeat: -1,
-    selected: new Set(), // Set of note object references in active diff array
-    clipboard: [],       // [{ dt, d, l }]
-    hover: null,         // { col, tSec, absY, measure, stepIdx, stepsPerMeasure }
-    drag: null,          // { type: 'hold'|'move'|'marquee'|'erase', ... }
-    marquee: null,       // { x0, y0, x1, y1 } in absolute canvas coords
-    lastSecIdx: -1,
+    autoFollow: true,
+    stepEntry: false,
+    gridPhaseSec: 0,        // Beat-phase alignment offset computed from song beats
+
+    // Loop measure state
+    loopActive: false,
+    loopBars: 1,            // 1 or 2 measures
+    loopStartSec: 0,
+    loopEndSec: 0,
+
+    // Pattern panel state
+    patScope: "measure",    // measure | selection | section
+    patSide: "bf",          // bf | opp | both
+    hoverPattern: null,     // pattern key being hovered for live ghost preview
+
+    // Video preview state
+    hasVideo: false,
+    videoMode: "overlay",   // overlay | only | off
+    lastVideoSyncAt: 0,
+
+    // Selection & clipboard
+    selectedKeys: new Set(),
+    clipboard: [],
+    hover: null,            // { col, d, sec, snappedSec, note, part, inRuler }
+    drag: null,             // active drag gesture
+    scrubDragging: false,
+    lastMetronomeBeat: -1,
+    lastScheduledGridMs: -1,
+    lastHeaderSig: "",
+    lastCurSec: 0,
+    laneFlash: [0, 0, 0, 0, 0, 0, 0, 0],
+    userScrollPauseUntil: 0,
   };
 
-  function getLayoutMetrics() {
-    const hdr = $("ceGridHeader");
-    const opp = hdr && hdr.querySelector(".ce-hdr-opp");
-    const bf = hdr && hdr.querySelector(".ce-hdr-bf");
-    if (hdr && opp && bf) {
-      const hr = hdr.getBoundingClientRect();
-      const or = opp.getBoundingClientRect();
-      const br = bf.getBoundingClientRect();
-      if (or.width >= 100 && br.width >= 100) {
-        const rulerW = Math.round(or.left - hr.left);
-        const oppW = or.width;
-        const sepX = Math.round(or.right - hr.left);
-        const sepW = Math.max(4, Math.round(br.left - or.right));
-        const bfX = Math.round(br.left - hr.left);
-        const cw = oppW / 4.0;
-        return { rulerW, cw, sepX, sepW, bfX, endX: Math.round(br.right - hr.left) };
-      }
-    }
-    const cw = window.innerWidth <= 1220 ? 42 : 48;
-    const rulerW = RULER_W;
-    const sepX = rulerW + 4 * cw;
-    const sepW = SEP_W;
-    const bfX = sepX + sepW;
-    return { rulerW, cw, sepX, sepW, bfX, endX: bfX + 4 * cw };
+  function noteKey(n) {
+    return `${Math.round(n.t * 100)}_${n.d}`;
   }
 
-  function colW() {
-    return getLayoutMetrics().cw;
-  }
-
-  function colToD(col) {
-    return col < 4 ? col + 4 : col - 4;
-  }
-
-  function dToCol(d) {
-    return d >= 4 ? d - 4 : d + 4;
-  }
-
-  function colX(col) {
-    const m = getLayoutMetrics();
-    return col < 4 ? (m.rulerW + col * m.cw) : (m.bfX + (col - 4) * m.cw);
-  }
-
-  function gridEndX() {
-    return getLayoutMetrics().endX;
-  }
-
-  function getProject() {
-    return B() && B().state ? B().state.project : null;
-  }
-
-  function getDiff() {
-    return (B() && B().state && B().state.diff) || "hard";
-  }
+  function getProject() { return B.state.project; }
 
   function getNotes() {
     const p = getProject();
     if (!p || !p.chart || !p.chart.notes) return [];
-    const d = getDiff();
+    const d = B.state.diff;
     if (!p.chart.notes[d]) p.chart.notes[d] = [];
     return p.chart.notes[d];
   }
@@ -103,1211 +75,2015 @@
   function setNotes(arr) {
     const p = getProject();
     if (!p || !p.chart) return;
-    p.chart.notes[getDiff()] = arr;
+    p.chart.notes[B.state.diff] = B.dedupeSortNotes(arr);
   }
 
   function getBpm() {
     const p = getProject();
-    return Math.max(40, Math.min(260, Number(p && p.bpm) || 120));
+    return Math.max(40, Math.min(320, Number((p && p.bpm) || 120)));
   }
 
-  function secPerBeat() {
-    return 60.0 / getBpm();
+  function secPerBeat() { return 60.0 / getBpm(); }
+  function secPerMeasure() { return secPerBeat() * 4.0; }
+  function pxPerBeat() { return BASE_PX_PER_BEAT * ce.zoom; }
+  function pxPerSec() { return pxPerBeat() / secPerBeat(); }
+
+  // Compute musical beat phase offset from detected beats/downbeats so grid lines
+  // sit DEAD-ON real audio beats and AI notes align cleanly onto intersections!
+  function computeGridPhase(p) {
+    if (!p) return 0;
+    const spb = 60.0 / Math.max(40, Math.min(320, Number(p.bpm || 120)));
+    const beats = Array.isArray(p.downbeats) && p.downbeats.length >= 2
+      ? p.downbeats
+      : (Array.isArray(p.beats) ? p.beats : []);
+    if (!beats.length) return 0;
+    let sumSin = 0;
+    let sumCos = 0;
+    let cnt = 0;
+    const lim = Math.min(beats.length, 64);
+    for (let i = 0; i < lim; i++) {
+      const t = Number(beats[i]);
+      if (!Number.isFinite(t) || t < 0) continue;
+      const frac = ((t % spb) + spb) % spb;
+      const ang = (frac / spb) * Math.PI * 2;
+      sumSin += Math.sin(ang);
+      sumCos += Math.cos(ang);
+      cnt++;
+    }
+    if (cnt === 0) return 0;
+    let meanAng = Math.atan2(sumSin / cnt, sumCos / cnt);
+    if (meanAng < 0) meanAng += Math.PI * 2;
+    let phase = (meanAng / (Math.PI * 2)) * spb;
+    // Wrap into [-spb/2, +spb/2) so Measure #1 always starts right near 0:00!
+    if (phase > spb * 0.5) phase -= spb;
+    if (Math.abs(phase) < 0.005) phase = 0;
+    return Math.round(phase * 10000) / 10000;
   }
 
-  function stepSec() {
-    if (!ce.snap) return secPerBeat() / 4.0;
-    return secPerBeat() / (ce.snap / 4.0);
-  }
-
-  function pxPerSec() {
-    return (BASE_PX_PER_BEAT * ce.zoom) / secPerBeat();
-  }
-
-  function tToY(sec) {
-    return TOP_PAD + Math.max(0, sec) * pxPerSec();
-  }
-
-  function yToT(absY) {
+  function timeToY(sec) { return GRID_TOP_PAD + sec * pxPerSec(); }
+  function yToTime(y) {
     const p = getProject();
     const dur = (p && p.duration) || 1;
-    return Math.max(0, Math.min(dur, (absY - TOP_PAD) / pxPerSec()));
+    return Math.max(0, Math.min(dur, (y - GRID_TOP_PAD) / pxPerSec()));
   }
 
-  function snapSec(tSec) {
+  function stepDurationSec() {
+    if (ce.snap <= 0) return secPerBeat() / 4.0;
+    return secPerMeasure() / ce.snap;
+  }
+
+  function snapSec(sec) {
     const p = getProject();
     const dur = (p && p.duration) || 1;
-    if (!ce.snap) return Math.max(0, Math.min(dur, tSec));
-    const st = stepSec();
-    return Math.max(0, Math.min(dur, Math.round(tSec / st) * st));
+    const clamped = Math.max(0, Math.min(dur, sec));
+    if (ce.snap <= 0) return Math.round(clamped * 1000) / 1000;
+    const step = secPerMeasure() / ce.snap;
+    const k = Math.round((clamped - ce.gridPhaseSec) / step);
+    const snapped = ce.gridPhaseSec + k * step;
+    return Math.max(0, Math.min(dur, Math.round(snapped * 10000) / 10000));
   }
 
-  function updateSpacerHeight() {
+  function measureIndexAt(sec) {
+    const m = Math.floor((sec - ce.gridPhaseSec + 0.0005) / secPerMeasure()) + 1;
+    return Math.max(1, m);
+  }
+
+  function measureBounds(mIdx) {
     const p = getProject();
-    const spacer = $("ceGridSpacer");
-    if (!spacer || !p) return;
-    const dur = Math.max(5, Number(p.duration) || 60);
-    const totalH = Math.ceil(TOP_PAD + dur * pxPerSec() + 340);
-    spacer.style.height = `${totalH}px`;
+    const dur = (p && p.duration) || 1;
+    const spm = secPerMeasure();
+    const t0 = Math.max(0, ce.gridPhaseSec + (Math.max(1, mIdx) - 1) * spm);
+    const t1 = Math.min(dur, t0 + spm);
+    return { t0, t1, idx: Math.max(1, mIdx) };
   }
 
-  function scrollToTime(sec, centerFrac = 0.30) {
+  function hasSyncedLyrics() {
+    const p = getProject();
+    return Boolean(p && Array.isArray(p.syncedLyrics) && p.syncedLyrics.length > 0);
+  }
+
+  // Responsive, pixel-synced column metrics (0px clipping on desktop AND 390px mobile!)
+  function getGridMetrics(vw) {
+    const isMobile = vw < 430;
+    const isCompact = vw < 560;
+    const rulerW = isMobile ? 36 : (isCompact ? 48 : 58);
+    const showSideWave = ce.waveMode === "side";
+    const waveW = showSideWave ? (isMobile ? 20 : (isCompact ? 34 : 44)) : 0;
+    const sepW = isMobile ? 6 : 8;
+    const showLyric = !isCompact && hasSyncedLyrics() && vw >= 620;
+    const lyricW = showLyric ? Math.min(148, Math.max(106, Math.floor(vw * 0.21))) : 0;
+    const usable = Math.max(180, vw - rulerW - waveW - sepW - lyricW);
+    const cw = Math.max(24, Math.min(72, Math.floor(usable / 8)));
+    const gx0 = rulerW + waveW;
+    const sepX = gx0 + 4 * cw;
+    const gxEnd = gx0 + 8 * cw + sepW;
+    return { rulerW, waveW, showSideWave, sepW, cw, gx0, sepX, gxEnd, showLyric, lyricW };
+  }
+
+  function syncHeaderGeometry(m, scrollbarW = 0) {
+    const sig = `${m.rulerW}_${m.waveW}_${m.cw}_${m.sepW}_${m.showSideWave ? 1 : 0}_${m.showLyric ? 1 : 0}_${scrollbarW}`;
+    if (sig === ce.lastHeaderSig) return;
+    ce.lastHeaderSig = sig;
+    const center = document.querySelector(".ce-center");
+    if (center) {
+      center.style.setProperty("--ce-ruler-w", `${m.rulerW}px`);
+      center.style.setProperty("--ce-wave-w", `${m.waveW}px`);
+      center.style.setProperty("--ce-lane-w", `${m.cw}px`);
+      center.style.setProperty("--ce-sep-w", `${m.sepW}px`);
+    }
+    const hdr = $("ceGridHeader");
+    if (hdr) hdr.style.paddingRight = `${scrollbarW}px`;
+    const hw = $("ceHdrWave");
+    if (hw) hw.classList.toggle("collapsed", !m.showSideWave);
+    const hl = $("ceHdrLyric");
+    if (hl) hl.classList.toggle("collapsed", !m.showLyric);
+  }
+
+  function colToX(col, m) {
+    return col < 4 ? (m.gx0 + col * m.cw) : (m.gx0 + col * m.cw + m.sepW);
+  }
+
+  function xToCol(x, m) {
+    if (x < m.gx0 || x > m.gxEnd) return -1;
+    if (x < m.sepX) return Math.floor((x - m.gx0) / m.cw);
+    if (x < m.sepX + m.sepW) return -1;
+    const c = 4 + Math.floor((x - (m.sepX + m.sepW)) / m.cw);
+    return (c >= 4 && c <= 7) ? c : -1;
+  }
+
+  function syncSpacerHeight() {
+    const p = getProject();
+    const sp = $("ceGridSpacer");
+    if (!p || !sp) return;
+    const totalH = Math.ceil(GRID_TOP_PAD + (p.duration || 10) * pxPerSec() + 340);
+    sp.style.height = `${totalH}px`;
+  }
+
+  function scrollToTime(sec, center = true) {
     const sc = $("ceGridScroll");
     if (!sc) return;
-    const y = tToY(sec);
-    sc.scrollTop = Math.max(0, y - sc.clientHeight * centerFrac);
+    const targetY = timeToY(sec);
+    const offset = center ? Math.max(70, sc.clientHeight * 0.28) : 90;
+    sc.scrollTop = Math.max(0, targetY - offset);
+  }
+
+  function findNoteAt(x, y, m) {
+    const notes = getNotes();
+    const noteR = Math.max(14, Math.min(22, m.cw * 0.36));
+    for (let i = notes.length - 1; i >= 0; i--) {
+      const n = notes[i];
+      const col = D_TO_COL[n.d];
+      if (col === undefined) continue;
+      const cx = colToX(col, m) + m.cw / 2;
+      const cy = timeToY(n.t / 1000.0);
+      if (n.l && n.l > 20) {
+        const yEnd = timeToY((n.t + n.l) / 1000.0);
+        if (Math.abs(x - cx) <= Math.max(14, m.cw * 0.30) && Math.abs(y - yEnd) <= 11) {
+          return { note: n, idx: i, part: "hold" };
+        }
+      }
+      if (Math.abs(x - cx) <= noteR && Math.abs(y - cy) <= Math.max(15, noteR * 0.85)) {
+        return { note: n, idx: i, part: "head" };
+      }
+    }
+    return null;
+  }
+
+  function getSelectedNotes() {
+    const notes = getNotes();
+    if (!ce.selectedKeys.size) return [];
+    return notes.filter((n) => ce.selectedKeys.has(noteKey(n)));
+  }
+
+  function selectNotes(list, additive = false) {
+    if (!additive) ce.selectedKeys.clear();
+    for (const n of list) ce.selectedKeys.add(noteKey(n));
+    if (ce.selectedKeys.size >= 2) {
+      setPatScope("selection", false);
+    } else if (ce.selectedKeys.size === 0 && ce.patScope === "selection") {
+      setPatScope("measure", false);
+    }
+    updateInspector();
+  }
+
+  function clearSelection() {
+    ce.selectedKeys.clear();
+    if (ce.patScope === "selection") setPatScope("measure", false);
+    updateInspector();
+  }
+
+  function setPatScope(scope, userInitiated = true) {
+    ce.patScope = scope;
+    document.querySelectorAll("#ceScopeGroup button").forEach((b) => {
+      b.classList.toggle("active", b.dataset.cescope === scope);
+    });
+    if (userInitiated && scope === "selection" && ce.selectedKeys.size === 0) {
+      B.showToast("Arrastra con Shift+Clic (o modo Seleccionar) para elegir notas primero.");
+    }
+    updateScopeBadge();
+  }
+
+  function setPatSide(side) {
+    ce.patSide = side;
+    document.querySelectorAll("#ceSideGroup button").forEach((b) => {
+      b.classList.toggle("active", b.dataset.ceside === side);
+    });
+    updateScopeBadge();
+  }
+
+  function sideMatchesNote(n, side) {
+    if (side === "bf") return n.d < 4;
+    if (side === "opp") return n.d >= 4;
+    return true;
+  }
+
+  function getTargetRange(curSec) {
+    const p = getProject();
+    if (!p) return { t0: 0, t1: 0, label: "Compás #1", mode: "measure", mIdx: 1 };
+    const mIdx = measureIndexAt(curSec);
+    if (ce.patScope === "selection" && ce.selectedKeys.size > 0) {
+      const sel = getSelectedNotes();
+      if (sel.length > 0) {
+        const ts = sel.map((n) => n.t / 1000.0);
+        return {
+          t0: Math.min(...ts),
+          t1: Math.max(...ts) + 0.01,
+          label: `${sel.length} sel.`,
+          mode: "selection",
+          mIdx,
+          notes: sel.filter((n) => sideMatchesNote(n, ce.patSide)),
+        };
+      }
+    }
+    if (ce.patScope === "section") {
+      const found = B.findSectionAt(curSec);
+      const secObj = found ? found.sec : null;
+      if (secObj) {
+        const notes = getNotes().filter((n) => {
+          const ts = n.t / 1000.0;
+          return ts >= secObj.t0 - 0.005 && ts < secObj.t1 - 0.002 && sideMatchesNote(n, ce.patSide);
+        });
+        return { t0: secObj.t0, t1: secObj.t1, label: "Sección", mode: "section", mIdx, notes };
+      }
+    }
+    const mb = measureBounds(mIdx);
+    const notes = getNotes().filter((n) => {
+      const ts = n.t / 1000.0;
+      return ts >= mb.t0 - 0.005 && ts < mb.t1 - 0.002 && sideMatchesNote(n, ce.patSide);
+    });
+    return { t0: mb.t0, t1: mb.t1, label: `Compás #${mIdx}`, mode: "measure", mIdx, notes };
+  }
+
+  function updateScopeBadge(curSec = B.getCurrentTime()) {
+    const mIdx = measureIndexAt(curSec);
+    const mbBtn = $("ceScopeMeasureBtn");
+    if (mbBtn) mbBtn.textContent = `Compás #${mIdx}`;
+    const sbBtn = $("ceScopeSelBtn");
+    if (sbBtn) sbBtn.textContent = ce.selectedKeys.size > 0 ? `Sel. (${ce.selectedKeys.size})` : "Selección";
+
+    const badge = $("cePatScope");
+    if (!badge) return;
+    const tgt = getTargetRange(curSec);
+    const cnt = (tgt.notes || []).length;
+    if (cnt > 0) {
+      badge.textContent = `${tgt.label} · ${cnt} notas`;
+      badge.classList.remove("empty-stamp");
+    } else {
+      badge.textContent = `${tgt.label} · Vacío (crea)`;
+      badge.classList.add("empty-stamp");
+    }
   }
 
   // =========================================================================
-  // METRONOME (Subtle woodblock beat click during playback)
+  // LOOP MEASURE CONTROLS
   // =========================================================================
-  function playMetronomeTick(isDownbeat) {
-    const bridge = B();
-    if (!bridge) return;
-    bridge.ensureAudioCtx();
-    const ctx = bridge.state.audioCtx;
-    if (!ctx) return;
-    const now = ctx.currentTime;
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.type = "triangle";
-    osc.frequency.setValueAtTime(isDownbeat ? 1320 : 880, now);
-    osc.frequency.exponentialRampToValueAtTime(isDownbeat ? 620 : 420, now + 0.032);
-    gain.gain.setValueAtTime(isDownbeat ? 0.16 : 0.09, now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.038);
-    osc.connect(gain);
-    gain.connect(ctx.destination);
-    osc.start(now);
-    osc.stop(now + 0.045);
+  function updateLoopButtons() {
+    const label = !ce.loopActive
+      ? "⟲ Bucle"
+      : (ce.loopBars === 2 ? "⟲ 2 compases" : "⟲ 1 compás");
+    const prevLabel = !ce.loopActive
+      ? "⟲ Repetir compás"
+      : (ce.loopBars === 2 ? "⟲ Bucle: 2 comp." : "⟲ Bucle: 1 comp.");
+    const b1 = $("ceBtnLoop");
+    if (b1) {
+      b1.classList.toggle("active", ce.loopActive);
+      b1.textContent = label;
+    }
+    const b2 = $("ceBtnPrevLoop");
+    if (b2) {
+      b2.classList.toggle("active", ce.loopActive);
+      b2.textContent = prevLabel;
+    }
   }
 
-  function checkMetronome(curSec) {
-    if (!ce.metronome || !B().state.isPlaying) {
-      ce.lastMetBeat = -1;
+  function setLoopAtTime(sec, bars) {
+    const p = getProject();
+    if (!p) return;
+    const mIdx = measureIndexAt(sec);
+    const mb = measureBounds(mIdx);
+    const dur = p.duration || 1;
+    ce.loopActive = true;
+    ce.loopBars = bars;
+    ce.loopStartSec = mb.t0;
+    ce.loopEndSec = Math.min(dur, mb.t0 + secPerMeasure() * bars);
+    updateLoopButtons();
+  }
+
+  function toggleLoop(forceBars = null) {
+    const cur = B.getCurrentTime();
+    if (forceBars !== null) {
+      if (ce.loopActive && ce.loopBars === forceBars) {
+        ce.loopActive = false;
+        updateLoopButtons();
+        B.showToast("Bucle desactivado.");
+      } else {
+        setLoopAtTime(cur, forceBars);
+        B.showToast(`⟲ Bucle activo: ${forceBars} compás${forceBars > 1 ? "es" : ""} desde Compás #${measureIndexAt(ce.loopStartSec)}.`);
+      }
       return;
     }
-    const bIdx = Math.floor(curSec / secPerBeat());
-    if (bIdx !== ce.lastMetBeat) {
-      if (ce.lastMetBeat >= 0 && bIdx === ce.lastMetBeat + 1) {
-        playMetronomeTick(bIdx % 4 === 0);
-      }
-      ce.lastMetBeat = bIdx;
+    if (!ce.loopActive) {
+      setLoopAtTime(cur, 1);
+      B.showToast(`⟲ Bucle de 1 compás activo (Compás #${measureIndexAt(ce.loopStartSec)}). Pulsa L otra vez para 2 compases.`);
+    } else if (ce.loopBars === 1) {
+      setLoopAtTime(ce.loopStartSec + 0.01, 2);
+      B.showToast(`⟲ Bucle ampliado a 2 compases (Compás #${measureIndexAt(ce.loopStartSec)}–#${measureIndexAt(ce.loopStartSec) + 1}).`);
+    } else {
+      ce.loopActive = false;
+      updateLoopButtons();
+      B.showToast("Bucle desactivado.");
     }
   }
 
   // =========================================================================
-  // SECTION NAVIGATOR & NOTE INSPECTOR UI
+  // METRONOME & HITSOUNDS
   // =========================================================================
-  function renderSectionsNav() {
-    const box = $("ceSectionList");
-    const cnt = $("ceSecCount");
+  function playMetronomeClick(atCtxTime, isDownbeat) {
+    if (!B.state.audioCtx) return;
+    const ctx = B.state.audioCtx;
+    const osc = ctx.createOscillator();
+    const g = ctx.createGain();
+    osc.type = "triangle";
+    osc.frequency.setValueAtTime(isDownbeat ? 1320 : 880, atCtxTime);
+    g.gain.setValueAtTime(0.001, atCtxTime);
+    g.gain.linearRampToValueAtTime(isDownbeat ? 0.16 : 0.09, atCtxTime + 0.002);
+    g.gain.exponentialRampToValueAtTime(0.0008, atCtxTime + 0.032);
+    osc.connect(g);
+    g.connect(ctx.destination);
+    osc.start(atCtxTime);
+    osc.stop(atCtxTime + 0.036);
+  }
+
+  function previewClickSound(d) {
+    if (B.state.hitsound === "off") return;
+    try {
+      B.ensureAudioCtx();
+      if (B.state.audioCtx) {
+        B.playHitsound(B.state.audioCtx.currentTime, d < 4, false);
+      }
+    } catch (_) {}
+  }
+
+  function scheduleGridAudio(curSec) {
+    if (!B.state.isPlaying || !B.state.audioCtx) {
+      ce.lastMetronomeBeat = -1;
+      ce.lastScheduledGridMs = -1;
+      return;
+    }
+    const spb = secPerBeat();
+    const curBeat = Math.floor((curSec - ce.gridPhaseSec) / spb);
+    if (ce.metronome && curBeat !== ce.lastMetronomeBeat && curBeat >= 0) {
+      ce.lastMetronomeBeat = curBeat;
+      playMetronomeClick(B.state.audioCtx.currentTime, curBeat % 4 === 0);
+    }
+
+    const mode = B.state.hitsound;
+    const curMs = curSec * 1000.0;
+    const notes = getNotes();
+    if (ce.lastScheduledGridMs < 0 || ce.lastScheduledGridMs > curMs + 100) {
+      ce.lastScheduledGridMs = curMs - 25;
+    }
+    const winStart = ce.lastScheduledGridMs;
+    const winEnd = curMs + 18;
+    const firedAt = new Set();
+    for (const n of notes) {
+      if (n.t > winStart && n.t <= winEnd) {
+        ce.laneFlash[n.d] = 1.0;
+        if (mode !== "off") {
+          const isBf = n.d < 4;
+          if (mode === "bf" && !isBf) continue;
+          if (mode === "opp" && isBf) continue;
+          const bucket = Math.round(n.t / 15) * 15;
+          if (!firedAt.has(`${bucket}_${isBf ? 1 : 0}`)) {
+            firedAt.add(`${bucket}_${isBf ? 1 : 0}`);
+            B.playHitsound(B.state.audioCtx.currentTime + 0.005, isBf, false);
+          }
+        }
+      }
+    }
+    ce.lastScheduledGridMs = winEnd;
+  }
+
+  // =========================================================================
+  // SYNCED TV-HEAD VIDEO PREVIEW
+  // =========================================================================
+  function loadPreviewVideo(p) {
+    const vid = $("cePreviewVideo");
+    const btn = $("ceBtnVideoMode");
+    const scrim = $("ceVideoScrim");
+    if (!vid || !btn) return;
+    ce.hasVideo = Boolean(p && p.hasVideo);
+    if (!ce.hasVideo) {
+      try { vid.pause(); } catch (_) {}
+      vid.removeAttribute("src");
+      vid.load();
+      vid.classList.add("hidden");
+      if (scrim) scrim.classList.add("hidden");
+      btn.classList.add("hidden");
+      return;
+    }
+    btn.classList.remove("hidden");
+    const url = `/api/projects/${encodeURIComponent(p.id)}/video?v=${Date.now()}`;
+    if (vid.dataset.sid !== p.id) {
+      vid.dataset.sid = p.id;
+      vid.src = url;
+      vid.muted = true;
+      vid.playsInline = true;
+      vid.load();
+    }
+    applyVideoModeUI();
+  }
+
+  function applyVideoModeUI() {
+    const vid = $("cePreviewVideo");
+    const scrim = $("ceVideoScrim");
+    const cv = $("cePreviewCanvas");
+    const btn = $("ceBtnVideoMode");
+    if (!vid || !btn) return;
+    if (!ce.hasVideo) {
+      vid.classList.add("hidden");
+      if (scrim) scrim.classList.add("hidden");
+      if (cv) cv.style.opacity = "1";
+      return;
+    }
+    const showVid = ce.videoMode !== "off";
+    vid.classList.toggle("hidden", !showVid);
+    if (scrim) scrim.classList.toggle("hidden", ce.videoMode !== "overlay");
+    if (cv) cv.style.opacity = ce.videoMode === "only" ? "0" : "1";
+    btn.classList.toggle("active", showVid);
+    if (ce.videoMode === "overlay") btn.textContent = "🎬 Video + Flechas";
+    else if (ce.videoMode === "only") btn.textContent = "🎬 Solo Video";
+    else btn.textContent = "🎬 Sin Video";
+  }
+
+  function syncPreviewVideo(curSec) {
+    if (!ce.hasVideo || ce.videoMode === "off") return;
+    const vid = $("cePreviewVideo");
+    if (!vid || vid.readyState < 1) return;
+    const rate = B.state.playbackRate || 1.0;
+    const targetT = Math.max(0, Math.min(vid.duration || curSec, curSec));
+    if (B.state.isPlaying) {
+      if (Math.abs(vid.playbackRate - rate) > 0.02) vid.playbackRate = rate;
+      if (Math.abs(vid.currentTime - targetT) > 0.22) {
+        try { vid.currentTime = targetT; } catch (_) {}
+      }
+      if (vid.paused) {
+        vid.play().catch(() => {});
+      }
+    } else {
+      if (!vid.paused) {
+        try { vid.pause(); } catch (_) {}
+      }
+      const now = performance.now();
+      if (Math.abs(vid.currentTime - targetT) > 0.05 && now - ce.lastVideoSyncAt > 75) {
+        ce.lastVideoSyncAt = now;
+        try { vid.currentTime = targetT; } catch (_) {}
+      }
+    }
+  }
+
+  // =========================================================================
+  // TOP FULL-SONG TIMELINE SCRUBBER RENDERER
+  // =========================================================================
+  function renderScrubber(curSec) {
+    const wrap = $("ceScrubWrap");
+    const cv = $("ceScrubCanvas");
     const p = getProject();
-    if (!box || !p) return;
-    const secs = p.sections || [];
-    if (cnt) cnt.textContent = String(secs.length);
-    const meta = B().SEC_META;
-    const fmt = B().fmtShort;
-
-    box.innerHTML = "";
-    secs.forEach((s, i) => {
-      const m = meta[s.type] || meta.silence;
-      const el = document.createElement("div");
-      el.className = "ce-sec-item" + (i === ce.lastSecIdx ? " active" : "");
-      el.dataset.idx = String(i);
-      el.innerHTML = `
-        <div class="ce-sec-left">
-          <span class="ce-sec-dot" style="background:${m.color}"></span>
-          <span>#${i + 1} ${m.label}</span>
-        </div>
-        <span class="ce-sec-time">${fmt(s.t0)}</span>
-      `;
-      el.onclick = () => {
-        B().seekTo(s.t0);
-        scrollToTime(s.t0, 0.22);
-      };
-      box.appendChild(el);
-    });
-  }
-
-  function updateSectionHighlight(curSec) {
-    const hit = B().findSectionAt(curSec);
-    const idx = hit ? hit.idx : -1;
-    if (idx === ce.lastSecIdx) return;
-    ce.lastSecIdx = idx;
-    document.querySelectorAll("#ceSectionList .ce-sec-item").forEach((el) => {
-      el.classList.toggle("active", Number(el.dataset.idx) === idx);
-    });
-  }
-
-  function pruneSelection() {
-    const arr = new Set(getNotes());
-    for (const n of Array.from(ce.selected)) {
-      if (!arr.has(n)) ce.selected.delete(n);
+    if (!wrap || !cv || !p) return;
+    const w = Math.max(120, wrap.clientWidth);
+    const h = Math.max(24, wrap.clientHeight);
+    const dpr = window.devicePixelRatio || 1;
+    if (cv.width !== Math.floor(w * dpr) || cv.height !== Math.floor(h * dpr)) {
+      cv.width = Math.floor(w * dpr);
+      cv.height = Math.floor(h * dpr);
     }
-  }
+    const ctx = cv.getContext("2d");
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, w, h);
 
-  function updateInspectorUI() {
-    pruneSelection();
-    const selArr = Array.from(ce.selected).sort((a, b) => a.t - b.t || a.d - b.d);
-    const n = selArr.length;
+    const dur = Math.max(0.5, p.duration || 1);
 
-    if ($("ceInspCount")) $("ceInspCount").textContent = `${n} sel.`;
-    if ($("cePatScope")) $("cePatScope").textContent = n > 0 ? `${n} sel.` : "Compás actual";
-    if ($("ceStatusSelection")) {
-      $("ceStatusSelection").textContent = n > 0
-        ? `${n} nota${n === 1 ? "" : "s"} seleccionada${n === 1 ? "" : "s"} · Q/E = Cola · Ctrl+C/V · M = Espejo · Del = Borrar`
-        : "Clic = Colocar · Arrastra ↓ = Hold · Clic der. = Borrar · Q/E = Cola";
+    // 1. Section color bands (note: sections use t0 / t1 in app.js!)
+    for (const s of (p.sections || [])) {
+      const s0 = s.t0 ?? s.start ?? 0;
+      const s1 = s.t1 ?? s.end ?? s0;
+      const x0 = (s0 / dur) * w;
+      const x1 = (s1 / dur) * w;
+      const meta = B.SEC_META[s.type] || B.SEC_META.bf;
+      ctx.fillStyle = meta.color;
+      ctx.globalAlpha = 0.24;
+      ctx.fillRect(x0, 0, Math.max(1, x1 - x0), h);
+      ctx.globalAlpha = 0.90;
+      ctx.fillRect(x0, 0, Math.max(1, x1 - x0), 3.5);
     }
+    ctx.globalAlpha = 1.0;
 
-    const pEmpty = $("ceInspEmpty");
-    const pSingle = $("ceInspSingle");
-    const pMulti = $("ceInspMulti");
-    if (!pEmpty || !pSingle || !pMulti) return;
-
-    pEmpty.classList.toggle("hidden", n !== 0);
-    pSingle.classList.toggle("hidden", n !== 1);
-    pMulti.classList.toggle("hidden", n <= 1);
-
-    if (n === 1) {
-      const note = selArr[0];
-      $("ceInspTime").value = Math.round(note.t);
-      $("ceInspLen").value = Math.round(note.l || 0);
-      $("ceInspLane").value = String(note.d);
-    } else if (n > 1) {
-      const t0 = selArr[0].t / 1000.0;
-      const t1 = selArr[selArr.length - 1].t / 1000.0;
-      $("ceInspMultiDesc").textContent = `${n} notas seleccionadas (${B().fmtTime(t0)} → ${B().fmtTime(t1)}). Usa las acciones rápidas o Ctrl+C / Ctrl+V para duplicarlas.`;
-    }
-  }
-
-  function commitNotesChange(keepSelectedRefs = true) {
-    const prevSel = keepSelectedRefs ? Array.from(ce.selected) : [];
-    const sorted = B().dedupeSortNotes(getNotes());
-    setNotes(sorted);
-    ce.selected.clear();
-    if (keepSelectedRefs) {
-      for (const old of prevSel) {
-        const match = sorted.find((x) => Math.abs(x.t - old.t) < 0.5 && x.d === old.d);
-        if (match) ce.selected.add(match);
+    // 2. Crisp compact audio peaks
+    const peaks = (p.instPeaks && p.instPeaks.length) ? p.instPeaks : (p.vocPeaks || []);
+    if (peaks.length) {
+      ctx.fillStyle = "rgba(148, 163, 184, 0.36)";
+      const bars = Math.min(w, 260);
+      const step = w / bars;
+      for (let i = 0; i < bars; i++) {
+        const idx = Math.floor((i / bars) * peaks.length);
+        const amp = Math.min(1, peaks[idx] || 0);
+        const bh = Math.max(1, amp * (h - 9));
+        ctx.fillRect(i * step, h - 2 - bh, Math.max(1, step - 0.5), bh);
       }
     }
-    B().markCustomDirty(true);
-    B().updateDifficultyPills();
-    updateInspectorUI();
+
+    // 3. Subtle note-density micro-ticks along top
+    const notes = getNotes();
+    ctx.fillStyle = "rgba(255, 255, 255, 0.45)";
+    for (let i = 0; i < notes.length; i += Math.max(1, Math.floor(notes.length / 420))) {
+      const nx = ((notes[i].t / 1000.0) / dur) * w;
+      ctx.fillRect(nx, 4, 1.2, 4);
+    }
+
+    // 4. Active loop highlight window
+    if (ce.loopActive) {
+      const lx0 = (ce.loopStartSec / dur) * w;
+      const lx1 = (ce.loopEndSec / dur) * w;
+      ctx.fillStyle = "rgba(16, 185, 129, 0.32)";
+      ctx.fillRect(lx0, 0, Math.max(3, lx1 - lx0), h);
+      ctx.strokeStyle = "#34d399";
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(lx0 + 0.5, 0.5, Math.max(2, lx1 - lx0 - 1), h - 1);
+    }
+
+    // 5. Playhead needle
+    const px = Math.max(1, Math.min(w - 1, (curSec / dur) * w));
+    ctx.fillStyle = B.state.liveRec ? "#ef4444" : (B.state.isPlaying ? "#34d399" : "#38bdf8");
+    ctx.fillRect(px - 1, 0, 2.5, h);
+    ctx.beginPath();
+    ctx.moveTo(px - 4.5, 0);
+    ctx.lineTo(px + 4.5, 0);
+    ctx.lineTo(px, 6);
+    ctx.closePath();
+    ctx.fill();
   }
 
   // =========================================================================
-  // MAIN VERTICAL 8-COLUMN GRID RENDERER (Virtualized 60 FPS!)
+  // CRYSTAL-CLEAR 8-COLUMN VERTICAL GRID RENDERER
   // =========================================================================
   function renderVerticalGrid(curSec) {
-    const sc = $("ceGridScroll");
-    const canvas = $("ceGridCanvas");
     const p = getProject();
-    if (!sc || !canvas || !p) return;
+    const sc = $("ceGridScroll");
+    const cv = $("ceGridCanvas");
+    if (!p || !sc || !cv) return;
 
-    const lm = getLayoutMetrics();
-    const minGridW = Math.max(310, Math.ceil((lm.endX || 312) + 6));
+    const vw = Math.max(240, sc.clientWidth);
+    const vh = Math.max(260, sc.clientHeight);
+    const sbW = Math.max(0, sc.offsetWidth - sc.clientWidth);
+    const m = getGridMetrics(vw);
+    syncHeaderGeometry(m, sbW);
+
     const dpr = window.devicePixelRatio || 1;
-    const vw = Math.max(minGridW, sc.clientWidth || minGridW);
-    const vh = Math.max(260, sc.clientHeight || 420);
-    if (canvas.width !== Math.round(vw * dpr) || canvas.height !== Math.round(vh * dpr)) {
-      canvas.width = Math.round(vw * dpr);
-      canvas.height = Math.round(vh * dpr);
-      canvas.style.width = `${vw}px`;
-      canvas.style.height = `${vh}px`;
+    const targetW = Math.floor(vw * dpr);
+    const targetH = Math.floor(vh * dpr);
+    if (cv.width !== targetW || cv.height !== targetH || cv.style.width !== `${vw}px`) {
+      cv.width = targetW;
+      cv.height = targetH;
+      cv.style.width = `${vw}px`;
+      cv.style.height = `${vh}px`;
     }
 
-    const ctx = canvas.getContext("2d");
-    ctx.save();
-    ctx.scale(dpr, dpr);
+    const ctx = cv.getContext("2d");
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, vw, vh);
 
     const scrollTop = sc.scrollTop;
-    const dur = Math.max(1, Number(p.duration) || 60);
-    const pps = pxPerSec();
+    const dur = p.duration || 1;
     const spb = secPerBeat();
-    const rulerW = lm.rulerW;
-    const cw = lm.cw;
-    const sepX = lm.sepX;
-    const sepW = lm.sepW;
-    const gxEnd = lm.endX;
-    const laneCols = B().LANE_COLORS;
+    const spm = secPerMeasure();
+    const tMin = Math.max(0, yToTime(scrollTop - 80));
+    const tMax = Math.min(dur, yToTime(scrollTop + vh + 80));
+    const pps = pxPerSec();
+    const pxBeat = pxPerBeat();
 
-    const visT0 = Math.max(0, (scrollTop - TOP_PAD - 80) / pps);
-    const visT1 = Math.min(dur, (scrollTop + vh - TOP_PAD + 120) / pps);
-
-    // 1) Base background
-    ctx.fillStyle = "#080a13";
+    // Base dark canvas
+    ctx.fillStyle = "#090c16";
     ctx.fillRect(0, 0, vw, vh);
 
-    // 2) Section background tint strips + left ruler color bars
-    const secs = p.sections || [];
-    const secMeta = B().SEC_META;
-    for (let i = 0; i < secs.length; i++) {
-      const s = secs[i];
-      if (s.t1 < visT0 || s.t0 > visT1) continue;
-      const y0 = tToY(s.t0) - scrollTop;
-      const y1 = tToY(s.t1) - scrollTop;
-      const m = secMeta[s.type] || secMeta.silence;
-      // Subtle column tint showing who owns this section
-      ctx.fillStyle = m.color;
-      ctx.globalAlpha = 0.045;
-      if (s.type === "opp") ctx.fillRect(colX(0), y0, cw * 4, y1 - y0);
-      else if (s.type === "bf" || s.type === "melody") ctx.fillRect(colX(4), y0, cw * 4, y1 - y0);
-      else if (s.type === "duet") ctx.fillRect(colX(0), y0, cw * 8 + SEP_W, y1 - y0);
-      ctx.globalAlpha = 0.85;
+    // 1. Left Ruler background + section accent stripe
+    ctx.fillStyle = "#0e1222";
+    ctx.fillRect(0, 0, m.rulerW, vh);
+    for (const s of (p.sections || [])) {
+      const s0 = s.t0 ?? s.start ?? 0;
+      const s1 = s.t1 ?? s.end ?? s0;
+      if (s1 < tMin || s0 > tMax) continue;
+      const y0 = Math.max(0, timeToY(s0) - scrollTop);
+      const y1 = Math.min(vh, timeToY(s1) - scrollTop);
+      const meta = B.SEC_META[s.type] || B.SEC_META.bf;
+      ctx.fillStyle = meta.color;
       ctx.fillRect(0, y0, 4, Math.max(2, y1 - y0));
-      ctx.globalAlpha = 1.0;
     }
 
-    // 3) Classic FNF Checkerboard Cells (alternating dark/light per beat/subdivision!)
-    const divPerBeat = ce.snap ? (ce.snap / 4) : 4;
-    const rowStepSec = spb / divPerBeat;
-    const firstRow = Math.max(0, Math.floor(visT0 / rowStepSec));
-    const lastRow = Math.min(Math.ceil(dur / rowStepSec), Math.ceil(visT1 / rowStepSec) + 1);
-    const rowH = rowStepSec * pps;
-
-    for (let r = firstRow; r < lastRow; r++) {
-      const y = tToY(r * rowStepSec) - scrollTop;
-      if (y > vh || y + rowH < 0) continue;
-      const drawH = Math.max(1, rowH);
-      for (let c = 0; c < 8; c++) {
-        const isAlt = (r + c) % 2 === 0;
-        if (c < 4) {
-          ctx.fillStyle = isAlt ? "rgba(255, 84, 112, 0.032)" : "rgba(255, 255, 255, 0.014)";
-        } else {
-          ctx.fillStyle = isAlt ? "rgba(0, 240, 255, 0.030)" : "rgba(255, 255, 255, 0.014)";
-        }
-        ctx.fillRect(colX(c), y, cw, drawH);
-      }
-    }
-
-    // 4) Vertical Audio Waveform RIGHT BEHIND the 8 columns (ms-exact vocal visual guide!)
-    if (ce.waveMode !== "off" && p.peaks) {
-      const centerMidX = sepX + sepW * 0.5;
-      const maxHalfW = 3.7 * cw;
-
-      const drawWave = (arr, color) => {
-        if (!arr || arr.length < 2) return;
-        const idx0 = Math.max(0, Math.floor((visT0 / dur) * arr.length));
-        const idx1 = Math.min(arr.length - 1, Math.ceil((visT1 / dur) * arr.length));
-        const binSec = dur / arr.length;
-        const binH = Math.max(1.5, binSec * pps);
-        ctx.fillStyle = color;
-        for (let i = idx0; i <= idx1; i++) {
-          const v = arr[i];
-          if (v < 0.025) continue;
-          const wy = tToY(i * binSec) - scrollTop;
-          const bw = v * maxHalfW;
-          ctx.fillRect(centerMidX - bw, wy, bw * 2, binH + 0.5);
-        }
-      };
-      if (ce.waveMode === "inst" || ce.waveMode === "both") {
-        drawWave(p.peaks.inst, "rgba(56, 189, 248, 0.14)");
-      }
-      if (ce.waveMode === "vocals" || ce.waveMode === "both") {
-        drawWave(p.peaks.vocals, "rgba(255, 46, 147, 0.22)");
-      }
-    }
-
-    // 5) Vertical Column Lines + Gold Center Separator
-    ctx.lineWidth = 1;
-    for (let c = 0; c <= 8; c++) {
-      if (c === 4) continue;
-      const x = c < 4 ? (rulerW + c * cw) : (lm.bfX + (c - 4) * cw);
-      ctx.strokeStyle = (c === 0 || c === 8) ? "rgba(255,255,255,0.16)" : "rgba(255,255,255,0.065)";
-      ctx.beginPath();
-      ctx.moveTo(x, 0);
-      ctx.lineTo(x, vh);
-      ctx.stroke();
-    }
-    ctx.fillStyle = "rgba(249, 207, 81, 0.16)";
-    ctx.fillRect(sepX, 0, sepW, vh);
-    ctx.strokeStyle = "rgba(249, 207, 81, 0.55)";
-    ctx.beginPath();
-    ctx.moveTo(sepX, 0); ctx.lineTo(sepX, vh);
-    ctx.moveTo(sepX + sepW, 0); ctx.lineTo(sepX + sepW, vh);
-    ctx.stroke();
-
-    // 6) Horizontal Measure / Beat / Subdivision Lines + Left Ruler Labels
-    ctx.fillStyle = "#0e121f";
-    ctx.fillRect(4, 0, rulerW - 4, vh);
-    ctx.strokeStyle = "rgba(255,255,255,0.12)";
-    ctx.beginPath();
-    ctx.moveTo(rulerW, 0);
-    ctx.lineTo(rulerW, vh);
-    ctx.stroke();
-
-    const stepsPerMeasure = Math.round(divPerBeat * 4);
-    for (let r = firstRow; r <= lastRow; r++) {
-      const t = r * rowStepSec;
-      const y = Math.round(tToY(t) - scrollTop) + 0.5;
-      if (y < -2 || y > vh + 2) continue;
-
-      const isMeasure = (r % stepsPerMeasure === 0);
-      const isBeat = (r % Math.round(divPerBeat) === 0);
-      const isHalfBeat = !isBeat && (divPerBeat % 2 === 0) && (r % Math.round(divPerBeat / 2) === 0);
-
-      if (isMeasure) {
-        ctx.strokeStyle = "rgba(249, 207, 81, 0.62)";
-        ctx.lineWidth = 1.6;
-      } else if (isBeat) {
-        ctx.strokeStyle = "rgba(148, 163, 184, 0.28)";
-        ctx.lineWidth = 1.1;
-      } else if (isHalfBeat) {
-        ctx.strokeStyle = "rgba(56, 189, 248, 0.14)";
-        ctx.lineWidth = 1;
-      } else {
-        ctx.strokeStyle = "rgba(255, 255, 255, 0.055)";
-        ctx.lineWidth = 1;
-      }
-
-      ctx.beginPath();
-      ctx.moveTo(rulerW, y);
-      ctx.lineTo(gxEnd, y);
-      ctx.stroke();
-
-      if (isMeasure) {
-        const mNum = Math.floor(r / stepsPerMeasure) + 1;
-        ctx.font = "700 11px 'JetBrains Mono', monospace";
-        ctx.fillStyle = "#f9cf51";
-        ctx.textAlign = "right";
-        ctx.fillText(`#${mNum}`, rulerW - 7, y + 12);
-        ctx.font = "500 9.5px 'JetBrains Mono', monospace";
-        ctx.fillStyle = "#64748b";
-        ctx.fillText(B().fmtShort(t), rulerW - 7, y + 23);
-      } else if (isBeat && rowH * divPerBeat >= 62) {
-        const bInM = (Math.floor(r / divPerBeat) % 4) + 1;
-        ctx.font = "500 9.5px 'JetBrains Mono', monospace";
-        ctx.fillStyle = "rgba(148,163,184,0.45)";
-        ctx.textAlign = "right";
-        ctx.fillText(`.${bInM}`, rulerW - 8, y + 10);
-      }
-    }
-
-    // 7) Right Gutter: Synced Lyrics alongside their exact vertical time!
-    const gutterW = vw - gxEnd;
-    if (gutterW > 55) {
-      ctx.fillStyle = "#0b0e19";
-      ctx.fillRect(gxEnd, 0, gutterW, vh);
-      ctx.strokeStyle = "rgba(255,255,255,0.10)";
+    // 2. Dedicated Clean Side Waveform Strip (when waveMode === "side")
+    if (m.showSideWave) {
+      ctx.fillStyle = "#0b101d";
+      ctx.fillRect(m.rulerW, 0, m.waveW, vh);
+      drawSideWaveform(ctx, p, m.rulerW, m.waveW, scrollTop, vh, dur);
+      ctx.strokeStyle = "rgba(148, 163, 184, 0.22)";
       ctx.lineWidth = 1;
       ctx.beginPath();
-      ctx.moveTo(gxEnd, 0);
-      ctx.lineTo(gxEnd, vh);
+      ctx.moveTo(m.rulerW + m.waveW - 0.5, 0);
+      ctx.lineTo(m.rulerW + m.waveW - 0.5, vh);
       ctx.stroke();
+    }
 
-      const synced = p.syncedLyrics || [];
-      ctx.font = "500 11px Inter, sans-serif";
-      ctx.textAlign = "left";
-      let lastLyricY = -999;
-      for (let i = 0; i < synced.length; i++) {
-        const ln = synced[i];
-        if (ln.t1 < visT0 || ln.t0 > visT1) continue;
-        const ly = tToY(ln.t0) - scrollTop;
-        if (ly - lastLyricY < 16) continue;
-        const activeNow = curSec >= ln.t0 - 0.05 && curSec <= ln.t1 + 0.05;
-        ctx.fillStyle = activeNow ? "#38bdf8" : "rgba(148, 163, 184, 0.72)";
-        const raw = String(ln.text || "").replace(/\n/g, " ").trim();
-        const maxCh = Math.max(8, Math.floor((gutterW - 16) / 6.3));
-        const txt = raw.length > maxCh ? raw.slice(0, maxCh - 1) + "…" : raw;
-        ctx.fillText(txt, gxEnd + 8, ly + 4);
-        lastLyricY = ly;
+    // 3. Crisp High-Contrast 8-Column Checkerboard (Rival left vs BF right)
+    const firstBeatIdx = Math.max(-1, Math.floor((tMin - ce.gridPhaseSec) / spb));
+    const lastBeatIdx = Math.ceil((tMax - ce.gridPhaseSec) / spb);
+
+    for (let c = 0; c < 8; c++) {
+      const cx = colToX(c, m);
+      const isOpp = c < 4;
+      // Column base fill
+      ctx.fillStyle = isOpp
+        ? (c % 2 === 0 ? "#101220" : "#131626")
+        : (c % 2 === 0 ? "#0d1524" : "#111b2e");
+      ctx.fillRect(cx, 0, m.cw, vh);
+
+      // Beat checkerboard cells (crisp contrast so every beat & lane is obvious!)
+      for (let b = firstBeatIdx; b <= lastBeatIdx; b++) {
+        if ((b + c) % 2 !== 0) continue;
+        const bt = ce.gridPhaseSec + b * spb;
+        const y0 = timeToY(bt) - scrollTop;
+        const y1 = timeToY(bt + spb) - scrollTop;
+        if (y1 < 0 || y0 > vh) continue;
+        ctx.fillStyle = isOpp ? "rgba(244, 63, 94, 0.045)" : "rgba(56, 189, 248, 0.052)";
+        ctx.fillRect(cx, y0, m.cw, Math.max(1, y1 - y0));
       }
     }
 
-    // 8) Hover Ghost Note Preview (exact snapped cell before click!)
-    if (ce.hover && ce.tool === "brush" && !ce.drag) {
-      const hy = tToY(ce.hover.tSec) - scrollTop;
-      const hx = colX(ce.hover.col) + cw * 0.5;
-      const hd = colToD(ce.hover.col);
-      ctx.save();
-      ctx.globalAlpha = 0.34;
-      ctx.fillStyle = laneCols[hd % 4];
-      ctx.fillRect(colX(ce.hover.col) + 1, hy - Math.min(18, rowH * 0.5), cw - 2, Math.min(36, Math.max(12, rowH)));
-      ctx.globalAlpha = 0.70;
-      B().drawArrow(ctx, hx, hy, Math.min(32, cw * 0.72), hd % 4, laneCols[hd % 4], "#ffffff", 1.5);
-      ctx.restore();
+    // Optional behind-grid translucent waveform (only if user picks vocals/inst/both)
+    if (ce.waveMode !== "side" && ce.waveMode !== "off") {
+      drawBehindWaveform(ctx, p, m, scrollTop, vh, dur);
     }
 
-    // 9) Notes: Vertical Sustain Tails + Real Vector FNF Arrows + Selection Halos!
+    // 4. Crisp vertical lane dividers + Golden Center Separator
+    ctx.strokeStyle = "rgba(255, 255, 255, 0.10)";
+    ctx.lineWidth = 1;
+    for (let c = 0; c <= 4; c++) {
+      const lx = m.gx0 + c * m.cw + 0.5;
+      ctx.beginPath(); ctx.moveTo(lx, 0); ctx.lineTo(lx, vh); ctx.stroke();
+    }
+    for (let c = 0; c <= 4; c++) {
+      const lx = m.sepX + m.sepW + c * m.cw + 0.5;
+      ctx.beginPath(); ctx.moveTo(lx, 0); ctx.lineTo(lx, vh); ctx.stroke();
+    }
+    // Center Rival | BF golden bar
+    ctx.fillStyle = "rgba(250, 204, 21, 0.14)";
+    ctx.fillRect(m.sepX, 0, m.sepW, vh);
+    ctx.strokeStyle = "rgba(250, 204, 21, 0.55)";
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(m.sepX + 0.5, 0); ctx.lineTo(m.sepX + 0.5, vh);
+    ctx.moveTo(m.sepX + m.sepW - 0.5, 0); ctx.lineTo(m.sepX + m.sepW - 0.5, vh);
+    ctx.stroke();
+
+    // 5. Color-Coded Horizontal Subdivision, Beat & Measure Lines
+    const subDiv = ce.snap > 0 ? ce.snap : 16;
+    const subPerBeat = subDiv / 4;
+    const isTriplet = (subDiv === 12 || subDiv === 24);
+    const stepSec = spm / subDiv;
+    const firstStep = Math.floor((tMin - ce.gridPhaseSec) / stepSec) - 1;
+    const lastStep = Math.ceil((tMax - ce.gridPhaseSec) / stepSec) + 1;
+
+    for (let k = firstStep; k <= lastStep; k++) {
+      const ts = ce.gridPhaseSec + k * stepSec;
+      if (ts < -0.02 || ts > dur + 0.005) continue;
+      const drawTs = Math.max(0, ts);
+      const y = Math.round(timeToY(drawTs) - scrollTop) + 0.5;
+      if (y < -4 || y > vh + 4) continue;
+
+      const stepInMeasure = ((k % subDiv) + subDiv) % subDiv;
+      const isMeasure = stepInMeasure === 0;
+      const isBeat = !isMeasure && (subPerBeat >= 1) && (stepInMeasure % Math.round(subPerBeat) === 0);
+      const isHalfBeat = !isMeasure && !isBeat && (subDiv % 8 === 0) && (stepInMeasure % (subDiv / 8) === 0);
+
+      if (isMeasure) {
+        ctx.strokeStyle = "rgba(250, 204, 21, 0.72)";
+        ctx.lineWidth = 2;
+      } else if (isBeat) {
+        ctx.strokeStyle = "rgba(226, 232, 240, 0.34)";
+        ctx.lineWidth = 1.2;
+      } else if (isHalfBeat) {
+        ctx.strokeStyle = "rgba(56, 189, 248, 0.22)";
+        ctx.lineWidth = 1;
+      } else if (pxBeat / subPerBeat >= 10) {
+        ctx.strokeStyle = isTriplet ? "rgba(192, 132, 252, 0.20)" : "rgba(148, 163, 184, 0.12)";
+        ctx.lineWidth = 1;
+      } else {
+        continue;
+      }
+      ctx.beginPath();
+      ctx.moveTo(m.gx0, y);
+      ctx.lineTo(m.gxEnd, y);
+      ctx.stroke();
+
+      // Crisp Ruler Labels
+      if (isMeasure) {
+        const mNum = Math.floor(k / subDiv) + 1;
+        if (mNum >= 1) {
+          ctx.fillStyle = "rgba(250, 204, 21, 0.16)";
+          ctx.fillRect(5, y - 9, m.rulerW - 8, 17);
+          ctx.fillStyle = "#fde047";
+          ctx.font = "bold 10px ui-monospace, Consolas, monospace";
+          ctx.textAlign = "right";
+          ctx.textBaseline = "middle";
+          ctx.fillText(`#${mNum}`, m.rulerW - 6, y);
+          if (m.rulerW >= 46) {
+            ctx.fillStyle = "#94a3b8";
+            ctx.font = "8.5px ui-monospace, Consolas, monospace";
+            ctx.fillText(B.fmtShort(drawTs), m.rulerW - 6, y + 13);
+          }
+        }
+      } else if (isBeat && pxBeat >= 44) {
+        const bNum = Math.floor(stepInMeasure / subPerBeat) + 1;
+        ctx.fillStyle = "rgba(148, 163, 184, 0.65)";
+        ctx.font = "9.5px ui-monospace, Consolas, monospace";
+        ctx.textAlign = "right";
+        ctx.textBaseline = "middle";
+        ctx.fillText(`·${bNum}`, m.rulerW - 8, y);
+      }
+    }
+
+    // 6. Active Loop Region Highlight
+    if (ce.loopActive) {
+      const ly0 = timeToY(ce.loopStartSec) - scrollTop;
+      const ly1 = timeToY(ce.loopEndSec) - scrollTop;
+      if (ly1 >= 0 && ly0 <= vh) {
+        ctx.fillStyle = "rgba(16, 185, 129, 0.09)";
+        ctx.fillRect(m.gx0, Math.max(0, ly0), m.gxEnd - m.gx0, Math.min(vh, ly1) - Math.max(0, ly0));
+        // Left glowing bracket
+        ctx.fillStyle = "#34d399";
+        ctx.fillRect(m.rulerW - 4, Math.max(0, ly0), 4, Math.max(2, Math.min(vh, ly1) - Math.max(0, ly0)));
+        // Boundary lines
+        ctx.strokeStyle = "#34d399";
+        ctx.lineWidth = 2;
+        ctx.setLineDash([6, 4]);
+        if (ly0 >= -2 && ly0 <= vh + 2) {
+          ctx.beginPath(); ctx.moveTo(m.gx0, ly0); ctx.lineTo(m.gxEnd, ly0); ctx.stroke();
+        }
+        if (ly1 >= -2 && ly1 <= vh + 2) {
+          ctx.beginPath(); ctx.moveTo(m.gx0, ly1); ctx.lineTo(m.gxEnd, ly1); ctx.stroke();
+        }
+        ctx.setLineDash([]);
+        if (ly0 >= 6 && ly0 <= vh - 16) {
+          ctx.fillStyle = "rgba(16, 185, 129, 0.92)";
+          ctx.fillRect(m.gx0 + 6, ly0 + 4, 62, 16);
+          ctx.fillStyle = "#042f2e";
+          ctx.font = "bold 9.5px ui-monospace, Consolas, monospace";
+          ctx.textAlign = "left";
+          ctx.textBaseline = "middle";
+          ctx.fillText("⟲ BUCLE", m.gx0 + 11, ly0 + 12);
+        }
+      }
+    }
+
+    // 7. Right Synced Lyrics Column (only shown when song actually has lyrics!)
+    if (m.showLyric && vw > m.gxEnd + 24) {
+      ctx.fillStyle = "#0c101d";
+      ctx.fillRect(m.gxEnd, 0, vw - m.gxEnd, vh);
+      ctx.strokeStyle = "rgba(148, 163, 184, 0.18)";
+      ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.moveTo(m.gxEnd + 0.5, 0); ctx.lineTo(m.gxEnd + 0.5, vh); ctx.stroke();
+      ctx.font = "11px Inter, system-ui, sans-serif";
+      ctx.textAlign = "left";
+      ctx.textBaseline = "middle";
+      const maxChars = Math.max(10, Math.floor((vw - m.gxEnd - 16) / 6.4));
+      for (const l of (p.syncedLyrics || [])) {
+        if (l.time < tMin - 0.5 || l.time > tMax + 0.5) continue;
+        const y = timeToY(l.time) - scrollTop;
+        if (y < -12 || y > vh + 12) continue;
+        const isNow = Math.abs(l.time - curSec) < 1.2;
+        ctx.fillStyle = isNow ? "#38bdf8" : "rgba(203, 213, 225, 0.72)";
+        const txt = (l.text || "").length > maxChars ? `${l.text.slice(0, maxChars - 1)}…` : (l.text || "");
+        ctx.fillText(txt, m.gxEnd + 10, y);
+      }
+    }
+
+    // 8. Hover Row / Column Highlight + Cell Target Box (BEFORE clicking!)
+    if (ce.hover && ce.hover.col >= 0 && !ce.drag) {
+      const hCol = ce.hover.col;
+      const hx = colToX(hCol, m);
+      const hy = timeToY(ce.hover.snappedSec) - scrollTop;
+      const cellH = Math.max(14, Math.min(34, stepDurationSec() * pps));
+
+      // Subtle vertical column spotlight & horizontal row spotlight
+      ctx.fillStyle = "rgba(255, 255, 255, 0.032)";
+      ctx.fillRect(hx, 0, m.cw, vh);
+      ctx.fillStyle = "rgba(255, 255, 255, 0.04)";
+      ctx.fillRect(m.gx0, hy - cellH / 2, m.gxEnd - m.gx0, cellH);
+
+      if (ce.tool === "brush" && !ce.hover.note) {
+        const colColor = B.LANE_COLORS[ce.hover.d % 4];
+        // Glowing target cell frame
+        ctx.save();
+        ctx.fillStyle = `${colColor}22`;
+        ctx.fillRect(hx + 2, hy - cellH / 2, m.cw - 4, cellH);
+        ctx.strokeStyle = colColor;
+        ctx.lineWidth = 1.6;
+        ctx.strokeRect(hx + 2.5, hy - cellH / 2 + 0.5, m.cw - 5, cellH - 1);
+        B.drawArrow(ctx, hx + m.cw / 2, hy, Math.max(20, Math.min(34, m.cw * 0.58)), ce.hover.d % 4, colColor, "#ffffff", 0.58);
+        ctx.restore();
+      }
+    }
+
+    // 9. Pattern Hover Ghost Preview (shows beginners EXACTLY what pattern card will do!)
+    if (ce.hoverPattern && !ce.drag) {
+      const preview = computePatternPreview(ce.hoverPattern, curSec);
+      if (preview && preview.length) {
+        const gSize = Math.max(20, Math.min(34, m.cw * 0.58));
+        ctx.save();
+        for (const gn of preview) {
+          const col = D_TO_COL[gn.d];
+          if (col === undefined) continue;
+          const gy = timeToY(gn.t / 1000.0) - scrollTop;
+          if (gy < -30 || gy > vh + 30) continue;
+          const gx = colToX(col, m) + m.cw / 2;
+          const colColor = B.LANE_COLORS[gn.d % 4];
+          ctx.fillStyle = "rgba(56, 189, 248, 0.22)";
+          ctx.beginPath();
+          ctx.arc(gx, gy, gSize * 0.58, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.strokeStyle = "#38bdf8";
+          ctx.lineWidth = 1.5;
+          ctx.stroke();
+          B.drawArrow(ctx, gx, gy, gSize, gn.d % 4, colColor, "#ffffff", 0.85);
+        }
+        ctx.restore();
+      }
+    }
+
+    // 10. Existing Notes & Hold Tails
     const notes = getNotes();
-    const arrowSz = Math.min(34, cw * 0.74);
+    const arrowSize = Math.max(20, Math.min(38, m.cw * 0.64));
+    const tailW = Math.max(8, Math.min(13, m.cw * 0.21));
 
-    // Pass A: Sustain tails first so arrows sit crisply on top
-    for (let i = 0; i < notes.length; i++) {
-      const n = notes[i];
-      if (!n.l || n.l <= 0) continue;
-      const nt0 = n.t / 1000.0;
-      const nt1 = (n.t + n.l) / 1000.0;
-      if (nt1 < visT0 || nt0 > visT1) continue;
-
-      const col = dToCol(n.d);
-      const cx = colX(col) + cw * 0.5;
-      const y0 = tToY(nt0) - scrollTop;
-      const y1 = tToY(nt1) - scrollTop;
-      const cHex = laneCols[n.d % 4];
-      const isSel = ce.selected.has(n);
+    // Pass A: Hold tails behind heads
+    for (const n of notes) {
+      if (!n.l || n.l <= 20) continue;
+      const ts = n.t / 1000.0;
+      const te = (n.t + n.l) / 1000.0;
+      if (te < tMin - 0.2 || ts > tMax + 0.2) continue;
+      const col = D_TO_COL[n.d];
+      if (col === undefined) continue;
+      const cx = colToX(col, m) + m.cw / 2;
+      const y0 = timeToY(ts) - scrollTop;
+      const y1 = timeToY(te) - scrollTop;
+      const color = B.LANE_COLORS[n.d % 4];
+      const isSel = ce.selectedKeys.has(noteKey(n));
 
       ctx.save();
-      ctx.fillStyle = cHex;
-      ctx.globalAlpha = isSel ? 0.62 : 0.42;
-      ctx.beginPath();
-      ctx.roundRect(cx - 6, y0, 12, Math.max(8, y1 - y0), [0, 0, 6, 6]);
-      ctx.fill();
-
-      ctx.fillStyle = "#ffffff";
-      ctx.globalAlpha = 0.28;
-      ctx.fillRect(cx - 2, y0 + 2, 4, Math.max(4, y1 - y0 - 6));
-
-      // Draggable tail handle bar at bottom of Hold!
+      ctx.globalAlpha = isSel ? 0.92 : 0.62;
+      ctx.fillStyle = color;
+      ctx.fillRect(cx - tailW / 2, y0, tailW, Math.max(4, y1 - y0));
+      // Golden draggable bottom cap
       ctx.globalAlpha = 1.0;
-      ctx.fillStyle = isSel ? "#ffffff" : "#f9cf51";
+      ctx.fillStyle = isSel ? "#ffffff" : "#facc15";
       ctx.beginPath();
-      ctx.roundRect(cx - 10, y1 - 3, 20, 6, 3);
+      ctx.roundRect(cx - tailW * 0.9, y1 - 4, tailW * 1.8, 8, 4);
       ctx.fill();
       ctx.restore();
     }
 
     // Pass B: Arrow heads
-    for (let i = 0; i < notes.length; i++) {
-      const n = notes[i];
-      const nt = n.t / 1000.0;
-      if (nt < visT0 - 0.1 || nt > visT1 + 0.1) continue;
-
-      const col = dToCol(n.d);
-      const cx = colX(col) + cw * 0.5;
-      const cy = tToY(nt) - scrollTop;
-      const cHex = laneCols[n.d % 4];
-      const isSel = ce.selected.has(n);
+    for (const n of notes) {
+      const ts = n.t / 1000.0;
+      if (ts < tMin - 0.1 || ts > tMax + 0.1) continue;
+      const col = D_TO_COL[n.d];
+      if (col === undefined) continue;
+      const cx = colToX(col, m) + m.cw / 2;
+      const cy = timeToY(ts) - scrollTop;
+      const isSel = ce.selectedKeys.has(noteKey(n));
+      const isHovered = ce.hover && ce.hover.note === n;
 
       if (isSel) {
-        ctx.save();
-        ctx.fillStyle = "rgba(255, 255, 255, 0.16)";
-        ctx.strokeStyle = "#f9cf51";
+        ctx.fillStyle = "rgba(56, 189, 248, 0.28)";
+        ctx.strokeStyle = "#38bdf8";
         ctx.lineWidth = 2;
         ctx.beginPath();
-        ctx.roundRect(colX(col) + 2, cy - arrowSz * 0.56, cw - 4, arrowSz * 1.12, 6);
+        ctx.roundRect(cx - m.cw * 0.44, cy - arrowSize * 0.56, m.cw * 0.88, arrowSize * 1.12, 7);
         ctx.fill();
         ctx.stroke();
-        ctx.restore();
+      } else if (isHovered) {
+        const eraseLook = ce.tool === "erase";
+        ctx.strokeStyle = eraseLook ? "#f87171" : "rgba(255, 255, 255, 0.65)";
+        ctx.fillStyle = eraseLook ? "rgba(239, 68, 68, 0.22)" : "rgba(255, 255, 255, 0.08)";
+        ctx.lineWidth = 1.8;
+        ctx.beginPath();
+        ctx.roundRect(cx - m.cw * 0.44, cy - arrowSize * 0.56, m.cw * 0.88, arrowSize * 1.12, 7);
+        ctx.fill();
+        ctx.stroke();
       }
-
-      B().drawArrow(ctx, cx, cy, arrowSz, n.d % 4, cHex, isSel ? "#f9cf51" : "#0b0d18", isSel ? 2.4 : 2.0);
+      const noteColor = B.LANE_COLORS[n.d % 4];
+      B.drawArrow(ctx, cx, cy, arrowSize, n.d % 4, noteColor, isSel ? "#ffffff" : "#0b0e18", 1.0);
     }
 
-    // 10) Box-Select Marquee Rectangle
-    if (ce.marquee) {
-      const mx0 = Math.min(ce.marquee.x0, ce.marquee.x1);
-      const mx1 = Math.max(ce.marquee.x0, ce.marquee.x1);
-      const my0 = Math.min(ce.marquee.y0, ce.marquee.y1) - scrollTop;
-      const my1 = Math.max(ce.marquee.y0, ce.marquee.y1) - scrollTop;
-      ctx.save();
-      ctx.fillStyle = "rgba(59, 130, 246, 0.18)";
-      ctx.strokeStyle = "rgba(96, 165, 250, 0.92)";
+    // 11. Marquee Selection Box
+    if (ce.drag && ce.drag.kind === "marquee") {
+      const x0 = Math.min(ce.drag.x0, ce.drag.x1);
+      const y0 = Math.min(ce.drag.y0, ce.drag.y1) - scrollTop;
+      const rw = Math.abs(ce.drag.x1 - ce.drag.x0);
+      const rh = Math.abs(ce.drag.y1 - ce.drag.y0);
+      ctx.fillStyle = "rgba(56, 189, 248, 0.16)";
+      ctx.strokeStyle = "#38bdf8";
       ctx.lineWidth = 1.5;
-      ctx.fillRect(mx0, my0, mx1 - mx0, my1 - my0);
-      ctx.strokeRect(mx0, my0, mx1 - mx0, my1 - my0);
-      ctx.restore();
+      ctx.fillRect(x0, y0, rw, rh);
+      ctx.strokeRect(x0, y0, rw, rh);
     }
 
-    // 11) Glowing Horizontal Playhead Line!
-    const py = tToY(curSec) - scrollTop;
-    if (py >= -4 && py <= vh + 4) {
-      ctx.save();
-      ctx.strokeStyle = "#f9cf51";
-      ctx.lineWidth = 2.4;
-      ctx.shadowColor = "rgba(249, 207, 81, 0.65)";
-      ctx.shadowBlur = 8;
+    // 12. Bold Active Playhead Bar + Floating Timestamp Tag
+    const py = timeToY(curSec) - scrollTop;
+    if (py >= -6 && py <= vh + 6) {
+      const phColor = B.state.liveRec ? "#ef4444" : (B.state.isPlaying ? "#34d399" : "#38bdf8");
+      ctx.strokeStyle = phColor;
+      ctx.lineWidth = 2.5;
       ctx.beginPath();
-      ctx.moveTo(0, py);
-      ctx.lineTo(vw, py);
+      ctx.moveTo(m.rulerW, py);
+      ctx.lineTo(m.gxEnd, py);
       ctx.stroke();
-      // Playhead left triangle marker
-      ctx.fillStyle = "#f9cf51";
+
+      // Playhead pill on left ruler
+      ctx.fillStyle = phColor;
       ctx.beginPath();
-      ctx.moveTo(4, py - 6);
-      ctx.lineTo(14, py);
-      ctx.lineTo(4, py + 6);
-      ctx.closePath();
+      ctx.roundRect(3, py - 9, m.rulerW - 6, 18, 4);
       ctx.fill();
-      ctx.restore();
+      ctx.fillStyle = "#04111d";
+      ctx.font = "bold 9.5px ui-monospace, Consolas, monospace";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(B.fmtShort(curSec), m.rulerW / 2, py);
     }
 
-    ctx.restore();
+    // 13. Floating Hover Coordinate Pill (near hovered cell when not dragging)
+    if (ce.hover && ce.hover.col >= 0 && !ce.drag && ce.tool === "brush") {
+      const hy = timeToY(ce.hover.snappedSec) - scrollTop;
+      const hx = colToX(ce.hover.col, m);
+      const tip = ce.hover.note
+        ? (ce.hover.part === "hold" ? "↕ Arrastra cola Hold" : `${LANE_NAMES[ce.hover.note.d]} · Arrastra o Clic der. borrar`)
+        : `${LANE_NAMES[ce.hover.d]} · ${B.fmtTime(ce.hover.snappedSec)}`;
+      ctx.font = "600 10px ui-monospace, Consolas, monospace";
+      const tw = ctx.measureText(tip).width + 14;
+      const tx = Math.max(m.gx0 + 4, Math.min(m.gxEnd - tw - 4, hx + m.cw / 2 - tw / 2));
+      const ty = hy > 34 ? hy - 28 : hy + 18;
+      ctx.fillStyle = "rgba(8, 12, 24, 0.92)";
+      ctx.strokeStyle = ce.hover.note ? "rgba(255,255,255,0.4)" : B.LANE_COLORS[ce.hover.d % 4];
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.roundRect(tx, ty, tw, 18, 4);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = "#f8fafc";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(tip, tx + tw / 2, ty + 9);
+    }
+  }
+
+  function drawSideWaveform(ctx, p, x0, w, scrollTop, vh, dur) {
+    const midX = x0 + w / 2;
+    const maxHalf = (w / 2) - 4;
+    const voc = p.vocPeaks || [];
+    const inst = p.instPeaks || [];
+
+    const drawStrip = (peaks, color) => {
+      if (!peaks.length) return;
+      ctx.fillStyle = color;
+      for (let py = 0; py < vh; py += 2) {
+        const ts = yToTime(scrollTop + py);
+        if (ts < 0 || ts > dur) continue;
+        const idx = Math.min(peaks.length - 1, Math.floor((ts / dur) * peaks.length));
+        const amp = Math.min(1, peaks[idx] || 0);
+        const hw = amp * maxHalf;
+        if (hw > 0.6) {
+          ctx.fillRect(midX - hw, py, hw * 2, 1.8);
+        }
+      }
+    };
+    drawStrip(inst, "rgba(56, 189, 248, 0.48)");
+    drawStrip(voc, "rgba(244, 114, 182, 0.68)");
+    // Center axis hairline
+    ctx.strokeStyle = "rgba(148, 163, 184, 0.22)";
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(midX + 0.5, 0);
+    ctx.lineTo(midX + 0.5, vh);
+    ctx.stroke();
+  }
+
+  function drawBehindWaveform(ctx, p, m, scrollTop, vh, dur) {
+    const midX = m.sepX + m.sepW / 2;
+    const maxHalfW = 3.6 * m.cw;
+    const drawPeaks = (peaks, fillCol, strokeCol) => {
+      if (!peaks || !peaks.length) return;
+      ctx.beginPath();
+      let started = false;
+      const ptsR = [];
+      const ptsL = [];
+      for (let py = 0; py <= vh; py += 4) {
+        const ts = yToTime(scrollTop + py);
+        if (ts < 0 || ts > dur) continue;
+        const idx = Math.min(peaks.length - 1, Math.floor((ts / dur) * peaks.length));
+        const amp = Math.min(1, peaks[idx] || 0);
+        const hw = amp * maxHalfW;
+        ptsR.push([midX + hw, py]);
+        ptsL.push([midX - hw, py]);
+      }
+      if (ptsR.length < 2) return;
+      ctx.moveTo(ptsR[0][0], ptsR[0][1]);
+      for (let i = 1; i < ptsR.length; i++) ctx.lineTo(ptsR[i][0], ptsR[i][1]);
+      for (let i = ptsL.length - 1; i >= 0; i--) ctx.lineTo(ptsL[i][0], ptsL[i][1]);
+      ctx.closePath();
+      ctx.fillStyle = fillCol;
+      ctx.fill();
+      ctx.strokeStyle = strokeCol;
+      ctx.lineWidth = 1;
+      ctx.stroke();
+    };
+    if (ce.waveMode === "inst" || ce.waveMode === "both") {
+      drawPeaks(p.instPeaks, "rgba(56, 189, 248, 0.08)", "rgba(56, 189, 248, 0.28)");
+    }
+    if (ce.waveMode === "vocals" || ce.waveMode === "both") {
+      drawPeaks(p.vocPeaks, "rgba(244, 114, 182, 0.09)", "rgba(244, 114, 182, 0.32)");
+    }
   }
 
   // =========================================================================
-  // SIDE-BY-SIDE LIVE MINI-HIGHWAY PREVIEW CANVAS
+  // RIGHT PANEL LIVE MINI-HIGHWAY RENDERER
   // =========================================================================
-  function renderMiniHighway(curSec) {
-    const canvas = $("cePreviewCanvas");
+  function renderLivePreview(curSec) {
+    const cv = $("cePreviewCanvas");
     const p = getProject();
-    if (!canvas || !p) return;
-
+    if (!cv || !p) return;
+    const rect = cv.parentElement.getBoundingClientRect();
+    const w = Math.max(220, Math.floor(rect.width));
+    const h = Math.max(160, Math.floor(rect.height));
     const dpr = window.devicePixelRatio || 1;
-    const w = canvas.clientWidth || 272;
-    const h = canvas.clientHeight || 196;
-    if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) {
-      canvas.width = Math.round(w * dpr);
-      canvas.height = Math.round(h * dpr);
+    if (cv.width !== Math.floor(w * dpr) || cv.height !== Math.floor(h * dpr)) {
+      cv.width = Math.floor(w * dpr);
+      cv.height = Math.floor(h * dpr);
+    }
+    const ctx = cv.getContext("2d");
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, w, h);
+
+    // Transparent when video overlay is visible, dark gradient otherwise
+    if (!ce.hasVideo || ce.videoMode === "off") {
+      const grad = ctx.createLinearGradient(0, 0, 0, h);
+      grad.addColorStop(0, "#0b1022");
+      grad.addColorStop(1, "#060812");
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, w, h);
     }
 
-    const ctx = canvas.getContext("2d");
-    ctx.save();
-    ctx.scale(dpr, dpr);
+    const receptorY = 44;
+    const laneSize = Math.min(26, (w - 26) / 9.2);
+    const gap = Math.max(2, laneSize * 0.14);
+    const blockW = 4 * laneSize + 3 * gap;
+    const oppX0 = w * 0.25 - blockW / 2;
+    const bfX0 = w * 0.75 - blockW / 2;
 
-    ctx.fillStyle = "#080a14";
-    ctx.fillRect(0, 0, w, h);
-
-    const receptorY = 38;
-    const laneStep = Math.min(28, (w * 0.44) / 4);
-    const arrowSz = Math.min(22, laneStep * 0.78);
-    const laneX = (d) => (d >= 4 ? w * 0.25 : w * 0.75) + ((d % 4) - 1.5) * laneStep;
-    const laneCols = B().LANE_COLORS;
-
-    // Divider + labels
-    ctx.strokeStyle = "rgba(255,255,255,0.10)";
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    ctx.moveTo(w / 2, 0);
-    ctx.lineTo(w / 2, h);
-    ctx.stroke();
-
-    ctx.font = "700 9.5px Inter, sans-serif";
+    ctx.font = "bold 9px Inter, system-ui, sans-serif";
     ctx.textAlign = "center";
-    ctx.fillStyle = "#ff6b8b";
-    ctx.fillText("RIVAL", w * 0.25, 13);
+    ctx.fillStyle = "#fb7185";
+    ctx.fillText("RIVAL", oppX0 + blockW / 2, 16);
     ctx.fillStyle = "#38bdf8";
-    ctx.fillText("BOYFRIEND", w * 0.75, 13);
+    ctx.fillText("BOYFRIEND", bfX0 + blockW / 2, 16);
 
-    const flash = B().state.receptorFlash;
-    for (let d = 0; d < 8; d++) flash[d] = Math.max(0, flash[d] - 0.12);
+    ctx.strokeStyle = "rgba(255,255,255,0.12)";
+    ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(w / 2, 10); ctx.lineTo(w / 2, h - 10); ctx.stroke();
+
+    const laneX = (d) => {
+      const idx = d % 4;
+      const base = d >= 4 ? oppX0 : bfX0;
+      return base + idx * (laneSize + gap) + laneSize / 2;
+    };
+
+    for (let d = 0; d < 8; d++) {
+      const fl = ce.laneFlash[d] || 0;
+      const active = fl > 0.15;
+      const recFill = active ? B.LANE_COLORS[d % 4] : "rgba(148, 163, 184, 0.14)";
+      const recStroke = active ? "#ffffff" : "rgba(186, 204, 232, 0.55)";
+      B.drawArrow(ctx, laneX(d), receptorY, laneSize * (1 + fl * 0.14), d % 4, recFill, recStroke, 1.0);
+      if (fl > 0) ce.laneFlash[d] = Math.max(0, fl - 0.08);
+    }
 
     const notes = getNotes();
-    const diff = getDiff();
-    const scrollSpd = (p.chart && p.chart.scrollSpeed && p.chart.scrollSpeed[diff]) || B().DEFAULT_SPEEDS[diff] || 2.8;
-    const pxPerMs = 0.145 * scrollSpd;
+    const speed = Number((p.chart && p.chart.scrollSpeed && p.chart.scrollSpeed[B.state.diff]) || B.DEFAULT_SPEEDS[B.state.diff] || 2.5);
+    const pxPerSecPrev = 155 * (speed / 2.2);
     const curMs = curSec * 1000.0;
-    const visAheadMs = (h - receptorY + 50) / pxPerMs;
+    const lookAheadMs = ((h - receptorY + 40) / pxPerSecPrev) * 1000.0;
 
-    for (let i = 0; i < notes.length; i++) {
-      const n = notes[i];
-      const dt = n.t - curMs;
-      if (dt < -35) continue;
-      if (dt > 24) break;
-      if (B().state.isPlaying && dt <= 16 && dt >= -28) flash[n.d] = 1.0;
-    }
-
-    // Receptors
-    for (let d = 0; d < 8; d++) {
-      const x = laneX(d);
-      const fl = flash[d];
-      const c = laneCols[d % 4];
-      B().drawArrow(ctx, x, receptorY, arrowSz * (1 + fl * 0.14), d % 4, fl > 0.15 ? c : "rgba(26,30,52,0.9)", fl > 0.15 ? "#ffffff" : "rgba(148,163,184,0.6)", 1.4);
-    }
-
-    // Notes + Sustains scrolling upward
-    for (let i = 0; i < notes.length; i++) {
-      const n = notes[i];
-      const endMs = n.t + (n.l || 0);
-      if (endMs < curMs - 60) continue;
-      if (n.t > curMs + visAheadMs) break;
+    for (const n of notes) {
+      const dtMs = n.t - curMs;
+      const endDtMs = (n.t + (n.l || 0)) - curMs;
+      if (endDtMs < -90 || dtMs > lookAheadMs) continue;
       const x = laneX(n.d);
-      const y = receptorY + (n.t - curMs) * pxPerMs;
-      const c = laneCols[n.d % 4];
-
-      if (n.l && n.l > 0) {
-        const yEnd = receptorY + (endMs - curMs) * pxPerMs;
-        const yTop = Math.max(receptorY, y);
-        if (yEnd > yTop) {
-          ctx.fillStyle = c;
-          ctx.globalAlpha = 0.50;
-          ctx.fillRect(x - 3.5, yTop, 7, yEnd - yTop);
-          ctx.globalAlpha = 1.0;
+      const yHead = receptorY + (dtMs / 1000.0) * pxPerSecPrev;
+      const col = B.LANE_COLORS[n.d % 4];
+      if (n.l && n.l > 20) {
+        const yEnd = receptorY + (endDtMs / 1000.0) * pxPerSecPrev;
+        const yStart = Math.max(receptorY, yHead);
+        if (yEnd > yStart) {
+          ctx.save();
+          ctx.globalAlpha = 0.65;
+          ctx.fillStyle = col;
+          ctx.fillRect(x - 4, yStart, 8, yEnd - yStart);
+          ctx.restore();
         }
       }
-      if (y >= receptorY - 12 && y <= h + 24) {
-        B().drawArrow(ctx, x, y, arrowSz, n.d % 4, c, "#090b14", 1.5);
+      if (dtMs >= -50) {
+        B.drawArrow(ctx, x, yHead, laneSize * 0.94, n.d % 4, col, "#0b0e18", 1.0);
       }
     }
 
-    ctx.restore();
-
-    // Update live mini lyric pill + clock/beat readouts
-    const lyrEl = $("ceLyricBar");
-    if (lyrEl) {
-      const synced = p.syncedLyrics || [];
-      let txt = "";
-      for (let i = 0; i < synced.length; i++) {
-        if (curSec >= synced[i].t0 - 0.04 && curSec <= synced[i].t1 + 0.06) {
-          txt = String(synced[i].text || "").replace(/\n/g, " ").trim();
+    // Update lyrics overlay pill
+    const lb = $("ceLyricBar");
+    if (lb) {
+      let curTxt = "";
+      const lyr = p.syncedLyrics || [];
+      for (let i = lyr.length - 1; i >= 0; i--) {
+        if (curSec >= lyr[i].time - 0.12) {
+          if (curSec - lyr[i].time < 6.0) curTxt = lyr[i].text;
           break;
         }
       }
-      lyrEl.textContent = txt;
-      lyrEl.classList.toggle("hidden", !txt);
-    }
-
-    if ($("ceTimeReadout")) $("ceTimeReadout").textContent = B().fmtTime(curSec);
-    if ($("ceBeatReadout")) {
-      const totalBeats = curSec / secPerBeat();
-      const measure = Math.floor(totalBeats / 4) + 1;
-      const beatInM = (totalBeats % 4) + 1;
-      $("ceBeatReadout").textContent = `Compás ${measure} · Beat ${beatInM.toFixed(1)}`;
-    }
-  }
-
-  // =========================================================================
-  // POINTER / HIT-TESTING ON THE VERTICAL 8-COLUMN GRID
-  // =========================================================================
-  function pointerToGrid(e) {
-    const sc = $("ceGridScroll");
-    const canvas = $("ceGridCanvas");
-    const rect = canvas.getBoundingClientRect();
-    const x = e.clientX - rect.left;
-    const screenY = e.clientY - rect.top;
-    const absY = screenY + sc.scrollTop;
-    const tSec = yToT(absY);
-    const snappedT = snapSec(tSec);
-
-    const lm = getLayoutMetrics();
-    let col = -1;
-    if (x >= lm.rulerW && x < lm.sepX) {
-      col = Math.min(3, Math.floor((x - lm.rulerW) / lm.cw));
-    } else if (x >= lm.bfX && x < lm.endX) {
-      col = 4 + Math.min(3, Math.floor((x - lm.bfX) / lm.cw));
-    }
-
-    const divPerBeat = ce.snap ? (ce.snap / 4) : 4;
-    const stepsPerMeasure = Math.round(divPerBeat * 4);
-    const stepIdxGlobal = Math.round(snappedT / (secPerBeat() / divPerBeat));
-    const measure = Math.floor(stepIdxGlobal / stepsPerMeasure) + 1;
-    const stepInM = (stepIdxGlobal % stepsPerMeasure) + 1;
-
-    return { x, screenY, absY, tSec, snappedT, col, measure, stepInM, stepsPerMeasure };
-  }
-
-  function findNoteAt(x, absY) {
-    const notes = getNotes();
-    const cw = colW();
-    for (let i = notes.length - 1; i >= 0; i--) {
-      const n = notes[i];
-      const col = dToCol(n.d);
-      const cx0 = colX(col);
-      if (x < cx0 || x > cx0 + cw) continue;
-      const y0 = tToY(n.t / 1000.0);
-      const y1 = n.l && n.l > 0 ? tToY((n.t + n.l) / 1000.0) : y0;
-      if (n.l && n.l > 0 && Math.abs(absY - y1) <= 11) return { note: n, part: "hold" };
-      if (Math.abs(absY - y0) <= 18) return { note: n, part: "head" };
-      if (n.l && n.l > 0 && absY > y0 && absY < y1) return { note: n, part: "hold" };
-    }
-    return null;
-  }
-
-  function eraseNoteAt(x, absY) {
-    const hit = findNoteAt(x, absY);
-    if (!hit) return false;
-    const arr = getNotes();
-    const idx = arr.indexOf(hit.note);
-    if (idx >= 0) {
-      arr.splice(idx, 1);
-      ce.selected.delete(hit.note);
-      B().markCustomDirty(true);
-      B().updateDifficultyPills();
-      updateInspectorUI();
-      return true;
-    }
-    return false;
-  }
-
-  function setupGridPointerEvents() {
-    const canvas = $("ceGridCanvas");
-    if (!canvas) return;
-
-    canvas.addEventListener("contextmenu", (e) => e.preventDefault());
-
-    // Touch-to-mouse bridge for Android/iOS phones inside Editor Pro 8C (1 finger = place/drag, 2 fingers = scroll)
-    const dispatchTouchMouse = (type, touch) => {
-      const target = type === "mousedown" ? canvas : window;
-      target.dispatchEvent(new MouseEvent(type, {
-        bubbles: true,
-        cancelable: true,
-        clientX: touch.clientX,
-        clientY: touch.clientY,
-        button: 0,
-      }));
-    };
-    canvas.addEventListener("touchstart", (e) => {
-      if (e.touches.length === 1) {
-        e.preventDefault();
-        dispatchTouchMouse("mousedown", e.touches[0]);
-      }
-    }, { passive: false });
-    canvas.addEventListener("touchmove", (e) => {
-      if (e.touches.length === 1 && ce.drag) {
-        e.preventDefault();
-        dispatchTouchMouse("mousemove", e.touches[0]);
-      }
-    }, { passive: false });
-    canvas.addEventListener("touchend", (e) => {
-      if (ce.drag && e.changedTouches.length > 0) {
-        dispatchTouchMouse("mouseup", e.changedTouches[0]);
-      }
-    });
-
-    canvas.addEventListener("mousedown", (e) => {
-      const p = getProject();
-      if (!p) return;
-      const g = pointerToGrid(e);
-
-      // Left ruler click -> Seek playhead immediately!
-      if (g.x < getLayoutMetrics().rulerW) {
-        B().seekTo(e.shiftKey ? g.tSec : g.snappedT);
-        return;
-      }
-
-      // Right-click OR Eraser tool -> Fast sweep delete!
-      if (e.button === 2 || ce.tool === "erase") {
-        if (g.col < 0) return;
-        B().pushUndo();
-        ce.drag = { type: "erase" };
-        eraseNoteAt(g.x, g.absY);
-        return;
-      }
-
-      if (e.button !== 0) return;
-
-      const hit = g.col >= 0 ? findNoteAt(g.x, g.absY) : null;
-
-      // Marquee Box Selection (Select tool on empty space OR Shift+Drag on empty space)
-      if (!hit && (ce.tool === "select" || e.shiftKey || g.col < 0)) {
-        if (!e.shiftKey) ce.selected.clear();
-        ce.marquee = { x0: g.x, y0: g.absY, x1: g.x, y1: g.absY };
-        ce.drag = { type: "marquee" };
-        updateInspectorUI();
-        return;
-      }
-
-      // Existing note clicked -> select + drag move OR drag hold tail!
-      if (hit) {
-        if (e.altKey) {
-          B().pushUndo();
-          eraseNoteAt(g.x, g.absY);
-          return;
-        }
-        if (e.shiftKey) {
-          if (ce.selected.has(hit.note)) ce.selected.delete(hit.note);
-          else ce.selected.add(hit.note);
-          updateInspectorUI();
-          return;
-        }
-        if (!ce.selected.has(hit.note)) {
-          ce.selected.clear();
-          ce.selected.add(hit.note);
-        }
-        B().pushUndo();
-        if (hit.part === "hold") {
-          ce.drag = { type: "hold", note: hit.note };
-        } else {
-          const origins = new Map();
-          for (const n of ce.selected) {
-            origins.set(n, { t: n.t, col: dToCol(n.d) });
-          }
-          ce.drag = {
-            type: "move",
-            anchorT: hit.note.t,
-            anchorCol: dToCol(hit.note.d),
-            startSnapSec: g.snappedT,
-            startCol: g.col,
-            origins,
-          };
-        }
-        updateInspectorUI();
-        return;
-      }
-
-      // Brush on empty cell -> Place snapped note & drag down immediately to draw Hold!
-      if (g.col >= 0 && ce.tool === "brush") {
-        B().pushUndo();
-        const d = colToD(g.col);
-        const tMs = Math.round(g.snappedT * 100000) / 100;
-        const newNote = { t: tMs, d };
-        const arr = getNotes();
-        arr.push(newNote);
-        const sorted = B().dedupeSortNotes(arr);
-        setNotes(sorted);
-        const inserted = sorted.find((n) => Math.abs(n.t - tMs) < 0.5 && n.d === d);
-        ce.selected.clear();
-        if (inserted) {
-          ce.selected.add(inserted);
-          ce.drag = { type: "hold", note: inserted };
-        }
-        // Soft hitsound feedback on note placement
-        B().ensureAudioCtx();
-        if (B().state.audioCtx) B().playHitsound(B().state.audioCtx.currentTime, d < 4, false);
-        B().markCustomDirty(true);
-        B().updateDifficultyPills();
-        updateInspectorUI();
-      }
-    });
-
-    canvas.addEventListener("mousemove", (e) => {
-      const p = getProject();
-      if (!p) return;
-      const g = pointerToGrid(e);
-
-      // Update live cursor status readout
-      if ($("ceStatusCursor")) {
-        const colLbl = g.col >= 0 ? ` · ${COL_NAMES[g.col]}` : "";
-        const snapLbl = ce.snap ? `Paso ${g.stepInM}/${g.stepsPerMeasure}` : "Libre";
-        $("ceStatusCursor").textContent = `Compás #${g.measure} · ${snapLbl} · ${B().fmtTime(g.snappedT)}${colLbl}`;
-      }
-
-      if (ce.drag) {
-        if (ce.drag.type === "erase") {
-          eraseNoteAt(g.x, g.absY);
-          return;
-        }
-        if (ce.drag.type === "marquee" && ce.marquee) {
-          ce.marquee.x1 = g.x;
-          ce.marquee.y1 = g.absY;
-          return;
-        }
-        if (ce.drag.type === "hold" && ce.drag.note) {
-          const endSec = snapSec(g.tSec);
-          const lenMs = Math.round((endSec * 1000.0 - ce.drag.note.t) * 100) / 100;
-          const minHold = Math.max(90, stepSec() * 700);
-          if (lenMs >= minHold) ce.drag.note.l = Math.min(6000, Math.round(lenMs));
-          else delete ce.drag.note.l;
-          B().markCustomDirty(true);
-          updateInspectorUI();
-          return;
-        }
-        if (ce.drag.type === "move") {
-          const dtMs = (g.snappedT - ce.drag.startSnapSec) * 1000.0;
-          const dCol = g.col >= 0 ? (g.col - ce.drag.startCol) : 0;
-          const durMs = (p.duration || 1) * 1000.0;
-          for (const [note, orig] of ce.drag.origins.entries()) {
-            note.t = Math.round(Math.max(0, Math.min(durMs, orig.t + dtMs)) * 100) / 100;
-            const nc = Math.max(0, Math.min(7, orig.col + dCol));
-            note.d = colToD(nc);
-          }
-          B().markCustomDirty(true);
-          updateInspectorUI();
-          return;
-        }
-      }
-
-      // Hover state + smart cursor
-      if (g.col >= 0) {
-        ce.hover = { col: g.col, tSec: g.snappedT, absY: g.absY };
-        const hit = findNoteAt(g.x, g.absY);
-        if (ce.tool === "erase") canvas.style.cursor = "not-allowed";
-        else if (ce.tool === "select") canvas.style.cursor = hit ? (hit.part === "hold" ? "ns-resize" : "grab") : "crosshair";
-        else canvas.style.cursor = hit ? (hit.part === "hold" ? "ns-resize" : "grab") : "crosshair";
+      if (curTxt) {
+        lb.textContent = curTxt;
+        lb.classList.remove("hidden");
       } else {
-        ce.hover = null;
-        canvas.style.cursor = g.x < getLayoutMetrics().rulerW ? "pointer" : "default";
+        lb.classList.add("hidden");
       }
-    });
+    }
 
-    canvas.addEventListener("mouseleave", () => {
-      ce.hover = null;
-    });
-
-    window.addEventListener("mouseup", () => {
-      if (!ce.drag) return;
-      const dtype = ce.drag.type;
-      if (dtype === "marquee" && ce.marquee) {
-        const x0 = Math.min(ce.marquee.x0, ce.marquee.x1);
-        const x1 = Math.max(ce.marquee.x0, ce.marquee.x1);
-        const y0 = Math.min(ce.marquee.y0, ce.marquee.y1);
-        const y1 = Math.max(ce.marquee.y0, ce.marquee.y1);
-        const cw = colW();
-        const notes = getNotes();
-        for (const n of notes) {
-          const cx = colX(dToCol(n.d)) + cw * 0.5;
-          const cy = tToY(n.t / 1000.0);
-          if (cx >= x0 && cx <= x1 && cy >= y0 && cy <= y1) {
-            ce.selected.add(n);
-          }
-        }
-        ce.marquee = null;
-        updateInspectorUI();
-      } else if (dtype === "move" || dtype === "hold") {
-        commitNotesChange(true);
-      }
-      ce.drag = null;
+    // Flash top lane headers live
+    document.querySelectorAll(".ce-lh[data-lane]").forEach((el) => {
+      const d = parseInt(el.dataset.lane, 10);
+      el.classList.toggle("flash", (ce.laneFlash[d] || 0) > 0.25);
     });
   }
 
   // =========================================================================
-  // EDITING OPERATIONS (Sustain Q/E, Copy/Paste, 4K Pattern Stamps, Diff Copy)
+  // SECTIONS SIDEBAR (click = jump, ▶ button = jump & play!)
   // =========================================================================
-  function adjustSelectedHold(deltaSteps) {
-    pruneSelection();
-    if (!ce.selected.size) return false;
-    B().pushUndo();
-    const stMs = Math.round(stepSec() * 1000.0);
-    for (const n of ce.selected) {
-      const curL = n.l || 0;
-      const nxt = curL + deltaSteps * stMs;
-      if (nxt < 80) delete n.l;
-      else n.l = Math.min(6000, Math.round(nxt));
+  function renderSectionsList(curSec) {
+    const p = getProject();
+    const list = $("ceSectionList");
+    const cnt = $("ceSecCount");
+    if (!list) return;
+    if (!p || !p.sections) {
+      list.innerHTML = "";
+      if (cnt) cnt.textContent = "0";
+      return;
     }
-    commitNotesChange(true);
-    return true;
+    if (cnt) cnt.textContent = String(p.sections.length);
+    const activeFound = B.findSectionAt(curSec);
+    const activeIdx = activeFound ? activeFound.idx : -1;
+    if (list.dataset.renderedFor !== `${p.id}_${p.sections.length}`) {
+      list.dataset.renderedFor = `${p.id}_${p.sections.length}`;
+      list.innerHTML = p.sections.map((s, idx) => {
+        const meta = B.SEC_META[s.type] || B.SEC_META.bf;
+        const s0 = s.t0 ?? s.start ?? 0;
+        return `
+          <div class="ce-sec-item" data-secidx="${idx}" data-start="${s0}">
+            <div class="ce-sec-left">
+              <span class="ce-sec-dot" style="background:${meta.color}"></span>
+              <span>#${idx + 1} ${meta.label}</span>
+            </div>
+            <div class="ce-sec-right">
+              <span class="ce-sec-time">${B.fmtShort(s0)}</span>
+              <button class="ce-sec-play" data-playsec="${s0}" title="Saltar y reproducir desde aquí">▶</button>
+            </div>
+          </div>`;
+      }).join("");
+      list.querySelectorAll(".ce-sec-item").forEach((el) => {
+        el.onclick = (ev) => {
+          const playBtn = ev.target.closest(".ce-sec-play");
+          const t0 = parseFloat(el.dataset.start) || 0;
+          B.seekTo(t0);
+          scrollToTime(t0, true);
+          if (playBtn) {
+            if (!B.state.isPlaying) B.startAudio(t0);
+          }
+          if (ce.loopActive) setLoopAtTime(t0, ce.loopBars);
+          updateScopeBadge(t0);
+        };
+      });
+    }
+    list.querySelectorAll(".ce-sec-item").forEach((el) => {
+      const idx = parseInt(el.dataset.secidx, 10);
+      el.classList.toggle("active", idx === activeIdx);
+    });
+  }
+
+  // =========================================================================
+  // PRECISION INSPECTOR (VISUAL SIDE + 4-ARROW PICKER + HOLD PRESETS)
+  // =========================================================================
+  function updateInspector() {
+    const sel = getSelectedNotes();
+    const emptyEl = $("ceInspEmpty");
+    const singleEl = $("ceInspSingle");
+    const multiEl = $("ceInspMulti");
+    const cntEl = $("ceInspCount");
+    const stSel = $("ceStatusSelection");
+
+    if (cntEl) cntEl.textContent = `${sel.length} sel.`;
+    updateScopeBadge();
+
+    if (sel.length === 0) {
+      if (emptyEl) emptyEl.classList.remove("hidden");
+      if (singleEl) singleEl.classList.add("hidden");
+      if (multiEl) multiEl.classList.add("hidden");
+      if (stSel) stSel.textContent = ce.stepEntry
+        ? "⌨️ Modo Paso DFJK: pulsa D F J K (BF) o 1–4 (Rival) en pausa para colocar y avanzar"
+        : "Clic izq. = Poner · Arrastra ↓ = Hold · Clic der. = Borrar · L = Bucle";
+      return;
+    }
+
+    if (emptyEl) emptyEl.classList.add("hidden");
+    if (sel.length === 1) {
+      const n = sel[0];
+      if (singleEl) singleEl.classList.remove("hidden");
+      if (multiEl) multiEl.classList.add("hidden");
+      if ($("ceInspTime")) $("ceInspTime").value = Math.round(n.t);
+      if ($("ceInspLen")) $("ceInspLen").value = Math.round(n.l || 0);
+      if ($("ceInspLane")) $("ceInspLane").value = String(n.d);
+      const isOpp = n.d >= 4;
+      const dir = n.d % 4;
+      document.querySelectorAll("#ceInspSideGroup button").forEach((b) => {
+        b.classList.toggle("active", (b.dataset.inspside === "opp") === isOpp);
+      });
+      document.querySelectorAll("#ceInspArrowGroup button").forEach((b) => {
+        b.classList.toggle("active", parseInt(b.dataset.inspdir, 10) === dir);
+      });
+      if (stSel) {
+        stSel.textContent = `Seleccionada: ${LANE_NAMES[n.d]} · ${Math.round(n.t)} ms${n.l ? ` · Hold ${Math.round(n.l)} ms` : ""}`;
+      }
+      return;
+    }
+
+    if (singleEl) singleEl.classList.add("hidden");
+    if (multiEl) multiEl.classList.remove("hidden");
+    const bfCnt = sel.filter((n) => n.d < 4).length;
+    const oppCnt = sel.length - bfCnt;
+    if ($("ceInspMultiDesc")) {
+      $("ceInspMultiDesc").textContent = `${sel.length} flechas seleccionadas (${bfCnt} Boyfriend · ${oppCnt} Rival). Muévelas con Alt+↑/↓ o aplica un patrón 4K.`;
+    }
+    if (stSel) {
+      stSel.textContent = `${sel.length} notas seleccionadas · Ctrl+C/V · Ctrl+D Duplicar · Alt+↑/↓ Mover · Q/E Hold`;
+    }
+  }
+
+  // =========================================================================
+  // MUTATION HELPERS
+  // =========================================================================
+  function commitMutation(newArr, newSelNotes = null, silent = false) {
+    setNotes(newArr);
+    B.markCustomDirty(true);
+    B.updateDifficultyPills();
+    if (newSelNotes !== null) selectNotes(newSelNotes, false);
+    else updateInspector();
+    if (!silent) updateScopeBadge();
+  }
+
+  function nudgeSelectedTime(deltaSteps) {
+    const sel = getSelectedNotes();
+    if (!sel.length) return;
+    const p = getProject();
+    const durMs = ((p && p.duration) || 1) * 1000.0;
+    const stepMs = stepDurationSec() * 1000.0;
+    const deltaMs = deltaSteps * stepMs;
+    B.pushUndo();
+    const selSet = new Set(sel);
+    const notes = getNotes();
+    const moved = [];
+    for (const n of notes) {
+      if (selSet.has(n)) {
+        n.t = Math.max(0, Math.min(durMs - 10, Math.round((n.t + deltaMs) * 100) / 100));
+        moved.push(n);
+      }
+    }
+    commitMutation(notes, moved);
+  }
+
+  function shiftSelectedLane(delta) {
+    const sel = getSelectedNotes();
+    if (!sel.length) return;
+    B.pushUndo();
+    const selSet = new Set(sel);
+    const notes = getNotes();
+    const moved = [];
+    for (const n of notes) {
+      if (selSet.has(n)) {
+        const col = D_TO_COL[n.d];
+        const nextCol = Math.max(0, Math.min(7, col + delta));
+        n.d = COL_TO_D[nextCol];
+        moved.push(n);
+      }
+    }
+    commitMutation(notes, moved);
+  }
+
+  function adjustSelectedHold(deltaSteps) {
+    const sel = getSelectedNotes();
+    if (!sel.length) return;
+    const stepMs = Math.round(stepDurationSec() * 1000);
+    B.pushUndo();
+    const selSet = new Set(sel);
+    const notes = getNotes();
+    for (const n of notes) {
+      if (!selSet.has(n)) continue;
+      const next = Math.max(0, Math.min(6000, Math.round((n.l || 0) + deltaSteps * stepMs)));
+      if (next < 45) delete n.l;
+      else n.l = next;
+    }
+    commitMutation(notes, sel);
+  }
+
+  function setSelectedHoldBeats(beats) {
+    const sel = getSelectedNotes();
+    if (!sel.length) return;
+    const ms = Math.round(beats * secPerBeat() * 1000);
+    B.pushUndo();
+    const selSet = new Set(sel);
+    const notes = getNotes();
+    for (const n of notes) {
+      if (!selSet.has(n)) continue;
+      if (ms < 45) delete n.l;
+      else n.l = Math.min(6000, ms);
+    }
+    commitMutation(notes, sel);
   }
 
   function deleteSelectedNotes() {
-    pruneSelection();
-    if (!ce.selected.size) return false;
-    B().pushUndo();
-    const kept = getNotes().filter((n) => !ce.selected.has(n));
-    const count = getNotes().length - kept.length;
-    setNotes(kept);
-    ce.selected.clear();
-    B().markCustomDirty(true);
-    B().updateDifficultyPills();
-    updateInspectorUI();
-    B().showToast(`🗑 Borradas ${count} nota${count === 1 ? "" : "s"}.`);
-    return true;
+    const sel = getSelectedNotes();
+    if (!sel.length) return;
+    B.pushUndo();
+    const selSet = new Set(sel);
+    const remaining = getNotes().filter((n) => !selSet.has(n));
+    commitMutation(remaining, []);
+    B.showToast(`🗑 ${sel.length} flecha(s) borrada(s).`);
   }
 
-  function copySelectedNotes(cut = false) {
-    pruneSelection();
-    if (!ce.selected.size) {
-      B().showToast("Selecciona una o más notas primero para copiar.", true);
-      return false;
+  function copySelectedNotes() {
+    const sel = getSelectedNotes();
+    if (!sel.length) {
+      B.showToast("Selecciona una o más notas primero para copiar.", true);
+      return;
     }
-    const arr = Array.from(ce.selected).sort((a, b) => a.t - b.t || a.d - b.d);
-    const t0 = arr[0].t;
-    ce.clipboard = arr.map((n) => ({ dt: n.t - t0, d: n.d, l: n.l || 0 }));
-    if (cut) {
-      deleteSelectedNotes();
-      B().showToast(`✂ Cortadas ${ce.clipboard.length} notas.`);
-    } else {
-      B().showToast(`📋 Copiadas ${ce.clipboard.length} notas. Mueve el cursor y pulsa Ctrl+V.`);
-    }
-    return true;
+    const minT = Math.min(...sel.map((n) => n.t));
+    ce.clipboard = sel.map((n) => ({ dt: n.t - minT, d: n.d, l: n.l || 0 }));
+    B.showToast(`📋 Copiadas ${sel.length} flecha(s). Mueve el cursor y pulsa Ctrl+V para pegar.`);
   }
 
-  function pasteNotesAtPlayhead() {
-    if (!ce.clipboard.length || !getProject()) return false;
-    B().pushUndo();
-    const baseMs = Math.round(snapSec(B().getCurrentTime()) * 100000) / 100;
-    const durMs = (getProject().duration || 1) * 1000.0;
-    const arr = getNotes();
-    const pastedRefs = [];
-    for (const item of ce.clipboard) {
-      const nt = Math.round((baseMs + item.dt) * 100) / 100;
-      if (nt < 0 || nt > durMs) continue;
-      const obj = { t: nt, d: item.d };
-      if (item.l && item.l >= 80) obj.l = item.l;
-      arr.push(obj);
-      pastedRefs.push(obj);
-    }
-    const sorted = B().dedupeSortNotes(arr);
-    setNotes(sorted);
-    ce.selected.clear();
-    for (const ref of pastedRefs) {
-      const match = sorted.find((x) => Math.abs(x.t - ref.t) < 0.5 && x.d === ref.d);
-      if (match) ce.selected.add(match);
-    }
-    B().markCustomDirty(true);
-    B().updateDifficultyPills();
-    updateInspectorUI();
-    B().showToast(`📌 Pegadas ${pastedRefs.length} notas en ${B().fmtTime(baseMs / 1000.0)}.`);
-    return true;
-  }
-
-  function toggleNoteAtPlayheadCol(col) {
-    if (!getProject()) return;
-    const tSec = snapSec(B().getCurrentTime());
-    const tMs = Math.round(tSec * 100000) / 100;
-    const d = colToD(col);
-    const arr = getNotes();
-    const existIdx = arr.findIndex((n) => n.d === d && Math.abs(n.t - tMs) <= 22);
-    B().pushUndo();
-    if (existIdx >= 0) {
-      const [rem] = arr.splice(existIdx, 1);
-      ce.selected.delete(rem);
-    } else {
-      const nw = { t: tMs, d };
-      arr.push(nw);
-      ce.selected.clear();
-      ce.selected.add(nw);
-      B().ensureAudioCtx();
-      if (B().state.audioCtx) B().playHitsound(B().state.audioCtx.currentTime, d < 4, false);
-    }
-    commitNotesChange(true);
-  }
-
-  function getTargetNotesForPattern() {
-    pruneSelection();
-    if (ce.selected.size > 0) {
-      return {
-        list: Array.from(ce.selected).sort((a, b) => a.t - b.t || a.d - b.d),
-        label: `${ce.selected.size} notas seleccionadas`,
-        isMeasure: false,
-      };
-    }
-    // Current measure around playhead!
-    const mLen = secPerBeat() * 4.0;
-    const curM = Math.floor(B().getCurrentTime() / mLen);
-    const t0Ms = curM * mLen * 1000.0 - 10;
-    const t1Ms = (curM + 1) * mLen * 1000.0 - 10;
-    const list = getNotes().filter((n) => n.t >= t0Ms && n.t < t1Ms);
-    return { list, label: `Compás #${curM + 1}`, isMeasure: true, curM, mLen };
-  }
-
-  function applyPatternStamp(action) {
-    if (!getProject()) return;
-    const arr = getNotes();
-
-    if (action === "copy_prev_measure") {
-      const mLen = secPerBeat() * 4.0;
-      const curM = Math.floor(B().getCurrentTime() / mLen);
-      if (curM <= 0) { B().showToast("Estás en el compás #1; no hay compás anterior.", true); return; }
-      const prevT0 = (curM - 1) * mLen * 1000.0 - 10;
-      const prevT1 = curM * mLen * 1000.0 - 10;
-      const shiftMs = mLen * 1000.0;
-      const src = arr.filter((n) => n.t >= prevT0 && n.t < prevT1);
-      if (!src.length) { B().showToast(`El compás #${curM} anterior no tiene notas.`, true); return; }
-      B().pushUndo();
-      for (const n of src) {
-        const clone = { t: Math.round((n.t + shiftMs) * 100) / 100, d: n.d };
-        if (n.l && n.l > 0) clone.l = n.l;
-        arr.push(clone);
-      }
-      commitNotesChange(false);
-      B().showToast(`📋 Copiadas ${src.length} notas del Compás #${curM} al #${curM + 1}.`);
+  function pasteClipboardAt(targetSec) {
+    if (!ce.clipboard.length) {
+      B.showToast("No hay notas copiadas todavía (usa Ctrl+C).", true);
       return;
     }
-
-    const target = getTargetNotesForPattern();
-    if (!target.list.length) {
-      B().showToast(`No hay notas en ${target.label}. Selecciona notas o muévete a un compás con flechas.`, true);
-      return;
-    }
-
-    B().pushUndo();
-    const list = target.list;
-
-    if (action === "clear") {
-      const rmSet = new Set(list);
-      setNotes(arr.filter((n) => !rmSet.has(n)));
-      ce.selected.clear();
-      B().markCustomDirty(true);
-      B().updateDifficultyPills();
-      updateInspectorUI();
-      B().showToast(`🗑 Borradas ${list.length} notas en ${target.label}.`);
-      return;
-    }
-
-    if (action === "quantize") {
-      for (const n of list) {
-        n.t = Math.round(snapSec(n.t / 1000.0) * 100000) / 100;
-      }
-      commitNotesChange(true);
-      B().showToast(`📐 Cuantizadas ${list.length} notas a 1/${ce.snap || "Libre"} en ${target.label}.`);
-      return;
-    }
-
-    if (action === "mirror") {
-      for (const n of list) {
-        const base = n.d < 4 ? 0 : 4;
-        n.d = base + (3 - (n.d % 4));
-      }
-      commitNotesChange(true);
-      B().showToast(`↔ Espejo aplicado en ${target.label}.`);
-      return;
-    }
-
-    if (action === "swap") {
-      for (const n of list) {
-        n.d = n.d < 4 ? (n.d + 4) : (n.d - 4);
-      }
-      commitNotesChange(true);
-      B().showToast(`⇄ Lado Rival ↔ BF intercambiado en ${target.label}.`);
-      return;
-    }
-
-    if (action === "duet") {
-      for (const n of list) {
-        const oppD = n.d < 4 ? (4 + (3 - (n.d % 4))) : (3 - (n.d % 4));
-        const clone = { t: n.t, d: oppD };
-        if (n.l && n.l > 0) clone.l = n.l;
-        arr.push(clone);
-      }
-      commitNotesChange(true);
-      B().showToast(`👥 Dueto espejo duplicado en ${target.label}.`);
-      return;
-    }
-
-    if (action === "chords") {
-      const cmap = { 0: 3, 3: 0, 1: 2, 2: 1 };
-      let added = 0;
-      let lastT = -9999;
-      for (const n of list) {
-        if (n.l && n.l > 0) continue;
-        if (n.t - lastT < 180) continue;
-        const base = n.d < 4 ? 0 : 4;
-        arr.push({ t: n.t, d: base + cmap[n.d % 4] });
-        lastT = n.t;
-        added++;
-      }
-      commitNotesChange(true);
-      B().showToast(`✨ +${added} dobles notas agregadas en ${target.label}.`);
-      return;
-    }
-
-    // Sequence patterns per side (stair_up, stair_down, wave, crossover, trill)
-    const seqs = {
-      stair_up:   [0, 1, 2, 3],
-      stair_down: [3, 2, 1, 0],
-      wave:       [0, 1, 2, 3, 2, 1],
-      crossover:  [0, 2, 1, 3],
-      trill:      [0, 2, 0, 2, 1, 3, 1, 3],
-    };
-    const seq = seqs[action];
-    if (!seq) return;
-
-    const bySide = [list.filter((n) => n.d < 4), list.filter((n) => n.d >= 4)];
-    for (let s = 0; s < 2; s++) {
-      const base = s === 0 ? 0 : 4;
-      let k = 0;
-      let prevT = -9999;
-      for (const n of bySide[s]) {
-        if (Math.abs(n.t - prevT) < 12) continue;
-        n.d = base + seq[k % seq.length];
-        k++;
-        prevT = n.t;
-      }
-    }
-    commitNotesChange(true);
-    B().showToast(`✨ Patrón aplicado en ${target.label}.`);
-  }
-
-  function copyNotesFromDiff(srcDiff) {
     const p = getProject();
-    if (!p || !p.chart || !p.chart.notes || !srcDiff) return;
-    const curDiff = getDiff();
-    if (srcDiff === curDiff) {
-      B().showToast(`Ya estás editando ${curDiff.toUpperCase()}.`, true);
+    const durMs = ((p && p.duration) || 1) * 1000.0;
+    const baseMs = Math.round(snapSec(targetSec) * 100000) / 100;
+    B.pushUndo();
+    const notes = getNotes().slice();
+    const added = [];
+    for (const item of ce.clipboard) {
+      const nt = Math.max(0, Math.min(durMs - 20, Math.round((baseMs + item.dt) * 100) / 100));
+      const nn = { t: nt, d: item.d };
+      if (item.l > 20) nn.l = item.l;
+      notes.push(nn);
+      added.push(nn);
+    }
+    commitMutation(notes, added);
+    B.showToast(`📋 Pegadas ${added.length} flecha(s) en ${B.fmtTime(baseMs / 1000.0)}.`);
+  }
+
+  function duplicateTargetForward() {
+    const cur = B.getCurrentTime();
+    const p = getProject();
+    if (!p) return;
+    const durMs = (p.duration || 1) * 1000.0;
+    const sel = getSelectedNotes();
+    if (sel.length === 1) {
+      const n = sel[0];
+      const stepMs = stepDurationSec() * 1000.0;
+      const nt = Math.min(durMs - 20, Math.round((n.t + stepMs) * 100) / 100);
+      const nn = { t: nt, d: n.d };
+      if (n.l > 20) nn.l = n.l;
+      B.pushUndo();
+      const notes = getNotes().slice();
+      notes.push(nn);
+      commitMutation(notes, [nn]);
+      B.showToast("➕ Nota duplicada 1 paso abajo.");
       return;
     }
-    const srcArr = p.chart.notes[srcDiff] || [];
-    if (!confirm(`¿Reemplazar las notas de ${curDiff.toUpperCase()} con una copia exacta de ${srcDiff.toUpperCase()} (${srcArr.length} notas)?`)) return;
-    B().pushUndo();
-    setNotes(JSON.parse(JSON.stringify(srcArr)));
-    ce.selected.clear();
-    commitNotesChange(false);
-    B().showToast(`📋 Copiadas ${srcArr.length} notas de ${srcDiff.toUpperCase()} → ${curDiff.toUpperCase()}.`);
+    const src = sel.length > 1 ? sel : (getTargetRange(cur).notes || []);
+    if (!src.length) {
+      B.showToast("No hay flechas para duplicar en este compás.", true);
+      return;
+    }
+    const shiftMs = secPerMeasure() * 1000.0;
+    B.pushUndo();
+    const notes = getNotes().slice();
+    const added = [];
+    for (const n of src) {
+      const nt = Math.round((n.t + shiftMs) * 100) / 100;
+      if (nt >= durMs - 20) continue;
+      const nn = { t: nt, d: n.d };
+      if (n.l > 20) nn.l = n.l;
+      notes.push(nn);
+      added.push(nn);
+    }
+    commitMutation(notes, added);
+    B.showToast(`➕ Duplicadas ${added.length} flecha(s) al siguiente compás.`);
   }
 
   // =========================================================================
-  // TOOLBAR, INSPECTOR & KEYBOARD SHORTCUT BINDINGS
+  // 4K PATTERNS ENGINE (TRANSFORMS EXISTING NOTES OR STAMPS EMPTY MEASURES!)
+  // =========================================================================
+  const PATTERN_SEQS = {
+    stair_up:   [0, 1, 2, 3],
+    stair_down: [3, 2, 1, 0],
+    wave:       [0, 1, 2, 3, 2, 1],
+    crossover:  [0, 2, 1, 3],
+    trill:      [0, 2],
+  };
+
+  function generateStampNotes(kind, t0, t1, side) {
+    const spb = secPerBeat();
+    // Pick comfortable density: 1/8 (8 notes per bar) unless user explicitly chose 1/4
+    const step = ce.snap === 4 ? spb : (spb / 2.0);
+    const seq = PATTERN_SEQS[kind] || [0, 1, 2, 3];
+    const sides = side === "both" ? [0, 4] : (side === "opp" ? [4] : [0]);
+    const out = [];
+    let idx = 0;
+    for (let ts = t0; ts < t1 - 0.015; ts += step) {
+      const tMs = Math.round(ts * 100000) / 100;
+      for (const offset of sides) {
+        if (kind === "chords") {
+          const isStrong = idx % 2 === 0;
+          const d1 = idx % 4;
+          out.push({ t: tMs, d: offset + d1 });
+          if (isStrong) out.push({ t: tMs, d: offset + (3 - d1) });
+        } else {
+          out.push({ t: tMs, d: offset + seq[idx % seq.length] });
+        }
+      }
+      idx++;
+    }
+    return out;
+  }
+
+  function computePatternPreview(kind, curSec) {
+    if (!PATTERN_SEQS[kind] && kind !== "chords") return null;
+    const tgt = getTargetRange(curSec);
+    const existing = tgt.notes || [];
+    if (!existing.length) {
+      return generateStampNotes(kind, tgt.t0, tgt.t1, ce.patSide);
+    }
+    const seq = PATTERN_SEQS[kind];
+    const bySide = { 0: [], 4: [] };
+    for (const n of existing) bySide[n.d < 4 ? 0 : 4].push(n);
+    const preview = [];
+    for (const offset of [0, 4]) {
+      const grp = bySide[offset].slice().sort((a, b) => a.t - b.t);
+      if (!grp.length) continue;
+      if (kind === "chords") {
+        let lastC = -999;
+        for (let i = 0; i < grp.length; i++) {
+          const n = grp[i];
+          preview.push({ t: n.t, d: n.d });
+          if (i % 3 === 0 && n.t - lastC >= 320) {
+            const partner = (n.d % 4) < 2 ? 3 : 0;
+            preview.push({ t: n.t, d: offset + partner });
+            lastC = n.t;
+          }
+        }
+      } else {
+        grp.forEach((n, idx) => {
+          preview.push({ t: n.t, d: offset + seq[idx % seq.length] });
+        });
+      }
+    }
+    return preview;
+  }
+
+  function applyPattern(kind) {
+    const p = getProject();
+    if (!p) return;
+    const cur = B.getCurrentTime();
+
+    if (kind === "duplicate_next") {
+      duplicateTargetForward();
+      return;
+    }
+
+    if (kind === "copy_prev_measure") {
+      const mIdx = measureIndexAt(cur);
+      if (mIdx <= 1) {
+        B.showToast("Estás en el Compás #1; avanza al Compás #2 o posterior para copiar el anterior.", true);
+        return;
+      }
+      const prev = measureBounds(mIdx - 1);
+      const curr = measureBounds(mIdx);
+      const src = getNotes().filter((n) => {
+        const ts = n.t / 1000.0;
+        return ts >= prev.t0 - 0.005 && ts < prev.t1 - 0.002 && sideMatchesNote(n, ce.patSide);
+      });
+      if (!src.length) {
+        B.showToast(`El Compás #${mIdx - 1} no tiene flechas en ese lado para copiar.`, true);
+        return;
+      }
+      B.pushUndo();
+      const spmMs = secPerMeasure() * 1000.0;
+      const keep = getNotes().filter((n) => {
+        const ts = n.t / 1000.0;
+        if (!(ts >= curr.t0 - 0.005 && ts < curr.t1 - 0.002)) return true;
+        return !sideMatchesNote(n, ce.patSide);
+      });
+      const added = src.map((n) => {
+        const nn = { t: Math.round((n.t + spmMs) * 100) / 100, d: n.d };
+        if (n.l > 20) nn.l = n.l;
+        return nn;
+      });
+      commitMutation(keep.concat(added), added);
+      B.showToast(`📋 Copiadas ${added.length} flechas del Compás #${mIdx - 1} al #${mIdx}.`);
+      return;
+    }
+
+    const tgt = getTargetRange(cur);
+    const targetNotes = tgt.notes || [];
+
+    // Dual smart behavior: if pattern card clicked on EMPTY measure/section, STAMP fresh notes!
+    if ((PATTERN_SEQS[kind] || kind === "chords") && targetNotes.length === 0) {
+      const stamped = generateStampNotes(kind, tgt.t0, tgt.t1, ce.patSide);
+      if (!stamped.length) {
+        B.showToast("Rango demasiado corto para crear flechas.", true);
+        return;
+      }
+      B.pushUndo();
+      const notes = getNotes().slice().concat(stamped);
+      commitMutation(notes, stamped);
+      B.showToast(`✨ Creadas ${stamped.length} flechas nuevas en ${tgt.label}.`);
+      return;
+    }
+
+    if (!targetNotes.length) {
+      B.showToast(`No hay flechas en ${tgt.label} para ese lado.`, true);
+      return;
+    }
+
+    B.pushUndo();
+    const notes = getNotes().slice();
+    const targetSet = new Set(targetNotes);
+
+    if (kind === "clear") {
+      const remaining = notes.filter((n) => !targetSet.has(n));
+      commitMutation(remaining, []);
+      B.showToast(`🗑 Borradas ${targetNotes.length} flecha(s) en ${tgt.label}.`);
+      return;
+    }
+
+    if (kind === "mirror") {
+      for (const n of notes) {
+        if (!targetSet.has(n)) continue;
+        const off = n.d < 4 ? 0 : 4;
+        n.d = off + (3 - (n.d % 4));
+      }
+      commitMutation(notes, targetNotes);
+      B.showToast(`⇆ Espejo aplicado a ${targetNotes.length} flechas.`);
+      return;
+    }
+
+    if (kind === "swap") {
+      for (const n of notes) {
+        if (!targetSet.has(n)) continue;
+        n.d = n.d < 4 ? (4 + n.d) : (n.d - 4);
+      }
+      commitMutation(notes, targetNotes);
+      B.showToast(`⇄ Intercambiadas ${targetNotes.length} flechas entre Rival y Boyfriend.`);
+      return;
+    }
+
+    if (kind === "duet") {
+      const added = [];
+      for (const n of targetNotes) {
+        const otherD = n.d < 4 ? (4 + (3 - n.d)) : (3 - (n.d - 4));
+        const nn = { t: n.t, d: otherD };
+        if (n.l > 20) nn.l = n.l;
+        notes.push(nn);
+        added.push(nn);
+      }
+      commitMutation(notes, targetNotes.concat(added));
+      B.showToast(`👥 Dueto creado (+${added.length} flechas en el otro lado).`);
+      return;
+    }
+
+    if (kind === "quantize") {
+      for (const n of notes) {
+        if (!targetSet.has(n)) continue;
+        n.t = Math.round(snapSec(n.t / 1000.0) * 100000) / 100;
+      }
+      commitMutation(notes, targetNotes);
+      B.showToast(`🧲 ${targetNotes.length} flechas alineadas exactamente al ritmo (1/${ce.snap || 16}).`);
+      return;
+    }
+
+    // Lane-pattern transforms (stair_up, stair_down, wave, crossover, trill, chords)
+    const bySide = { 0: [], 4: [] };
+    for (const n of targetNotes) bySide[n.d < 4 ? 0 : 4].push(n);
+
+    if (kind === "chords") {
+      const added = [];
+      for (const off of [0, 4]) {
+        const grp = bySide[off].slice().sort((a, b) => a.t - b.t);
+        let lastChordT = -999;
+        for (let i = 0; i < grp.length; i++) {
+          const n = grp[i];
+          if (i % 3 === 0 && n.t - lastChordT >= 320) {
+            const d4 = n.d % 4;
+            const partner = d4 < 2 ? 3 : 0;
+            const nn = { t: n.t, d: off + partner };
+            notes.push(nn);
+            added.push(nn);
+            lastChordT = n.t;
+          }
+        }
+      }
+      commitMutation(notes, targetNotes.concat(added));
+      B.showToast(`✨ Añadidas ${added.length} flechas dobles (acordes) en ${tgt.label}.`);
+      return;
+    }
+
+    const seq = PATTERN_SEQS[kind];
+    if (seq) {
+      for (const off of [0, 4]) {
+        const grp = bySide[off].slice().sort((a, b) => a.t - b.t);
+        grp.forEach((n, idx) => {
+          n.d = off + seq[idx % seq.length];
+        });
+      }
+      commitMutation(notes, targetNotes);
+      B.showToast(`✨ Patrón aplicado a ${targetNotes.length} flechas en ${tgt.label}.`);
+    }
+  }
+
+  // =========================================================================
+  // POINTER INTERACTION ON GRID CANVAS
+  // =========================================================================
+  function getCanvasPos(e) {
+    const cv = $("ceGridCanvas");
+    const sc = $("ceGridScroll");
+    const rect = cv.getBoundingClientRect();
+    const x = e.clientX - rect.left;
+    const yView = e.clientY - rect.top;
+    const yDoc = yView + sc.scrollTop;
+    return { x, yView, yDoc, vw: sc.clientWidth };
+  }
+
+  function updateCursorStatus(hoverObj) {
+    const el = $("ceStatusCursor");
+    if (!el || !hoverObj) return;
+    const spm = secPerMeasure();
+    const mNum = measureIndexAt(hoverObj.snappedSec);
+    const stepDiv = ce.snap > 0 ? ce.snap : 16;
+    const localSec = Math.max(0, hoverObj.snappedSec - (ce.gridPhaseSec + (mNum - 1) * spm));
+    const stepNum = Math.min(stepDiv, Math.max(1, Math.round((localSec / spm) * stepDiv) + 1));
+    const laneTxt = hoverObj.d >= 0 ? ` · ${LANE_NAMES[hoverObj.d]}` : "";
+    el.textContent = `Compás #${mNum} · Paso ${stepNum}/${stepDiv} · ${B.fmtTime(hoverObj.snappedSec)}${laneTxt}`;
+  }
+
+  function setZoom(nextZoom, anchorClientY = null) {
+    const sc = $("ceGridScroll");
+    const p = getProject();
+    let anchorSec = B.getCurrentTime();
+    let relY = sc ? sc.clientHeight * 0.3 : 120;
+    if (sc && anchorClientY !== null) {
+      const rect = sc.getBoundingClientRect();
+      relY = Math.max(0, Math.min(sc.clientHeight, anchorClientY - rect.top));
+      anchorSec = yToTime(sc.scrollTop + relY);
+    }
+    ce.zoom = nextZoom;
+    if ($("ceZoom")) $("ceZoom").value = String(nextZoom);
+    syncSpacerHeight();
+    if (sc && p) {
+      sc.scrollTop = Math.max(0, timeToY(anchorSec) - relY);
+    }
+  }
+
+  function bindGridPointerEvents() {
+    const cv = $("ceGridCanvas");
+    const sc = $("ceGridScroll");
+    if (!cv || !sc) return;
+
+    cv.addEventListener("contextmenu", (e) => e.preventDefault());
+
+    // Pause auto-follow briefly if user scrolls manually while playing
+    sc.addEventListener("wheel", (e) => {
+      if (e.ctrlKey || e.metaKey) {
+        e.preventDefault();
+        const curIdx = ZOOM_LEVELS.indexOf(ce.zoom);
+        const dir = e.deltaY < 0 ? 1 : -1;
+        const nextIdx = Math.max(0, Math.min(ZOOM_LEVELS.length - 1, (curIdx < 0 ? 2 : curIdx) + dir));
+        if (ZOOM_LEVELS[nextIdx] !== ce.zoom) {
+          setZoom(ZOOM_LEVELS[nextIdx], e.clientY);
+        }
+        return;
+      }
+      if (B.state.isPlaying) {
+        ce.userScrollPauseUntil = performance.now() + 2600;
+      }
+    }, { passive: false });
+
+    // Double-click on left ruler = seek AND play immediately!
+    cv.addEventListener("dblclick", (e) => {
+      if (!getProject()) return;
+      const pos = getCanvasPos(e);
+      const m = getGridMetrics(pos.vw);
+      if (pos.x < m.gx0) {
+        const ts = snapSec(yToTime(pos.yDoc));
+        B.seekTo(ts);
+        if (ce.loopActive) setLoopAtTime(ts, ce.loopBars);
+        if (!B.state.isPlaying) B.startAudio(ts);
+      }
+    });
+
+    cv.addEventListener("pointerdown", (e) => {
+      const p = getProject();
+      if (!p) return;
+      const pos = getCanvasPos(e);
+      const m = getGridMetrics(pos.vw);
+
+      // Click in left ruler or side waveform strip = seek playhead immediately!
+      if (pos.x < m.gx0) {
+        const ts = snapSec(yToTime(pos.yDoc));
+        B.seekTo(ts);
+        if (ce.loopActive) setLoopAtTime(ts, ce.loopBars);
+        updateScopeBadge(ts);
+        ce.drag = { kind: "seek_ruler" };
+        cv.setPointerCapture(e.pointerId);
+        return;
+      }
+
+      const hit = findNoteAt(pos.x, pos.yDoc, m);
+
+      // Right-click = instant erase
+      if (e.button === 2) {
+        if (hit) {
+          B.pushUndo();
+          const notes = getNotes().slice();
+          notes.splice(hit.idx, 1);
+          ce.selectedKeys.delete(noteKey(hit.note));
+          commitMutation(notes, null);
+        }
+        ce.drag = { kind: "erase_sweep" };
+        cv.setPointerCapture(e.pointerId);
+        return;
+      }
+      if (e.button !== 0) return;
+
+      // Eraser tool
+      if (ce.tool === "erase") {
+        if (hit) {
+          B.pushUndo();
+          const notes = getNotes().slice();
+          notes.splice(hit.idx, 1);
+          ce.selectedKeys.delete(noteKey(hit.note));
+          commitMutation(notes, null);
+        }
+        ce.drag = { kind: "erase_sweep" };
+        cv.setPointerCapture(e.pointerId);
+        return;
+      }
+
+      // Clicking existing note head or Hold tail
+      if (hit) {
+        if (hit.part === "hold") {
+          B.pushUndo();
+          selectNotes([hit.note], false);
+          ce.drag = { kind: "resize_hold", note: hit.note };
+          cv.setPointerCapture(e.pointerId);
+          return;
+        }
+        const alreadySel = ce.selectedKeys.has(noteKey(hit.note));
+        if (e.shiftKey || e.ctrlKey) {
+          if (alreadySel) ce.selectedKeys.delete(noteKey(hit.note));
+          else ce.selectedKeys.add(noteKey(hit.note));
+          updateInspector();
+          return;
+        }
+        if (!alreadySel) selectNotes([hit.note], false);
+        const sel = getSelectedNotes();
+        B.pushUndo();
+        ce.drag = {
+          kind: "move_notes",
+          startSec: yToTime(pos.yDoc),
+          startCol: D_TO_COL[hit.note.d],
+          items: sel.map((n) => ({ note: n, origT: n.t, origCol: D_TO_COL[n.d] })),
+          moved: false,
+        };
+        cv.setPointerCapture(e.pointerId);
+        return;
+      }
+
+      // Shift+Drag in Brush mode OR normal drag in Select mode = Box Selection!
+      if (ce.tool === "select" || e.shiftKey) {
+        if (!e.shiftKey) clearSelection();
+        ce.drag = { kind: "marquee", x0: pos.x, y0: pos.yDoc, x1: pos.x, y1: pos.yDoc };
+        cv.setPointerCapture(e.pointerId);
+        return;
+      }
+
+      // Brush mode on empty cell: place note + drag down to draw Hold!
+      const col = xToCol(pos.x, m);
+      if (col < 0) return;
+      const d = COL_TO_D[col];
+      const tSec = snapSec(yToTime(pos.yDoc));
+      const tMs = Math.round(tSec * 100000) / 100;
+      B.pushUndo();
+      const notes = getNotes().slice();
+      const newNote = { t: tMs, d };
+      notes.push(newNote);
+      setNotes(notes);
+      const inserted = getNotes().find((n) => Math.abs(n.t - tMs) < 1 && n.d === d) || newNote;
+      selectNotes([inserted], false);
+      B.markCustomDirty(true);
+      B.updateDifficultyPills();
+      previewClickSound(d);
+      ce.laneFlash[d] = 0.9;
+      ce.drag = { kind: "draw_hold", note: inserted };
+      cv.setPointerCapture(e.pointerId);
+    });
+
+    cv.addEventListener("pointermove", (e) => {
+      const p = getProject();
+      if (!p) return;
+      const pos = getCanvasPos(e);
+      const m = getGridMetrics(pos.vw);
+      const rawSec = yToTime(pos.yDoc);
+      const snapped = snapSec(rawSec);
+      const col = xToCol(pos.x, m);
+      const d = col >= 0 ? COL_TO_D[col] : -1;
+      const hit = findNoteAt(pos.x, pos.yDoc, m);
+
+      ce.hover = { col, d, sec: rawSec, snappedSec: snapped, note: hit ? hit.note : null, part: hit ? hit.part : null, inRuler: pos.x < m.gx0 };
+      updateCursorStatus(ce.hover);
+
+      // Smart cursor cue
+      if (pos.x < m.gx0) cv.style.cursor = "pointer";
+      else if (hit && hit.part === "hold") cv.style.cursor = "ns-resize";
+      else if (hit && ce.tool === "erase") cv.style.cursor = "not-allowed";
+      else if (hit) cv.style.cursor = "grab";
+      else cv.style.cursor = ce.tool === "select" ? "default" : "crosshair";
+
+      if (!ce.drag) return;
+
+      if (ce.drag.kind === "seek_ruler") {
+        B.seekTo(snapped);
+        if (ce.loopActive) setLoopAtTime(snapped, ce.loopBars);
+        return;
+      }
+
+      if (ce.drag.kind === "erase_sweep") {
+        if (hit) {
+          const notes = getNotes().slice();
+          notes.splice(hit.idx, 1);
+          ce.selectedKeys.delete(noteKey(hit.note));
+          commitMutation(notes, null, true);
+        }
+        return;
+      }
+
+      if (ce.drag.kind === "draw_hold" || ce.drag.kind === "resize_hold") {
+        const n = ce.drag.note;
+        const endSec = snapSec(rawSec);
+        const holdMs = Math.max(0, Math.min(6000, Math.round((endSec * 1000.0) - n.t)));
+        if (holdMs >= 65) n.l = holdMs;
+        else delete n.l;
+        B.markCustomDirty(true);
+        updateInspector();
+        return;
+      }
+
+      if (ce.drag.kind === "move_notes") {
+        const dtSec = rawSec - ce.drag.startSec;
+        const step = ce.snap > 0 ? (secPerMeasure() / ce.snap) : 0.005;
+        const snappedDtMs = Math.round(dtSec / step) * step * 1000.0;
+        const curCol = col >= 0 ? col : ce.drag.startCol;
+        const dCol = curCol - ce.drag.startCol;
+        const durMs = (p.duration || 1) * 1000.0;
+        const movedRefs = [];
+        for (const it of ce.drag.items) {
+          const nt = Math.max(0, Math.min(durMs - 15, Math.round((it.origT + snappedDtMs) * 100) / 100));
+          const nc = Math.max(0, Math.min(7, it.origCol + dCol));
+          it.note.t = nt;
+          it.note.d = COL_TO_D[nc];
+          movedRefs.push(it.note);
+        }
+        ce.drag.moved = true;
+        ce.selectedKeys.clear();
+        for (const r of movedRefs) ce.selectedKeys.add(noteKey(r));
+        B.markCustomDirty(true);
+        updateInspector();
+        return;
+      }
+
+      if (ce.drag.kind === "marquee") {
+        ce.drag.x1 = pos.x;
+        ce.drag.y1 = pos.yDoc;
+      }
+    });
+
+    cv.addEventListener("pointerup", (e) => {
+      if (!ce.drag) return;
+      const d = ce.drag;
+      ce.drag = null;
+      try { cv.releasePointerCapture(e.pointerId); } catch (_) {}
+
+      if (d.kind === "move_notes" && d.moved) {
+        const refs = d.items.map((it) => it.note);
+        commitMutation(getNotes().slice(), refs);
+      } else if (d.kind === "draw_hold" || d.kind === "resize_hold") {
+        B.updateDifficultyPills();
+        updateInspector();
+      } else if (d.kind === "marquee") {
+        const m = getGridMetrics(sc.clientWidth);
+        const xMin = Math.min(d.x0, d.x1);
+        const xMax = Math.max(d.x0, d.x1);
+        const tMin = yToTime(Math.min(d.y0, d.y1));
+        const tMax = yToTime(Math.max(d.y0, d.y1));
+        const picked = getNotes().filter((n) => {
+          const ts = n.t / 1000.0;
+          if (ts < tMin || ts > tMax) return false;
+          const c = D_TO_COL[n.d];
+          const cx = colToX(c, m) + m.cw / 2;
+          return cx >= xMin && cx <= xMax;
+        });
+        selectNotes(picked, e.shiftKey);
+      }
+    });
+
+    cv.addEventListener("pointerleave", () => { ce.hover = null; });
+  }
+
+  // =========================================================================
+  // TOP SCRUBBER POINTER EVENTS
+  // =========================================================================
+  function bindScrubberEvents() {
+    const wrap = $("ceScrubWrap");
+    if (!wrap) return;
+    const seekFromEvent = (e) => {
+      const p = getProject();
+      if (!p) return;
+      const rect = wrap.getBoundingClientRect();
+      const frac = Math.max(0, Math.min(1, (e.clientX - rect.left) / Math.max(1, rect.width)));
+      const t = frac * (p.duration || 1);
+      B.seekTo(t);
+      scrollToTime(t, true);
+      if (ce.loopActive) setLoopAtTime(t, ce.loopBars);
+      updateScopeBadge(t);
+    };
+    wrap.addEventListener("pointerdown", (e) => {
+      ce.scrubDragging = true;
+      wrap.setPointerCapture(e.pointerId);
+      seekFromEvent(e);
+    });
+    wrap.addEventListener("pointermove", (e) => {
+      if (ce.scrubDragging) seekFromEvent(e);
+    });
+    wrap.addEventListener("pointerup", (e) => {
+      ce.scrubDragging = false;
+      try { wrap.releasePointerCapture(e.pointerId); } catch (_) {}
+    });
+  }
+
+  // =========================================================================
+  // UI BINDINGS
   // =========================================================================
   function setTool(tool) {
     ce.tool = tool;
@@ -1316,28 +2092,65 @@
     });
   }
 
-  function setSnap(val) {
-    ce.snap = parseInt(val, 10) || 0;
-    if ($("ceSnap")) $("ceSnap").value = String(ce.snap);
+  function setPlaybackRate(rate) {
+    B.state.playbackRate = rate;
+    document.querySelectorAll("#ceRateGroup button").forEach((b) => {
+      b.classList.toggle("active", Math.abs(parseFloat(b.dataset.rate) - rate) < 0.01);
+    });
+    if ($("selRate")) $("selRate").value = String(rate);
+    if (B.state.isPlaying) B.startAudio(B.getCurrentTime());
   }
 
-  function bindEvents() {
-    if ($("ceToolGroup")) {
-      $("ceToolGroup").onclick = (e) => {
-        const btn = e.target.closest("button");
-        if (btn) setTool(btn.dataset.cetool);
-      };
-    }
-    if ($("ceSnap")) $("ceSnap").onchange = (e) => setSnap(e.target.value);
-    if ($("ceZoom")) {
-      $("ceZoom").onchange = (e) => {
-        const curT = B().getCurrentTime();
-        ce.zoom = parseFloat(e.target.value) || 1.5;
-        updateSpacerHeight();
-        scrollToTime(curT, 0.30);
-      };
-    }
-    if ($("ceWaveMode")) $("ceWaveMode").onchange = (e) => { ce.waveMode = e.target.value; };
+  function jumpMeasures(delta) {
+    const cur = B.getCurrentTime();
+    const targetM = Math.max(1, measureIndexAt(cur) + delta);
+    const t = measureBounds(targetM).t0;
+    B.seekTo(t);
+    scrollToTime(t, true);
+    if (ce.loopActive) setLoopAtTime(t, ce.loopBars);
+    updateScopeBadge(t);
+  }
+
+  function bindUI() {
+    bindGridPointerEvents();
+    bindScrubberEvents();
+
+    // Quick-Guide visibility persisted cleanly
+    const guideEl = $("ceQuickGuide");
+    const guideBtn = $("ceBtnGuide");
+    const setGuideOpen = (open) => {
+      if (guideEl) guideEl.classList.toggle("hidden", !open);
+      if (guideBtn) guideBtn.classList.toggle("active", open);
+      try { localStorage.setItem("fnf_ce_guide_open", open ? "1" : "0"); } catch (_) {}
+    };
+    let initOpen = true;
+    try {
+      const saved = localStorage.getItem("fnf_ce_guide_open");
+      if (saved === "0") initOpen = false;
+    } catch (_) {}
+    setGuideOpen(initOpen);
+    if (guideBtn) guideBtn.onclick = () => setGuideOpen(guideEl.classList.contains("hidden"));
+    if ($("ceBtnCloseGuide")) $("ceBtnCloseGuide").onclick = () => setGuideOpen(false);
+
+    // Top Transport controls
+    if ($("ceBtnPlay")) $("ceBtnPlay").onclick = () => (B.state.isPlaying ? B.stopAudio() : B.startAudio());
+    if ($("ceBtnPrevPlay")) $("ceBtnPrevPlay").onclick = () => (B.state.isPlaying ? B.stopAudio() : B.startAudio());
+    if ($("ceBtnPrevMeasure")) $("ceBtnPrevMeasure").onclick = () => jumpMeasures(-1);
+    if ($("ceBtnNextMeasure")) $("ceBtnNextMeasure").onclick = () => jumpMeasures(1);
+    if ($("ceBtnLoop")) $("ceBtnLoop").onclick = (e) => toggleLoop(e.shiftKey ? 2 : null);
+    if ($("ceBtnPrevLoop")) $("ceBtnPrevLoop").onclick = (e) => toggleLoop(e.shiftKey ? 2 : null);
+
+    // Speed Pills (0.5x | 0.75x | 1.0x)
+    document.querySelectorAll("#ceRateGroup button").forEach((btn) => {
+      btn.onclick = () => setPlaybackRate(parseFloat(btn.dataset.rate) || 1.0);
+    });
+
+    // Audio Mix Pills
+    document.querySelectorAll("#ceMixGroup button").forEach((btn) => {
+      btn.onclick = () => B.setMixMode(btn.dataset.mix);
+    });
+
+    // Metronome & Hitsound & Live Recording
     if ($("ceBtnMetronome")) {
       $("ceBtnMetronome").onclick = () => {
         ce.metronome = !ce.metronome;
@@ -1346,248 +2159,403 @@
     }
     if ($("ceSelHitsound")) {
       $("ceSelHitsound").onchange = (e) => {
-        B().state.hitsoundMode = e.target.value;
+        B.state.hitsound = e.target.value;
         if ($("selHitsound")) $("selHitsound").value = e.target.value;
       };
     }
-    if ($("ceSelRate")) {
-      $("ceSelRate").onchange = (e) => {
-        const was = B().state.isPlaying;
-        const t = B().getCurrentTime();
-        B().state.playbackRate = parseFloat(e.target.value) || 1.0;
-        if ($("selRate") && ["0.5", "0.75", "1", "1.25"].includes(e.target.value)) {
-          $("selRate").value = e.target.value;
-        }
-        if (was) B().startAudio(t);
+    if ($("ceBtnRec")) $("ceBtnRec").onclick = () => B.toggleLiveRec();
+    if ($("ceBtnRecStop")) $("ceBtnRecStop").onclick = () => B.toggleLiveRec(false);
+    document.querySelectorAll("#ceRecTargetGroup button").forEach((btn) => {
+      btn.onclick = () => {
+        B.state.recTarget = btn.dataset.rectarget;
+        document.querySelectorAll("#ceRecTargetGroup button").forEach((b) => {
+          b.classList.toggle("active", b === btn);
+        });
+      };
+    });
+    if ($("ceChkRecReplace")) {
+      $("ceChkRecReplace").onchange = (e) => {
+        B.state.recReplace = Boolean(e.target.checked);
       };
     }
-    if ($("ceBtnRec")) $("ceBtnRec").onclick = () => B().toggleLiveRec();
-    if ($("ceBtnUndo")) $("ceBtnUndo").onclick = () => { B().undo(); updateInspectorUI(); };
-    if ($("ceBtnRedo")) $("ceBtnRedo").onclick = () => { B().redo(); updateInspectorUI(); };
-    if ($("ceBtnSave")) $("ceBtnSave").onclick = () => B().saveCustomNotes();
+
+    // Editing Toolbar
+    document.querySelectorAll("#ceToolGroup button").forEach((btn) => {
+      btn.onclick = () => setTool(btn.dataset.cetool);
+    });
+    if ($("ceSnap")) {
+      $("ceSnap").onchange = (e) => { ce.snap = parseInt(e.target.value, 10) || 0; };
+    }
+    if ($("ceZoom")) {
+      $("ceZoom").onchange = (e) => setZoom(parseFloat(e.target.value) || 1.5);
+    }
+    if ($("ceZoomOut")) {
+      $("ceZoomOut").onclick = () => {
+        const idx = Math.max(0, ZOOM_LEVELS.indexOf(ce.zoom) - 1);
+        setZoom(ZOOM_LEVELS[idx]);
+      };
+    }
+    if ($("ceZoomIn")) {
+      $("ceZoomIn").onclick = () => {
+        const idx = Math.min(ZOOM_LEVELS.length - 1, Math.max(0, ZOOM_LEVELS.indexOf(ce.zoom)) + 1);
+        setZoom(ZOOM_LEVELS[idx]);
+      };
+    }
+    if ($("ceWaveMode")) {
+      $("ceWaveMode").onchange = (e) => {
+        ce.waveMode = e.target.value;
+        ce.lastHeaderSig = "";
+      };
+    }
+    if ($("ceBtnFollow")) {
+      $("ceBtnFollow").onclick = () => {
+        ce.autoFollow = !ce.autoFollow;
+        $("ceBtnFollow").classList.toggle("active", ce.autoFollow);
+      };
+    }
+    if ($("ceBtnStepEntry")) {
+      $("ceBtnStepEntry").onclick = () => {
+        ce.stepEntry = !ce.stepEntry;
+        $("ceBtnStepEntry").classList.toggle("active", ce.stepEntry);
+        updateInspector();
+        if (ce.stepEntry) {
+          B.showToast("⌨️ Modo Paso DFJK activo: en pausa, pulsa D F J K (BF) o 1–4 (Rival) para poner flecha y avanzar automáticamente.");
+        }
+      };
+    }
+    if ($("ceBtnUndo")) $("ceBtnUndo").onclick = () => { B.undo(); updateInspector(); };
+    if ($("ceBtnRedo")) $("ceBtnRedo").onclick = () => { B.redo(); updateInspector(); };
+    if ($("ceBtnSave")) $("ceBtnSave").onclick = () => B.saveCustomNotes();
+
     if ($("ceSelCopyDiff")) {
       $("ceSelCopyDiff").onchange = (e) => {
-        const val = e.target.value;
+        const srcDiff = e.target.value;
         e.target.value = "";
-        if (val) copyNotesFromDiff(val);
+        if (!srcDiff || srcDiff === B.state.diff) return;
+        const p = getProject();
+        if (!p || !p.chart || !p.chart.notes || !p.chart.notes[srcDiff]) return;
+        const src = p.chart.notes[srcDiff];
+        if (!confirm(`¿Reemplazar las notas de ${B.DIFF_LABELS[B.state.diff]} con una copia de ${B.DIFF_LABELS[srcDiff]} (${src.length} notas)?`)) return;
+        B.pushUndo();
+        const cloned = src.map((n) => (n.l ? { t: n.t, d: n.d, l: n.l } : { t: n.t, d: n.d }));
+        commitMutation(cloned, []);
+        B.showToast(`📋 Copiadas ${cloned.length} flechas desde ${B.DIFF_LABELS[srcDiff]}.`);
       };
     }
 
-    // Left Pattern Stamp buttons
+    // Left Panel: Scope & Side Selectors + Visual 4K Pattern Cards + Hover Hint
+    document.querySelectorAll("#ceScopeGroup button").forEach((btn) => {
+      btn.onclick = () => setPatScope(btn.dataset.cescope, true);
+    });
+    document.querySelectorAll("#ceSideGroup button").forEach((btn) => {
+      btn.onclick = () => setPatSide(btn.dataset.ceside);
+    });
+    const hintBox = $("cePatHint");
     document.querySelectorAll("[data-cepat]").forEach((btn) => {
-      btn.onclick = () => applyPatternStamp(btn.dataset.cepat);
+      const kind = btn.dataset.cepat;
+      btn.onclick = () => applyPattern(kind);
+      btn.addEventListener("mouseenter", () => {
+        if (hintBox && btn.dataset.hint) hintBox.textContent = btn.dataset.hint;
+        if (PATTERN_SEQS[kind] || kind === "chords") ce.hoverPattern = kind;
+      });
+      btn.addEventListener("mouseleave", () => {
+        if (hintBox) hintBox.textContent = DEFAULT_PAT_HINT;
+        ce.hoverPattern = null;
+      });
     });
 
-    // Right Transport buttons
-    if ($("ceBtnPlay")) {
-      $("ceBtnPlay").onclick = () => (B().state.isPlaying ? B().stopAudio() : B().startAudio());
-    }
-    if ($("ceBtnPrevMeasure")) {
-      $("ceBtnPrevMeasure").onclick = () => {
-        const mLen = secPerBeat() * 4.0;
-        const curM = Math.max(0, Math.floor((B().getCurrentTime() - 0.05) / mLen));
-        B().seekTo(curM * mLen);
-        scrollToTime(curM * mLen, 0.28);
-      };
-    }
-    if ($("ceBtnNextMeasure")) {
-      $("ceBtnNextMeasure").onclick = () => {
-        const mLen = secPerBeat() * 4.0;
-        const nxtM = Math.floor(B().getCurrentTime() / mLen) + 1;
-        B().seekTo(nxtM * mLen);
-        scrollToTime(nxtM * mLen, 0.28);
-      };
-    }
-    if ($("ceMixGroup")) {
-      $("ceMixGroup").onclick = (e) => {
-        const btn = e.target.closest("button");
-        if (btn) B().setMixMode(btn.dataset.mix);
+    // Right Panel: Video Mode toggle
+    if ($("ceBtnVideoMode")) {
+      $("ceBtnVideoMode").onclick = () => {
+        const order = ["overlay", "only", "off"];
+        ce.videoMode = order[(order.indexOf(ce.videoMode) + 1) % order.length];
+        applyVideoModeUI();
       };
     }
 
-    // Precision Note Inspector bindings
+    // Inspector: Single note visual lane picker & numeric controls
+    const setSingleLane = (newD) => {
+      const sel = getSelectedNotes();
+      if (sel.length !== 1) return;
+      B.pushUndo();
+      sel[0].d = newD;
+      previewClickSound(newD);
+      commitMutation(getNotes().slice(), [sel[0]]);
+    };
+    document.querySelectorAll("#ceInspSideGroup button").forEach((btn) => {
+      btn.onclick = () => {
+        const sel = getSelectedNotes();
+        if (sel.length !== 1) return;
+        const dir = sel[0].d % 4;
+        setSingleLane((btn.dataset.inspside === "opp" ? 4 : 0) + dir);
+      };
+    });
+    document.querySelectorAll("#ceInspArrowGroup button").forEach((btn) => {
+      btn.onclick = () => {
+        const sel = getSelectedNotes();
+        if (sel.length !== 1) return;
+        const base = sel[0].d >= 4 ? 4 : 0;
+        setSingleLane(base + parseInt(btn.dataset.inspdir, 10));
+      };
+    });
     if ($("ceInspTime")) {
       $("ceInspTime").onchange = (e) => {
-        if (ce.selected.size !== 1) return;
-        const n = Array.from(ce.selected)[0];
+        const sel = getSelectedNotes();
+        if (sel.length !== 1) return;
         const v = Math.max(0, parseFloat(e.target.value) || 0);
-        B().pushUndo();
-        n.t = Math.round(v * 100) / 100;
-        commitNotesChange(true);
+        B.pushUndo();
+        sel[0].t = Math.round(v * 100) / 100;
+        commitMutation(getNotes().slice(), [sel[0]]);
       };
     }
+    if ($("ceBtnTimeMinus")) $("ceBtnTimeMinus").onclick = () => nudgeSelectedTime(-1);
+    if ($("ceBtnTimePlus")) $("ceBtnTimePlus").onclick = () => nudgeSelectedTime(1);
     if ($("ceInspLen")) {
       $("ceInspLen").onchange = (e) => {
-        if (ce.selected.size !== 1) return;
-        const n = Array.from(ce.selected)[0];
-        const v = Math.max(0, Math.min(6000, parseFloat(e.target.value) || 0));
-        B().pushUndo();
-        if (v < 80) delete n.l;
-        else n.l = Math.round(v);
-        commitNotesChange(true);
+        const sel = getSelectedNotes();
+        if (sel.length !== 1) return;
+        const v = Math.max(0, Math.min(6000, parseInt(e.target.value, 10) || 0));
+        B.pushUndo();
+        if (v < 45) delete sel[0].l;
+        else sel[0].l = v;
+        commitMutation(getNotes().slice(), [sel[0]]);
       };
     }
-    if ($("ceInspLane")) {
-      $("ceInspLane").onchange = (e) => {
-        if (ce.selected.size !== 1) return;
-        const n = Array.from(ce.selected)[0];
-        const v = parseInt(e.target.value, 10);
-        if (v >= 0 && v <= 7) {
-          B().pushUndo();
-          n.d = v;
-          commitNotesChange(true);
-        }
-      };
-    }
+    document.querySelectorAll("[data-cehold]").forEach((btn) => {
+      btn.onclick = () => setSelectedHoldBeats(parseFloat(btn.dataset.cehold) || 0);
+    });
     if ($("ceBtnHoldMinus")) $("ceBtnHoldMinus").onclick = () => adjustSelectedHold(-1);
     if ($("ceBtnHoldPlus")) $("ceBtnHoldPlus").onclick = () => adjustSelectedHold(1);
-    if ($("ceBtnHoldClear")) {
-      $("ceBtnHoldClear").onclick = () => {
-        if (!ce.selected.size) return;
-        B().pushUndo();
-        for (const n of ce.selected) delete n.l;
-        commitNotesChange(true);
-      };
-    }
-    if ($("ceBtnDeleteSel")) $("ceBtnDeleteSel").onclick = deleteSelectedNotes;
+    if ($("ceBtnDupSel")) $("ceBtnDupSel").onclick = () => duplicateTargetForward();
+    if ($("ceBtnDeleteSel")) $("ceBtnDeleteSel").onclick = () => deleteSelectedNotes();
+
+    // Inspector: Multi-note actions
+    if ($("ceBtnMultiNudgeUp")) $("ceBtnMultiNudgeUp").onclick = () => nudgeSelectedTime(-1);
+    if ($("ceBtnMultiNudgeDown")) $("ceBtnMultiNudgeDown").onclick = () => nudgeSelectedTime(1);
+    if ($("ceBtnMultiDup")) $("ceBtnMultiDup").onclick = () => duplicateTargetForward();
     if ($("ceBtnMultiHoldMinus")) $("ceBtnMultiHoldMinus").onclick = () => adjustSelectedHold(-1);
     if ($("ceBtnMultiHoldPlus")) $("ceBtnMultiHoldPlus").onclick = () => adjustSelectedHold(1);
-    if ($("ceBtnMultiCopy")) $("ceBtnMultiCopy").onclick = () => copySelectedNotes(false);
-    if ($("ceBtnMultiQuant")) $("ceBtnMultiQuant").onclick = () => applyPatternStamp("quantize");
-    if ($("ceBtnMultiMirror")) $("ceBtnMultiMirror").onclick = () => applyPatternStamp("mirror");
-    if ($("ceBtnMultiDel")) $("ceBtnMultiDel").onclick = deleteSelectedNotes;
-
-    setupGridPointerEvents();
+    if ($("ceBtnMultiCopy")) $("ceBtnMultiCopy").onclick = () => copySelectedNotes();
+    if ($("ceBtnMultiQuant")) $("ceBtnMultiQuant").onclick = () => applyPattern("quantize");
+    if ($("ceBtnMultiMirror")) $("ceBtnMultiMirror").onclick = () => applyPattern("mirror");
+    if ($("ceBtnMultiDel")) $("ceBtnMultiDel").onclick = () => deleteSelectedNotes();
   }
 
+  // =========================================================================
+  // KEYBOARD SHORTCUTS (BEGINNER + PRO ERGONOMICS)
+  // =========================================================================
   function handleKeyDown(e) {
-    if (!getProject()) return false;
     const k = e.key.toLowerCase();
+    const ctrl = e.ctrlKey || e.metaKey;
 
-    // Clipboard & Select All
-    if ((e.ctrlKey || e.metaKey) && k === "c") { e.preventDefault(); copySelectedNotes(false); return true; }
-    if ((e.ctrlKey || e.metaKey) && k === "x") { e.preventDefault(); copySelectedNotes(true); return true; }
-    if ((e.ctrlKey || e.metaKey) && k === "v") { e.preventDefault(); pasteNotesAtPlayhead(); return true; }
-    if ((e.ctrlKey || e.metaKey) && k === "a") {
+    if (ctrl && k === "c") { e.preventDefault(); copySelectedNotes(); return true; }
+    if (ctrl && k === "x") { e.preventDefault(); copySelectedNotes(); deleteSelectedNotes(); return true; }
+    if (ctrl && k === "v") { e.preventDefault(); pasteClipboardAt(B.getCurrentTime()); return true; }
+    if (ctrl && k === "d") { e.preventDefault(); duplicateTargetForward(); return true; }
+    if (ctrl && k === "a") { e.preventDefault(); selectNotes(getNotes(), false); return true; }
+
+    // Loop toggle: L = cycle 1-bar / 2-bar / off; Shift+L = toggle 2-bar
+    if (!ctrl && !e.altKey && k === "l") {
       e.preventDefault();
-      ce.selected.clear();
-      const hit = B().findSectionAt(B().getCurrentTime());
-      const t0 = hit ? hit.sec.t0 * 1000 : 0;
-      const t1 = hit ? hit.sec.t1 * 1000 : 1e9;
-      getNotes().forEach((n) => { if (n.t >= t0 && n.t <= t1) ce.selected.add(n); });
-      updateInspectorUI();
-      B().showToast(`Seleccionadas ${ce.selected.size} notas de la sección actual.`);
+      toggleLoop(e.shiftKey ? 2 : null);
       return true;
     }
 
-    if (e.ctrlKey || e.metaKey || e.altKey) return false;
+    // Alt + Arrows: nudge selected notes precisely in time or lane!
+    if (e.altKey && !ctrl && ce.selectedKeys.size > 0) {
+      if (e.code === "ArrowUp") { e.preventDefault(); nudgeSelectedTime(-1); return true; }
+      if (e.code === "ArrowDown") { e.preventDefault(); nudgeSelectedTime(1); return true; }
+      if (e.code === "ArrowLeft") { e.preventDefault(); shiftSelectedLane(-1); return true; }
+      if (e.code === "ArrowRight") { e.preventDefault(); shiftSelectedLane(1); return true; }
+    }
 
-    // Sustain length Q / E (iconic FNF Chart Editor shortcuts!)
-    if (k === "q" && ce.selected.size > 0) { e.preventDefault(); adjustSelectedHold(-1); return true; }
-    if (k === "e" && ce.selected.size > 0) { e.preventDefault(); adjustSelectedHold(1); return true; }
+    if (ctrl || e.altKey) return false;
 
-    // Tools V / B / X
     if (k === "v") { e.preventDefault(); setTool("brush"); return true; }
     if (k === "b") { e.preventDefault(); setTool("select"); return true; }
     if (k === "x") { e.preventDefault(); setTool("erase"); return true; }
+    if (k === "q") { e.preventDefault(); adjustSelectedHold(-1); return true; }
+    if (k === "e") { e.preventDefault(); adjustSelectedHold(1); return true; }
+    if (k === "m") { e.preventDefault(); applyPattern("mirror"); return true; }
+    if (k === "escape") { clearSelection(); return true; }
 
-    // Cycle snap grid [ / ]
-    if (e.key === "[" || e.key === "]") {
+    if (k === "delete" || k === "backspace") {
+      if (ce.selectedKeys.size > 0) {
+        e.preventDefault();
+        deleteSelectedNotes();
+        return true;
+      }
+    }
+
+    // Snap subdivision cycling: [ and ]
+    if (k === "[" || k === "]") {
       e.preventDefault();
-      const idx = SNAP_LIST.indexOf(ce.snap);
-      const nxt = SNAP_LIST[(idx + (e.key === "]" ? 1 : -1) + SNAP_LIST.length) % SNAP_LIST.length];
-      setSnap(nxt);
-      B().showToast(`Cuadrícula: ${nxt ? `1/${nxt}` : "Libre"}`);
+      const idx = SNAP_STEPS.indexOf(ce.snap);
+      const next = Math.max(0, Math.min(SNAP_STEPS.length - 1, (idx < 0 ? 3 : idx) + (k === "]" ? 1 : -1)));
+      ce.snap = SNAP_STEPS[next];
+      if ($("ceSnap")) $("ceSnap").value = String(ce.snap);
+      B.showToast(`Cuadrícula: ${ce.snap > 0 ? `1/${ce.snap}` : "Libre"}`);
       return true;
     }
 
-    // 1-8: Quick toggle/place note right at the playhead (Rival 1-4, BF 5-8)!
-    if (["1", "2", "3", "4", "5", "6", "7", "8"].includes(e.key)) {
+    // Measure navigation: W / S / PageUp / PageDown
+    if (k === "w" || e.code === "PageUp") { e.preventDefault(); jumpMeasures(-1); return true; }
+    if (k === "s" || e.code === "PageDown") { e.preventDefault(); jumpMeasures(1); return true; }
+
+    // Smooth step navigation with ↑ / ↓ (Shift = 1 full beat!)
+    if (e.code === "ArrowUp" || e.code === "ArrowDown") {
       e.preventDefault();
-      toggleNoteAtPlayheadCol(parseInt(e.key, 10) - 1);
+      const step = e.shiftKey ? secPerBeat() : stepDurationSec();
+      const dir = e.code === "ArrowDown" ? 1 : -1;
+      const t = snapSec(B.getCurrentTime() + dir * step);
+      B.seekTo(t);
+      scrollToTime(t, true);
       return true;
     }
 
-    // W / S or ArrowUp / ArrowDown: Step playhead up/down by 1 beat (Shift = 1 grid step!)
-    if (k === "w" || e.code === "ArrowUp") {
-      e.preventDefault();
-      const delta = e.shiftKey ? stepSec() : secPerBeat();
-      const nt = Math.max(0, B().getCurrentTime() - delta);
-      B().seekTo(nt);
-      scrollToTime(nt, 0.35);
-      return true;
+    // Keyboard note placement at playhead while paused:
+    //   1 2 3 4 = Rival (← ↓ ↑ →)
+    //   5 6 7 8 or D F J K = Boyfriend (← ↓ ↑ →)
+    if (!B.state.isPlaying && !B.state.liveRec) {
+      const keyLaneMap = {
+        "1": 4, "2": 5, "3": 6, "4": 7,
+        "5": 0, "6": 1, "7": 2, "8": 3,
+        d: 0, f: 1, j: 2, k: 3,
+      };
+      if (k in keyLaneMap) {
+        e.preventDefault();
+        const d = keyLaneMap[k];
+        const tSec = snapSec(B.getCurrentTime());
+        const tMs = Math.round(tSec * 100000) / 100;
+        B.pushUndo();
+        const notes = getNotes().slice();
+        const existingIdx = notes.findIndex((n) => Math.abs(n.t - tMs) < 12 && n.d === d);
+        if (existingIdx >= 0) {
+          notes.splice(existingIdx, 1);
+          commitMutation(notes, []);
+        } else {
+          const nn = { t: tMs, d };
+          notes.push(nn);
+          commitMutation(notes, [nn]);
+          previewClickSound(d);
+          ce.laneFlash[d] = 1.0;
+        }
+        // Step-entry auto-advance!
+        if (ce.stepEntry) {
+          const nextT = snapSec(tSec + stepDurationSec());
+          B.seekTo(nextT);
+          scrollToTime(nextT, true);
+        }
+        return true;
+      }
     }
-    if (k === "s" || e.code === "ArrowDown") {
-      e.preventDefault();
-      const delta = e.shiftKey ? stepSec() : secPerBeat();
-      const nt = Math.min(getProject().duration || 1, B().getCurrentTime() + delta);
-      B().seekTo(nt);
-      scrollToTime(nt, 0.35);
-      return true;
-    }
-
-    // Delete / Backspace -> Delete selected notes!
-    if ((e.key === "Delete" || e.key === "Backspace") && ce.selected.size > 0) {
-      e.preventDefault();
-      deleteSelectedNotes();
-      return true;
-    }
-
-    // Mirror selected notes
-    if (k === "m" && ce.selected.size > 0) {
-      e.preventDefault();
-      applyPatternStamp("mirror");
-      return true;
-    }
-
     return false;
   }
 
-  function syncDiffBadge() {
-    const badge = $("ceDiffBadge");
-    if (!badge) return;
-    const d = getDiff();
-    badge.textContent = (B().DIFF_LABELS && B().DIFF_LABELS[d]) || d.toUpperCase();
-    badge.className = `live-diff-pill diff-${d}`;
+  // =========================================================================
+  // LIFECYCLE & FRAME TICK
+  // =========================================================================
+  function onProjectLoaded(p) {
+    ce.selectedKeys.clear();
+    ce.hoverPattern = null;
+    ce.loopActive = false;
+    ce.gridPhaseSec = computeGridPhase(p);
+    ce.lastHeaderSig = "";
+    updateLoopButtons();
+    syncSpacerHeight();
+    loadPreviewVideo(p);
+    if ($("ceSectionList")) $("ceSectionList").dataset.renderedFor = "";
+    renderSectionsList(0);
+    onDifficultyChange(B.state.diff);
+    updateInspector();
+    scrollToTime(0, false);
   }
 
-  window.ChartEditorPro = {
-    onOpen() {
-      updateSpacerHeight();
-      renderSectionsNav();
-      syncDiffBadge();
-      updateInspectorUI();
-      if (getProject()) scrollToTime(B().getCurrentTime(), 0.30);
-    },
-    onProjectLoaded() {
-      ce.selected.clear();
-      ce.lastSecIdx = -1;
-      updateSpacerHeight();
-      renderSectionsNav();
-      syncDiffBadge();
-      updateInspectorUI();
-    },
-    onDifficultyChange() {
-      ce.selected.clear();
-      syncDiffBadge();
-      updateInspectorUI();
-    },
-    tick(curSec) {
-      checkMetronome(curSec);
-      updateSectionHighlight(curSec);
-      if (B().state.isPlaying) {
-        const sc = $("ceGridScroll");
-        if (sc) {
-          const py = tToY(curSec);
-          const targetTop = Math.max(0, py - sc.clientHeight * 0.32);
-          sc.scrollTop = targetTop;
-        }
-      }
-      renderVerticalGrid(curSec);
-      renderMiniHighway(curSec);
-    },
-    handleKeyDown,
-  };
+  function onDifficultyChange(diff) {
+    ce.selectedKeys.clear();
+    const badge = $("ceDiffBadge");
+    if (badge) {
+      badge.textContent = (B.DIFF_LABELS[diff] || diff).toUpperCase();
+      badge.className = `live-diff-pill diff-${diff}`;
+    }
+    updateInspector();
+  }
 
-  bindEvents();
+  function onOpen() {
+    ce.lastHeaderSig = "";
+    syncSpacerHeight();
+    const cur = B.getCurrentTime();
+    scrollToTime(cur, true);
+    renderSectionsList(cur);
+    updateInspector();
+    if ($("ceSelHitsound")) $("ceSelHitsound").value = B.state.hitsound || "all";
+    document.querySelectorAll("#ceRateGroup button").forEach((b) => {
+      b.classList.toggle("active", Math.abs(parseFloat(b.dataset.rate) - (B.state.playbackRate || 1)) < 0.01);
+    });
+    const p = getProject();
+    if (p) loadPreviewVideo(p);
+  }
+
+  function tick(curSec) {
+    if (B.state.workspaceView !== "chart") return;
+    const p = getProject();
+    if (!p) return;
+
+    // Seamless measure loop playback!
+    if (B.state.isPlaying && ce.loopActive && curSec >= ce.loopEndSec - 0.018) {
+      ce.lastMetronomeBeat = -1;
+      ce.lastScheduledGridMs = -1;
+      B.seekTo(ce.loopStartSec);
+      curSec = ce.loopStartSec;
+    }
+
+    scheduleGridAudio(curSec);
+    syncPreviewVideo(curSec);
+
+    // Smooth Auto-Follow during playback (respects brief manual scroll pause)
+    const sc = $("ceGridScroll");
+    if (B.state.isPlaying && ce.autoFollow && sc && !ce.drag && performance.now() > ce.userScrollPauseUntil) {
+      const targetTop = Math.max(0, timeToY(curSec) - sc.clientHeight * 0.28);
+      sc.scrollTop = targetTop;
+    }
+
+    // Update top clock & beat indicator
+    const dur = p.duration || 0;
+    if ($("ceTimeReadout")) {
+      $("ceTimeReadout").textContent = `${B.fmtTime(curSec)} / ${B.fmtShort(dur)}`;
+    }
+    const spb = secPerBeat();
+    const totalBeats = Math.max(0, (curSec - ce.gridPhaseSec) / spb);
+    const mNum = Math.floor(totalBeats / 4) + 1;
+    const bInM = (totalBeats % 4) + 1;
+    if ($("ceBeatReadout")) {
+      $("ceBeatReadout").textContent = `Compás #${mNum} · Beat ${bInM.toFixed(1)}`;
+    }
+    if (Math.abs(curSec - ce.lastCurSec) > 0.15) {
+      ce.lastCurSec = curSec;
+      updateScopeBadge(curSec);
+    }
+    if (!ce.hover && $("ceStatusCursor")) {
+      $("ceStatusCursor").textContent = `Compás #${mNum} · Beat ${bInM.toFixed(1)} · ${B.fmtTime(curSec)}`;
+    }
+
+    renderScrubber(curSec);
+    renderVerticalGrid(curSec);
+    renderLivePreview(curSec);
+    renderSectionsList(curSec);
+  }
+
+  bindUI();
+  if (typeof ResizeObserver !== "undefined" && $("ceGridScroll")) {
+    new ResizeObserver(() => { ce.lastHeaderSig = ""; }).observe($("ceGridScroll"));
+  }
+  window.addEventListener("resize", () => { ce.lastHeaderSig = ""; });
+  window.ChartEditorPro = {
+    onOpen,
+    onProjectLoaded,
+    onDifficultyChange,
+    tick,
+    handleKeyDown,
+    snapTime: snapSec,
+  };
 })();

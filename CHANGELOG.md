@@ -2,6 +2,17 @@
 
 All notable changes to **FNF MiMusica Studio** are documented here.
 
+## [v8.4.0] — Editor Pro Visual & Ergonomic Overhaul (Grid, Visual 4K Patterns, Loop & Video Sync)
+### Added
+- **Crystal-Clear Beat-Phase-Aligned 8-Lane Grid (`chart_editor_pro.js`, `style.css`):** Automatically locks horizontal beat/measure grid lines to the song's true acoustic beat phase, moves the audio waveform into a dedicated slim `ONDA` side strip so the 8 playable lanes remain 100% spotless and high-contrast, auto-collapses empty `LETRA` voids on instrumental tracks, and renders glowing target cells, ghost arrows, and live floating coordinate badges before clicking.
+- **Self-Explanatory Visual 4K Patterns Panel:** Replaces cryptic text buttons with 6 visual pattern cards featuring live 4-lane neon mini-diagrams (`Escalera →`, `Escalera ←`, `Zig-Zag`, `Cruce 2M`, `Trino`, `+ Dobles`), explicit `Compás / Selección / Sección` + `BF / Rival / Ambos` scope toggles, live hover descriptions + ghost previews directly on the grid, and smart auto-stamping on empty measures.
+- **Integrated Top Transport, Full-Song Scrubber & Measure Loop (`L`):** Combines `▶ Play/Pausa`, `⏮ / ⏭` bar stepping, **`⟲ Bucle` (1-bar / 2-bar loop)** with emerald highlight overlays, a clickable full-song section & waveform scrubber, 1-click speed pills (`0.5x | 0.75x | 1.0x`), stem focus (`Mezcla | Voz | Inst`), and a collapsible `? Ayuda` quick-guide bar.
+- **Synced TV-Head Video Preview in Editor Pro (`GET /api/projects/<sid>/video`):** Streams range-seekable MP4 video directly inside `Vista previa en vivo` (`🎬 Video + Flechas` / `Solo Video` / `Sin Video`) synced to playback speed and scrubbing.
+- **Pro Keyboard & Inspector Ergonomics:** Adds `⌨️ Paso DFJK` tracker step-entry mode when paused, `Shift+Drag` box select, `Ctrl+D` duplicate, `Alt+↑/↓/←/→` nudge, `Ctrl+Wheel` zoom, ruler click-to-seek / double-click-to-play, and a visual `Rival / BF` + 4-arrow + Hold preset Inspector.
+
+### Fixed
+- **Exact Desktop & Mobile (`390×844`) Column Alignment:** Eliminated header-to-canvas mismatch and right-edge lane clipping on small phone screens (`0 px` horizontal overflow, all 8 lanes fully visible).
+
 ## [v8.3.2] — EDM, Vocal-Chop & Zero-Lag Beat Phase Precision (Motor IA v8.8)
 ### Added
 - **Acoustic Beat Phase Auto-Calibration (`_compute_beat_phase_offset`):** Measures and removes the systematic `+14..+30 ms` Beat This! phase lag against sharp full-mix acoustic attacks on quantized electronic/dance/synth/hip-hop tracks (`IQR <= 22 ms`), locking arrows within `±15 ms` of the exact sound AND `99%+` onto the beat grid while keeping live classical rubato untouched.

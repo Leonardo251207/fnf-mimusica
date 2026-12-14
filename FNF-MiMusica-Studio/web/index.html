@@ -3,11 +3,11 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-  <title>FNF MiMusica Studio v8.3 — Auto-Charter IA v8.6, Personajes, Psych Engine, Android & Playlists</title>
+  <title>FNF MiMusica Studio v8.4 — Editor Pro, Auto-Charter IA v8.8, Personajes, Psych Engine & Android</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/style.css" />
+  <link rel="stylesheet" href="/style.css?v=8.4.1" />
 </head>
 <body>
   <div class="app-shell">
@@ -22,7 +22,7 @@
         <div class="brand-text">
           <div class="brand-title-row">
             <h1>MiMusica Studio</h1>
-            <span class="ver-badge">v8.3</span>
+            <span class="ver-badge">v8.4</span>
           </div>
           <p>FNF 0.8.6–0.8.9+ · Psych · Android</p>
         </div>
@@ -736,36 +736,77 @@
         <div id="ceNoSongState" class="ce-empty-state hidden">
           <div class="empty-card">
             <span class="welcome-kicker">FNF PRO CHART EDITOR · 8 CARRILES VERTICAL</span>
-            <h3>Selecciona una canción para abrir el Editor de Chart Pro</h3>
-            <p class="welcome-sub">Haz clic en cualquier canción de la barra izquierda para editar sus notas con cuadrícula vertical estilo FNF oficial, onda de voz detrás de los carriles, colas Hold arrastrables, copiar/pegar y vista previa en vivo.</p>
+            <h3>Selecciona una canción para abrir el Editor de Flechas</h3>
+            <p class="welcome-sub">Haz clic en cualquier canción de la barra izquierda para colocar, mover y ajustar sus flechas sobre una cuadrícula clara, con patrones visuales 4K, bucle de compás y vista previa sincronizada con video.</p>
           </div>
         </div>
 
         <div id="ceActiveShell" class="ce-shell">
-          <!-- PRO CHART TOOLBAR -->
+          <!-- ROW 1: INTEGRATED TRANSPORT + FULL-SONG TIMELINE SCRUBBER -->
+          <div class="ce-transport-bar">
+            <div class="ce-tr-controls">
+              <button id="ceBtnPrevMeasure" class="btn-mini ce-ico-btn" title="Retroceder 1 compás (RePág / W)">⏮</button>
+              <button id="ceBtnPlay" class="btn-play ce-main-play" title="Reproducir o Pausar (Espacio)">▶ Play</button>
+              <button id="ceBtnNextMeasure" class="btn-mini ce-ico-btn" title="Avanzar 1 compás (AvPág / S)">⏭</button>
+              <button id="ceBtnLoop" class="btn-mini ce-loop-btn" title="Repetir en bucle el compás actual para ajustar flechas sin cansarte (L = 1 compás, Shift+L = 2 compases)">⟲ Bucle</button>
+            </div>
+
+            <div class="ce-scrub-section">
+              <div id="ceScrubWrap" class="ce-scrub-wrap" title="Haz clic o arrastra en cualquier parte de la canción para saltar al instante">
+                <canvas id="ceScrubCanvas" class="ce-scrub-canvas"></canvas>
+              </div>
+              <div class="ce-clock-cluster">
+                <strong id="ceTimeReadout">0:00.00</strong>
+                <span id="ceBeatReadout">Compás #1 · Beat 1.0</span>
+              </div>
+            </div>
+
+            <div class="ce-tr-audio">
+              <div class="seg-group ce-rate-group" id="ceRateGroup" title="Velocidad de reproducción: baja a 0.5x o 0.75x para partes rápidas">
+                <button data-rate="0.5">0.5x</button>
+                <button data-rate="0.75">0.75x</button>
+                <button data-rate="1" class="active">1.0x</button>
+              </div>
+              <div class="seg-group ce-mix-seg" id="ceMixGroup" title="Elige qué pista escuchar mientras editas">
+                <button data-mix="full" class="active">Mezcla</button>
+                <button data-mix="vocals">Voz</button>
+                <button data-mix="inst">Inst</button>
+              </div>
+              <button id="ceBtnMetronome" class="btn-mini" title="Clic suave en cada pulso del compás (Metrónomo)">Metrónomo</button>
+              <select id="ceSelHitsound" class="mini-select" title="Sonido clic al sonar cada flecha">
+                <option value="all">Clic: Todas</option>
+                <option value="bf">Clic: BF</option>
+                <option value="opp">Clic: Rival</option>
+                <option value="off">Sin Clic</option>
+              </select>
+              <button id="ceBtnRec" class="btn-rec" title="Graba flechas en vivo pulsando D F J K (o flechas) mientras suena la canción (R)">● Grabar DFJK</button>
+            </div>
+          </div>
+
+          <!-- ROW 2: EDITING TOOLS STRIP -->
           <div class="ce-toolbar">
             <div class="ce-tb-group">
               <div class="seg-group" id="ceToolGroup">
-                <button data-cetool="brush" class="active" title="Clic = colocar nota · Arrastra hacia abajo = Hold · Clic der. = borrar (V)">Pincel</button>
-                <button data-cetool="select" title="Arrastra una caja para seleccionar múltiples notas · Arrastra notas para mover (B)">Selección</button>
-                <button data-cetool="erase" title="Haz clic o arrastra sobre las flechas para borrar (X)">Borrador</button>
+                <button data-cetool="brush" class="active" title="Clic = colocar flecha · Arrastra hacia abajo = Hold · Clic der. = borrar (V)">✏️ Editar</button>
+                <button data-cetool="select" title="Arrastra una caja para seleccionar varias flechas · Shift+Arrastrar también selecciona en modo Editar (B)">⬚ Seleccionar</button>
+                <button data-cetool="erase" title="Haz clic o arrastra sobre las flechas para borrarlas rápido (X)">🧹 Borrador</button>
               </div>
 
-              <label class="ce-inline-field" title="Subdivisión de compás para colocación exacta ([ / ] para cambiar)">
-                <span>Cuadrícula</span>
+              <label class="ce-inline-field" title="Precisión de la cuadrícula donde se enganchan las flechas ([ / ] para cambiar)">
+                <span>Paso</span>
                 <select id="ceSnap" class="mini-select">
-                  <option value="4">1/4</option>
-                  <option value="8">1/8</option>
-                  <option value="12">1/12</option>
-                  <option value="16" selected>1/16</option>
-                  <option value="24">1/24</option>
-                  <option value="32">1/32</option>
-                  <option value="0">Libre</option>
+                  <option value="4">1/4 · Lento</option>
+                  <option value="8">1/8 · Normal</option>
+                  <option value="12">1/12 · Tresillo</option>
+                  <option value="16" selected>1/16 · Preciso</option>
+                  <option value="24">1/24 · Fino</option>
+                  <option value="32">1/32 · Rápido</option>
+                  <option value="0">Libre (sin imán)</option>
                 </select>
               </label>
 
-              <label class="ce-inline-field" title="Zoom vertical de la cuadrícula de notas">
-                <span>Zoom</span>
+              <div class="ce-zoom-group" title="Zoom vertical de la cuadrícula (también funciona Ctrl + Rueda del ratón)">
+                <button id="ceZoomOut" class="btn-mini ce-zoom-btn" title="Alejar cuadrícula (−)">−</button>
                 <select id="ceZoom" class="mini-select">
                   <option value="0.75">0.75x</option>
                   <option value="1">1.0x</option>
@@ -773,40 +814,28 @@
                   <option value="2">2.0x</option>
                   <option value="3">3.0x</option>
                 </select>
-              </label>
+                <button id="ceZoomIn" class="btn-mini ce-zoom-btn" title="Acercar cuadrícula (+)">+</button>
+              </div>
 
-              <label class="ce-inline-field" title="Muestra la forma de onda del audio detrás de los carriles para clavar cada sílaba">
+              <label class="ce-inline-field" title="Cómo mostrar el sonido en la cuadrícula: Lateral deja los carriles 100% limpios">
                 <span>Onda</span>
                 <select id="ceWaveMode" class="mini-select">
-                  <option value="vocals" selected>Voz</option>
-                  <option value="inst">Inst</option>
-                  <option value="both">Ambas</option>
+                  <option value="side" selected>Lateral (Limpia)</option>
+                  <option value="vocals">Fondo: Voz</option>
+                  <option value="inst">Fondo: Inst</option>
+                  <option value="both">Fondo: Ambas</option>
                   <option value="off">Ocultar</option>
                 </select>
               </label>
-            </div>
 
-            <div class="ce-tb-group">
-              <button id="ceBtnMetronome" class="btn-mini" title="Activa un clic suave en cada beat del compás">Metrónomo</button>
-              <select id="ceSelHitsound" class="mini-select" title="Sonido clic al pasar por cada flecha">
-                <option value="all">Clic: Todas</option>
-                <option value="bf">Clic: BF</option>
-                <option value="opp">Clic: Rival</option>
-                <option value="off">Sin Clic</option>
-              </select>
-              <select id="ceSelRate" class="mini-select" title="Velocidad de reproducción para editar partes rápidas con calma">
-                <option value="0.25">0.25x</option>
-                <option value="0.5">0.5x</option>
-                <option value="0.75">0.75x</option>
-                <option value="1" selected>1.0x</option>
-              </select>
-              <button id="ceBtnRec" class="btn-rec" title="Graba flechas en vivo con D F J K o teclas de dirección (R)">● Grabar DFJK</button>
+              <button id="ceBtnFollow" class="btn-mini active" title="Mantiene la línea de reproducción centrada automáticamente mientras suena la canción">📌 Seguir</button>
+              <button id="ceBtnStepEntry" class="btn-mini" title="Modo rápido con teclado en pausa: pulsa D F J K (BF) o 1 2 3 4 (Rival) para poner flecha y avanzar automáticamente 1 paso">⌨️ Paso DFJK</button>
             </div>
 
             <div class="ce-tb-group ce-tb-right">
-              <button id="ceBtnUndo" class="btn-mini" title="Deshacer (Ctrl+Z)">↶</button>
-              <button id="ceBtnRedo" class="btn-mini" title="Rehacer (Ctrl+Y)">↷</button>
-              <select id="ceSelCopyDiff" class="mini-select" title="Copia las notas de otra dificultad a la dificultad actual">
+              <button id="ceBtnUndo" class="btn-mini" title="Deshacer último cambio (Ctrl+Z)">↶</button>
+              <button id="ceBtnRedo" class="btn-mini" title="Rehacer cambio (Ctrl+Y)">↷</button>
+              <select id="ceSelCopyDiff" class="mini-select" title="Copia todas las notas desde otra dificultad como base">
                 <option value="">Copiar desde diff...</option>
                 <option value="easy">Copiar desde Easy</option>
                 <option value="normal">Copiar desde Normal</option>
@@ -814,69 +843,203 @@
                 <option value="erect">Copiar desde Erect</option>
                 <option value="nightmare">Copiar desde Nightmare</option>
               </select>
+              <button id="ceBtnGuide" class="btn-mini" title="Mostrar u ocultar la guía rápida de controles">? Ayuda</button>
               <span id="ceDirtyBadge" class="badge-warn hidden">Sin guardar</span>
               <button id="ceBtnSave" class="btn btn-primary btn-xs" title="Guardar edición manual directo en FNF (Ctrl+S)">Guardar en FNF</button>
             </div>
           </div>
 
+          <!-- COLLAPSIBLE BEGINNER QUICK-GUIDE STRIP -->
+          <div id="ceQuickGuide" class="ce-quick-guide">
+            <div class="ce-qg-items">
+              <span><strong>Clic izq.</strong> Poner flecha</span>
+              <span><strong>Arrastra ↓</strong> Flecha larga (Hold)</span>
+              <span><strong>Clic der.</strong> Borrar</span>
+              <span><strong>Espacio</strong> Play / Pausa</span>
+              <span><strong>L</strong> Repetir compás en bucle</span>
+              <span><strong>Clic en regla</strong> Mover cursor (doble clic = Play)</span>
+              <span><strong>Ctrl + Rueda</strong> Zoom</span>
+            </div>
+            <button id="ceBtnCloseGuide" class="ce-qg-close" title="Ocultar barra de ayuda (puedes volver a abrirla con '? Ayuda')">✕</button>
+          </div>
+
+          <!-- LIVE RECORDING BANNER (SHOWN ONLY WHILE RECORDING) -->
+          <div id="ceRecBanner" class="ce-rec-banner hidden">
+            <div class="ce-rec-dot"></div>
+            <div class="ce-rec-info">
+              <strong>GRABACIÓN EN VIVO ACTIVA:</strong> Pulsa <kbd>Espacio</kbd> y toca <kbd>D</kbd> <kbd>F</kbd> <kbd>J</kbd> <kbd>K</kbd> (o flechas) al ritmo. Mantén pulsada la tecla para crear Hold.
+            </div>
+            <div class="ce-rec-opts">
+              <div class="seg-group" id="ceRecTargetGroup" title="¿En qué lado grabar tus pulsaciones?">
+                <button data-rectarget="bf" class="active">BF (Tú)</button>
+                <button data-rectarget="opp">Rival</button>
+                <button data-rectarget="duet">Dueto</button>
+              </div>
+              <label class="ce-rec-chk" title="Borra las flechas anteriores justo donde grabas nuevas">
+                <input type="checkbox" id="ceChkRecReplace" />
+                <span>Reemplazar</span>
+              </label>
+              <button id="ceBtnRecStop" class="btn-mini btn-danger">■ Detener</button>
+            </div>
+          </div>
+
           <!-- PRO CHART 3-COLUMN BODY -->
           <div class="ce-body">
-            <!-- LEFT: QUICK PATTERNS + SECTIONS / MEASURES NAV -->
+            <!-- LEFT: VISUAL 4K PATTERNS + SECTIONS NAV -->
             <aside class="ce-left">
-              <div class="ce-panel-box">
+              <div class="ce-panel-box ce-pat-panel">
                 <div class="ce-panel-title">
                   <span>Patrones 4K</span>
-                  <span id="cePatScope" class="ce-scope-tag">Compás actual</span>
+                  <span id="cePatScope" class="ce-scope-tag">Compás #1</span>
                 </div>
-                <div class="ce-pat-grid">
-                  <button data-cepat="stair_up" class="btn-mini" title="Convierte las notas en escalera ascendente ←↓↑→">Escalera ↑</button>
-                  <button data-cepat="stair_down" class="btn-mini" title="Convierte las notas en escalera descendente →↑↓←">Escalera ↓</button>
-                  <button data-cepat="wave" class="btn-mini" title="Aplica ola péndulo ←↓↑→↑↓←">Ola Péndulo</button>
-                  <button data-cepat="crossover" class="btn-mini" title="Aplica crossover DFJK de manos alternadas ←↑↓→">Crossover</button>
-                  <button data-cepat="trill" class="btn-mini" title="Alterna rápidamente entre 2 manos">Trino 2M</button>
-                  <button data-cepat="chords" class="btn-mini" title="Agrega dobles notas (acordes de 2 teclas)">+ Dobles</button>
-                  <button data-cepat="mirror" class="btn-mini" title="Invierte horizontalmente ←↔→ y ↓↔↑ (M)">Espejo</button>
-                  <button data-cepat="swap" class="btn-mini" title="Intercambia el lado Rival ↔ Boyfriend">Rival ↔ BF</button>
-                  <button data-cepat="duet" class="btn-mini" title="Duplica en espejo al otro jugador">Dueto</button>
-                  <button data-cepat="quantize" class="btn-mini" title="Ajusta exactamente las notas a la cuadrícula elegida">Cuantizar</button>
-                  <button data-cepat="copy_prev_measure" class="btn-mini ce-span2" title="Copia las notas del compás anterior al compás actual">Copiar compás anterior</button>
-                  <button data-cepat="clear" class="btn-mini btn-danger ce-span2" title="Borra las notas seleccionadas o del compás actual">Limpiar objetivo</button>
+
+                <!-- WHERE + WHO SELECTORS -->
+                <div class="ce-pat-filters">
+                  <div class="seg-group seg-full ce-mini-seg" id="ceScopeGroup" title="Elige sobre qué rango aplicar el patrón o acción">
+                    <button data-cescope="measure" class="active" id="ceScopeMeasureBtn">Compás #1</button>
+                    <button data-cescope="selection" id="ceScopeSelBtn">Selección</button>
+                    <button data-cescope="section">Sección</button>
+                  </div>
+                  <div class="seg-group seg-full ce-mini-seg" id="ceSideGroup" title="Elige si modificar a Boyfriend (Tú), al Rival o a Ambos">
+                    <button data-ceside="bf" class="active">BF (Tú)</button>
+                    <button data-ceside="opp">Rival</button>
+                    <button data-ceside="both">Ambos</button>
+                  </div>
+                </div>
+
+                <!-- 6 VISUAL PATTERN CARDS WITH 4-LANE MINI DIAGRAMS -->
+                <div class="ce-pat-cards">
+                  <button class="ce-pat-card" data-cepat="stair_up" data-hint="Organiza las flechas en escalera de izquierda a derecha (← ↓ ↑ →). Si el compás está vacío, crea una escalera nueva.">
+                    <span class="ce-pat-viz" aria-hidden="true">
+                      <span class="ce-pv-row"><i class="d0"></i><i></i><i></i><i></i></span>
+                      <span class="ce-pv-row"><i></i><i class="d1"></i><i></i><i></i></span>
+                      <span class="ce-pv-row"><i></i><i></i><i class="d2"></i><i></i></span>
+                      <span class="ce-pv-row"><i></i><i></i><i></i><i class="d3"></i></span>
+                    </span>
+                    <span class="ce-pat-txt">
+                      <strong>Escalera →</strong>
+                      <small>← ↓ ↑ →</small>
+                    </span>
+                  </button>
+
+                  <button class="ce-pat-card" data-cepat="stair_down" data-hint="Organiza las flechas en escalera de derecha a izquierda (→ ↑ ↓ ←). Si el compás está vacío, crea flechas nuevas.">
+                    <span class="ce-pat-viz" aria-hidden="true">
+                      <span class="ce-pv-row"><i></i><i></i><i></i><i class="d3"></i></span>
+                      <span class="ce-pv-row"><i></i><i></i><i class="d2"></i><i></i></span>
+                      <span class="ce-pv-row"><i></i><i class="d1"></i><i></i><i></i></span>
+                      <span class="ce-pv-row"><i class="d0"></i><i></i><i></i><i></i></span>
+                    </span>
+                    <span class="ce-pat-txt">
+                      <strong>Escalera ←</strong>
+                      <small>→ ↑ ↓ ←</small>
+                    </span>
+                  </button>
+
+                  <button class="ce-pat-card" data-cepat="wave" data-hint="Patrón fluido de ida y vuelta (← ↓ ↑ → ↑ ↓) muy común en canciones rápidas y melódicas.">
+                    <span class="ce-pat-viz" aria-hidden="true">
+                      <span class="ce-pv-row"><i class="d0"></i><i></i><i></i><i></i></span>
+                      <span class="ce-pv-row"><i></i><i class="d1"></i><i></i><i></i></span>
+                      <span class="ce-pv-row"><i></i><i></i><i class="d2"></i><i></i></span>
+                      <span class="ce-pv-row"><i></i><i class="d1"></i><i></i><i></i></span>
+                    </span>
+                    <span class="ce-pat-txt">
+                      <strong>Zig-Zag</strong>
+                      <small>Ida y vuelta</small>
+                    </span>
+                  </button>
+
+                  <button class="ce-pat-card" data-cepat="crossover" data-hint="Alterna mano izquierda y mano derecha (← ↑ ↓ →) para que se sienta súper cómodo en teclado DFJK.">
+                    <span class="ce-pat-viz" aria-hidden="true">
+                      <span class="ce-pv-row"><i class="d0"></i><i></i><i></i><i></i></span>
+                      <span class="ce-pv-row"><i></i><i></i><i class="d2"></i><i></i></span>
+                      <span class="ce-pv-row"><i></i><i class="d1"></i><i></i><i></i></span>
+                      <span class="ce-pv-row"><i></i><i></i><i></i><i class="d3"></i></span>
+                    </span>
+                    <span class="ce-pat-txt">
+                      <strong>Cruce 2M</strong>
+                      <small>Alterna manos</small>
+                    </span>
+                  </button>
+
+                  <button class="ce-pat-card" data-cepat="trill" data-hint="Rebota rápido entre 2 teclas de manos distintas (← ↑ ← ↑), ideal para redobles y ráfagas.">
+                    <span class="ce-pat-viz" aria-hidden="true">
+                      <span class="ce-pv-row"><i class="d0"></i><i></i><i></i><i></i></span>
+                      <span class="ce-pv-row"><i></i><i></i><i class="d2"></i><i></i></span>
+                      <span class="ce-pv-row"><i class="d0"></i><i></i><i></i><i></i></span>
+                      <span class="ce-pv-row"><i></i><i></i><i class="d2"></i><i></i></span>
+                    </span>
+                    <span class="ce-pat-txt">
+                      <strong>Trino</strong>
+                      <small>Rebote rápido</small>
+                    </span>
+                  </button>
+
+                  <button class="ce-pat-card" data-cepat="chords" data-hint="Añade flechas dobles (acordes de 2 teclas a la vez) en los golpes fuertes para dar más impacto.">
+                    <span class="ce-pat-viz" aria-hidden="true">
+                      <span class="ce-pv-row"><i class="d0"></i><i></i><i></i><i class="d3"></i></span>
+                      <span class="ce-pv-row"><i></i><i class="d1"></i><i></i><i></i></span>
+                      <span class="ce-pv-row"><i></i><i class="d1"></i><i class="d2"></i><i></i></span>
+                      <span class="ce-pv-row"><i class="d0"></i><i></i><i></i><i class="d3"></i></span>
+                    </span>
+                    <span class="ce-pat-txt">
+                      <strong>+ Dobles</strong>
+                      <small>Acordes 2x</small>
+                    </span>
+                  </button>
+                </div>
+
+                <!-- LIVE PLAIN-SPANISH EXPLANATION BOX -->
+                <div id="cePatHint" class="ce-pat-hint">
+                  Pasa el cursor sobre un patrón para ver qué hace. Si el compás está vacío, ¡crea flechas nuevas automáticamente!
+                </div>
+
+                <!-- GROUPED QUICK ACTIONS -->
+                <div class="ce-actions-title">Acciones rápidas</div>
+                <div class="ce-pat-grid ce-actions-grid">
+                  <button data-cepat="mirror" class="btn-mini" data-hint="Invierte todas las flechas como un espejo: ← pasa a → y ↓ pasa a ↑ (atajo: M).">⇆ Espejo</button>
+                  <button data-cepat="swap" class="btn-mini" data-hint="Intercambia turnos: las flechas del Rival pasan a Boyfriend y viceversa.">⇄ Rival ↔ BF</button>
+                  <button data-cepat="duet" class="btn-mini" data-hint="Copia las flechas al otro personaje para que ambos canten a la vez (Dueto).">👥 Dueto</button>
+                  <button data-cepat="quantize" class="btn-mini" data-hint="Alinea las flechas ligeramente desfasadas a la línea de tiempo más cercana de la cuadrícula.">🧲 Alinear ritmo</button>
+                  <button data-cepat="copy_prev_measure" class="btn-mini" data-hint="Copia todas las flechas del compás anterior y las pega exactamente en el compás actual.">📋 Copiar ant.</button>
+                  <button data-cepat="duplicate_next" class="btn-mini" data-hint="Duplica el compás o la selección actual justo en el compás siguiente (Ctrl+D).">➕ Duplicar +1</button>
+                  <button data-cepat="clear" class="btn-mini btn-danger ce-span2" data-hint="Borra las flechas dentro del rango y lado seleccionados (puedes deshacer con Ctrl+Z).">🗑 Limpiar objetivo</button>
                 </div>
               </div>
 
               <div class="ce-panel-box ce-sections-box">
                 <div class="ce-panel-title">
-                  <span>Secciones y Turnos</span>
+                  <span>Secciones de la Canción</span>
                   <span id="ceSecCount" class="ce-scope-tag">0</span>
                 </div>
                 <div id="ceSectionList" class="ce-section-list"></div>
               </div>
             </aside>
 
-            <!-- CENTER: VERTICAL 8-COLUMN FNF CHART GRID -->
+            <!-- CENTER: CRYSTAL-CLEAR VERTICAL 8-COLUMN FNF CHART GRID -->
             <section class="ce-center">
               <div class="ce-grid-header" id="ceGridHeader">
-                <div class="ce-hdr-ruler">COMPÁS</div>
+                <div class="ce-hdr-ruler" title="Haz clic en la regla izquierda para mover el cursor; doble clic para reproducir desde ahí">COMPÁS</div>
+                <div class="ce-hdr-wave" id="ceHdrWave" title="Forma de onda del audio alineada al tiempo exacto">ONDA</div>
                 <div class="ce-hdr-side ce-hdr-opp">
                   <div class="ce-hdr-side-lbl">RIVAL (DAD)</div>
                   <div class="ce-hdr-lanes">
-                    <span class="ce-lh c0">← <em>1</em></span>
-                    <span class="ce-lh c1">↓ <em>2</em></span>
-                    <span class="ce-lh c2">↑ <em>3</em></span>
-                    <span class="ce-lh c3">→ <em>4</em></span>
+                    <span class="ce-lh c0" data-lane="4">← <em>1</em></span>
+                    <span class="ce-lh c1" data-lane="5">↓ <em>2</em></span>
+                    <span class="ce-lh c2" data-lane="6">↑ <em>3</em></span>
+                    <span class="ce-lh c3" data-lane="7">→ <em>4</em></span>
                   </div>
                 </div>
                 <div class="ce-hdr-sep"></div>
                 <div class="ce-hdr-side ce-hdr-bf">
                   <div class="ce-hdr-side-lbl">TÚ (BOYFRIEND)</div>
                   <div class="ce-hdr-lanes">
-                    <span class="ce-lh c0">← <em>D/5</em></span>
-                    <span class="ce-lh c1">↓ <em>F/6</em></span>
-                    <span class="ce-lh c2">↑ <em>J/7</em></span>
-                    <span class="ce-lh c3">→ <em>K/8</em></span>
+                    <span class="ce-lh c0" data-lane="0">← <em>D</em></span>
+                    <span class="ce-lh c1" data-lane="1">↓ <em>F</em></span>
+                    <span class="ce-lh c2" data-lane="2">↑ <em>J</em></span>
+                    <span class="ce-lh c3" data-lane="3">→ <em>K</em></span>
                   </div>
                 </div>
-                <div class="ce-hdr-lyric">LETRA</div>
+                <div class="ce-hdr-lyric" id="ceHdrLyric">LETRA</div>
               </div>
 
               <div id="ceGridScroll" class="ce-grid-scroll">
@@ -887,38 +1050,29 @@
 
               <div class="ce-statusbar">
                 <span id="ceStatusCursor">Compás #1 · Paso 1/16 · 0:00.000</span>
-                <span id="ceStatusSelection">Clic = Colocar · Arrastra ↓ = Hold · Clic der. = Borrar · Q/E = Cola</span>
+                <span id="ceStatusSelection">Clic izq. = Poner · Arrastra ↓ = Hold · Clic der. = Borrar · L = Bucle</span>
               </div>
             </section>
 
-            <!-- RIGHT: LIVE MINI-HIGHWAY + TRANSPORT + PRECISION NOTE INSPECTOR -->
+            <!-- RIGHT: LIVE HIGHWAY + SYNCED VIDEO PREVIEW + PRECISION INSPECTOR -->
             <aside class="ce-right">
               <div class="ce-preview-card">
                 <div class="ce-panel-title">
                   <span>Vista previa en vivo</span>
-                  <span id="ceDiffBadge" class="live-diff-pill diff-hard">HARD</span>
+                  <div class="ce-prev-badges">
+                    <button id="ceBtnVideoMode" class="btn-mini ce-vid-btn hidden" title="Alterna la vista del video sincronizado con las flechas">🎬 Video</button>
+                    <span id="ceDiffBadge" class="live-diff-pill diff-hard">HARD</span>
+                  </div>
                 </div>
-                <div class="ce-preview-stage">
-                  <canvas id="cePreviewCanvas" width="280" height="210"></canvas>
+                <div id="cePreviewStage" class="ce-preview-stage">
+                  <video id="cePreviewVideo" class="ce-preview-video hidden" muted playsinline preload="metadata"></video>
+                  <div id="ceVideoScrim" class="ce-video-scrim hidden"></div>
+                  <canvas id="cePreviewCanvas" width="290" height="220"></canvas>
                   <div id="ceLyricBar" class="ce-lyric-pill hidden"></div>
                 </div>
-                <div class="ce-transport">
-                  <div class="ce-tr-row1">
-                    <button id="ceBtnPrevMeasure" class="btn-mini" title="Compás anterior (↑ / W)">⏮</button>
-                    <button id="ceBtnPlay" class="btn-play" title="Reproducir / Pausar (Espacio)">▶ Play</button>
-                    <button id="ceBtnNextMeasure" class="btn-mini" title="Compás siguiente (↓ / S)">⏭</button>
-                  </div>
-                  <div class="ce-tr-row2">
-                    <div class="seg-group seg-full" id="ceMixGroup">
-                      <button data-mix="full" class="active">Mezcla</button>
-                      <button data-mix="vocals">Solo Voz</button>
-                      <button data-mix="inst">Solo Inst</button>
-                    </div>
-                  </div>
-                  <div class="ce-readout-row">
-                    <strong id="ceTimeReadout">0:00.00</strong>
-                    <span id="ceBeatReadout">Compás 1 · Beat 1.0</span>
-                  </div>
+                <div class="ce-prev-quick-row">
+                  <button id="ceBtnPrevPlay" class="btn-mini ce-prev-play-btn" title="Reproducir desde el cursor actual (Espacio)">▶ Probar aquí</button>
+                  <button id="ceBtnPrevLoop" class="btn-mini ce-loop-btn" title="Repetir el compás actual en bucle (L)">⟲ Repetir compás</button>
                 </div>
               </div>
 
@@ -929,47 +1083,71 @@
                 </div>
 
                 <div id="ceInspEmpty" class="ce-insp-empty">
-                  <p>Haz clic en cualquier flecha de la cuadrícula para inspeccionar su tiempo exacto en milisegundos, o coloca notas nuevas con clic izquierdo.</p>
+                  <p>Haz clic sobre cualquier flecha para ajustar su carril, milisegundo exacto o duración Hold.</p>
                   <div class="ce-cheat">
-                    <div><kbd>Clic</kbd> Colocar nota</div>
-                    <div><kbd>Arrastrar ↓</kbd> Dibujar Hold</div>
-                    <div><kbd>Clic der.</kbd> Borrar rápido</div>
+                    <div><kbd>Clic</kbd> Colocar flecha en celda</div>
+                    <div><kbd>Arrastrar ↓</kbd> Crear cola Hold</div>
+                    <div><kbd>Clic der.</kbd> Borrar flecha al instante</div>
+                    <div><kbd>Shift+Arrastrar</kbd> Seleccionar grupo</div>
+                    <div><kbd>L</kbd> Bucle en compás actual</div>
+                    <div><kbd>Alt+↑/↓</kbd> Mover selección 1 paso</div>
                     <div><kbd>Q</kbd> / <kbd>E</kbd> Acortar / Alargar Hold</div>
-                    <div><kbd>1</kbd>–<kbd>8</kbd> Nota en cursor</div>
-                    <div><kbd>Ctrl+C/V</kbd> Copiar / Pegar</div>
-                    <div><kbd>[</kbd> / <kbd>]</kbd> Cambiar cuadrícula</div>
-                    <div><kbd>Espacio</kbd> Reproducir / Pausar</div>
+                    <div><kbd>Ctrl+D</kbd> Duplicar al sig. compás</div>
                   </div>
                 </div>
 
                 <div id="ceInspSingle" class="ce-insp-form hidden">
+                  <div class="field-row">
+                    <label>Personaje y Flecha</label>
+                    <div class="ce-insp-picker">
+                      <div class="seg-group seg-full ce-mini-seg" id="ceInspSideGroup">
+                        <button data-inspside="opp">Rival</button>
+                        <button data-inspside="bf" class="active">Boyfriend (Tú)</button>
+                      </div>
+                      <div class="ce-insp-arrows" id="ceInspArrowGroup">
+                        <button data-inspdir="0" class="ce-arr-btn c0" title="Izquierda ←">←</button>
+                        <button data-inspdir="1" class="ce-arr-btn c1" title="Abajo ↓">↓</button>
+                        <button data-inspdir="2" class="ce-arr-btn c2" title="Arriba ↑">↑</button>
+                        <button data-inspdir="3" class="ce-arr-btn c3" title="Derecha →">→</button>
+                      </div>
+                    </div>
+                    <select id="ceInspLane" class="hidden" aria-hidden="true">
+                      <option value="4">Rival ←</option>
+                      <option value="5">Rival ↓</option>
+                      <option value="6">Rival ↑</option>
+                      <option value="7">Rival →</option>
+                      <option value="0">Boyfriend ←</option>
+                      <option value="1">Boyfriend ↓</option>
+                      <option value="2">Boyfriend ↑</option>
+                      <option value="3">Boyfriend →</option>
+                    </select>
+                  </div>
+
                   <div class="field-2col">
                     <div class="field-row">
                       <label>Tiempo (ms)</label>
-                      <input id="ceInspTime" type="number" step="5" min="0" />
+                      <div class="ce-nudge-input">
+                        <button id="ceBtnTimeMinus" class="btn-mini" title="Mover 1 paso arriba (Alt+↑)">−</button>
+                        <input id="ceInspTime" type="number" step="5" min="0" />
+                        <button id="ceBtnTimePlus" class="btn-mini" title="Mover 1 paso abajo (Alt+↓)">+</button>
+                      </div>
                     </div>
                     <div class="field-row">
                       <label>Cola Hold (ms)</label>
                       <input id="ceInspLen" type="number" step="10" min="0" max="6000" />
                     </div>
                   </div>
-                  <div class="field-row">
-                    <label>Carril (Lado y flecha)</label>
-                    <select id="ceInspLane">
-                      <option value="4">Rival ← (Izquierda)</option>
-                      <option value="5">Rival ↓ (Abajo)</option>
-                      <option value="6">Rival ↑ (Arriba)</option>
-                      <option value="7">Rival → (Derecha)</option>
-                      <option value="0">Boyfriend ← (Izquierda)</option>
-                      <option value="1">Boyfriend ↓ (Abajo)</option>
-                      <option value="2">Boyfriend ↑ (Arriba)</option>
-                      <option value="3">Boyfriend → (Derecha)</option>
-                    </select>
+
+                  <div class="ce-hold-presets">
+                    <button data-cehold="0" class="btn-mini" title="Nota normal sin cola">Tap</button>
+                    <button data-cehold="0.25" class="btn-mini" title="Hold corto (1/4 de pulso)">¼ beat</button>
+                    <button data-cehold="0.5" class="btn-mini" title="Hold medio (1/2 pulso)">½ beat</button>
+                    <button data-cehold="1" class="btn-mini" title="Hold largo (1 pulso completo)">1 beat</button>
                   </div>
                   <div class="ce-hold-quick">
-                    <button id="ceBtnHoldMinus" class="btn-mini" title="Acortar cola 1 paso (Q)">-1 paso (Q)</button>
+                    <button id="ceBtnHoldMinus" class="btn-mini" title="Acortar cola 1 paso (Q)">−1 paso (Q)</button>
                     <button id="ceBtnHoldPlus" class="btn-mini" title="Alargar cola 1 paso (E)">+1 paso (E)</button>
-                    <button id="ceBtnHoldClear" class="btn-mini" title="Convertir en tap sin cola">Sin Hold</button>
+                    <button id="ceBtnDupSel" class="btn-mini" title="Duplicar nota 1 paso abajo (Ctrl+D)">Duplicar</button>
                   </div>
                   <button id="ceBtnDeleteSel" class="btn btn-ghost btn-xs text-danger btn-full">Eliminar nota (Del)</button>
                 </div>
@@ -977,12 +1155,17 @@
                 <div id="ceInspMulti" class="ce-insp-form hidden">
                   <p id="ceInspMultiDesc" class="field-help" style="margin:0"></p>
                   <div class="ce-hold-quick">
-                    <button id="ceBtnMultiHoldMinus" class="btn-mini">-1 paso (Q)</button>
-                    <button id="ceBtnMultiHoldPlus" class="btn-mini">+1 paso (E)</button>
+                    <button id="ceBtnMultiNudgeUp" class="btn-mini" title="Subir todas 1 paso (Alt+↑)">↑ −1 paso</button>
+                    <button id="ceBtnMultiNudgeDown" class="btn-mini" title="Bajar todas 1 paso (Alt+↓)">↓ +1 paso</button>
+                    <button id="ceBtnMultiDup" class="btn-mini" title="Duplicar al siguiente compás (Ctrl+D)">Duplicar +1</button>
+                  </div>
+                  <div class="ce-hold-quick">
+                    <button id="ceBtnMultiHoldMinus" class="btn-mini">Hold − (Q)</button>
+                    <button id="ceBtnMultiHoldPlus" class="btn-mini">Hold + (E)</button>
                     <button id="ceBtnMultiCopy" class="btn-mini">Copiar</button>
                   </div>
                   <div class="ce-hold-quick">
-                    <button id="ceBtnMultiQuant" class="btn-mini">Cuantizar</button>
+                    <button id="ceBtnMultiQuant" class="btn-mini">Alinear</button>
                     <button id="ceBtnMultiMirror" class="btn-mini">Espejo</button>
                     <button id="ceBtnMultiDel" class="btn-mini btn-danger">Borrar</button>
                   </div>
@@ -1409,8 +1592,8 @@
 
   <div id="toast" class="toast hidden"></div>
 
-  <script src="/app.js"></script>
-  <script src="/chart_editor_pro.js"></script>
-  <script src="/playlists_ui.js"></script>
+  <script src="/app.js?v=8.4.1"></script>
+  <script src="/chart_editor_pro.js?v=8.4.1"></script>
+  <script src="/playlists_ui.js?v=8.4.1"></script>
 </body>
 </html>

@@ -252,6 +252,11 @@
       cb.textContent = state.isPlaying ? "⏸ Pausar" : "▶ Play";
       cb.classList.toggle("playing", state.isPlaying);
     }
+    const cbp = $("ceBtnPrevPlay");
+    if (cbp) {
+      cbp.textContent = state.isPlaying ? "⏸ Pausar" : "▶ Probar aquí";
+      cbp.classList.toggle("playing", state.isPlaying);
+    }
   }
 
   function playHitsound(atCtxTime, isBf, isDuet) {
@@ -1253,6 +1258,7 @@
       $("ceBtnRec").classList.toggle("recording", state.liveRec);
       $("ceBtnRec").textContent = state.liveRec ? "■ Detener REC" : "● Grabar DFJK";
     }
+    if ($("ceRecBanner")) $("ceRecBanner").classList.toggle("hidden", !state.liveRec);
     if ($("liveRecHud")) $("liveRecHud").classList.toggle("hidden", !state.liveRec);
     state.recActiveKeys = {};
     if (state.liveRec) {
@@ -1272,7 +1278,9 @@
 
     const lane4 = keyMap[k];
     const nowSec = getCurrentTime();
-    const snappedSec = snapTimeToNoteGrid(nowSec);
+    const snappedSec = (state.workspaceView === "chart" && window.ChartEditorPro && window.ChartEditorPro.snapTime)
+      ? window.ChartEditorPro.snapTime(nowSec)
+      : snapTimeToNoteGrid(nowSec);
     const tMs = Math.round(snappedSec * 100000) / 100;
     const notes = state.project.chart.notes[state.diff] || (state.project.chart.notes[state.diff] = []);
 

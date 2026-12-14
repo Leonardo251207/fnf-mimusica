@@ -650,6 +650,23 @@ class StudioHandler(BaseHTTPRequestHandler):
                 self._serve_file(fpath, content_type="image/png", allow_range=False)
                 return
 
+            if path.startswith("/api/projects/") and path.endswith("/video"):
+                sid = path[len("/api/projects/"):-len("/video")].strip("/")
+                if "/" in sid or ".." in sid:
+                    self.send_error(HTTPStatus.BAD_REQUEST)
+                    return
+                candidates = [
+                    os.path.join(MOD_DIR, "videos", "videos", f"mm-{sid}.mp4"),
+                    os.path.join(MOD_DIR, "videos", f"mm-{sid}.mp4"),
+                    os.path.join(PROJECTS_DIR, sid, "source_video.mp4"),
+                ]
+                fpath = next((c for c in candidates if os.path.isfile(c)), "")
+                if not fpath:
+                    self.send_error(HTTPStatus.NOT_FOUND)
+                    return
+                self._serve_file(fpath, content_type="video/mp4", allow_range=True)
+                return
+
             if path.startswith("/api/projects/"):
                 sid = path.split("/api/projects/", 1)[1].strip("/")
                 if "/" in sid or ".." in sid:
