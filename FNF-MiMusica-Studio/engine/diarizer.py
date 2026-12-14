@@ -1805,7 +1805,10 @@ def analyze_structure_v35(
                 m_spans.append((ka, kb, st))
 
         bar_s = 4.0 * 60.0 / max(60.0, bpm)
-        steady = float(elec_prof.get("tempoSteadiness", feats.get("inst_tempo_steadiness", 0.0)))
+        steady = max(
+            float(elec_prof.get("tempoSteadiness", 0.0)),
+            float(feats.get("inst_tempo_steadiness", 0.0)),
+        )
         db = [float(d) for d in downbeats if 0.2 <= d <= dur_s - 0.5]
         target_turn_s = float(np.clip(bar_s * (4.0 if bar_s <= 2.4 else 2.0), 4.8, 9.2))
         min_turn_s = max(2.8, target_turn_s * 0.55)

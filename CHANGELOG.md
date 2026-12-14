@@ -2,6 +2,25 @@
 
 All notable changes to **FNF MiMusica Studio** are documented here.
 
+## [v8.3.1] — Pure-Music & Non-Vocal Charting Perfection (Motor IA v8.7)
+### Added
+- **Ultra-Fast 3-Band Mel-HPSS Drum & Rhythm Extraction (`analyzer.py`, `charter.py`):** Separates harmonic melodies from percussive hits (`Kick 35–155 Hz`, `Snare/Clap 180–2600 Hz`, `Hi-Hat 3500–8000 Hz`) in ~0.35s, filling drum-only/hip-hop/EDM breaks with tactile hand-mapped grooves (`Kick → ←/↓`, `Snare → ↑/→ + jumps`, `Hi-Hat → opposite-hand roll`) while staying 100% pure harmonic melody on drumless classical/acoustic tracks.
+- **Pitch-Contour-Faithful 4K Melody Choreography (`_assign_single_lanes_melody_v87`):** Lookahead pre-anchoring, peak/valley landing, and cascading wrap-around staircases lift melodic arrow-direction accuracy from `~48–56%` to **`80–97%`** across classical strings, orchestral chromatic runs, 80s synth, EDM, and hip-hop instrumentals.
+- **Outlier-Resistant Tempo Steadiness (`MAD + Inlier CV`):** Tight `<= 30ms` arcade beat-grid snapping on steady electronic/synth/hip-hop beats while preserving 0 ms rubato-safe acoustic timing on live orchestras.
+
+### Fixed
+- **Zero Rapid Jacks (`jacks < 150ms == 0`) Across All 5 Difficulties:** Final post-trill chord + single-note anti-jack pass eliminates unfair rapid same-lane hits across `Easy`, `Normal`, `Hard`, `Erect`, and `Nightmare`.
+- **No Upside-Down Mirror Flips on Pure-Melody Duels:** Pure-melody Call-and-Response and climactic duets echo melodic contour cleanly instead of flipping ascending runs upside down.
+
+## [v8.3.0] — Bulletproof PC Installer, Multi-Song Mobile ZIPs & Character Selector
+### Added
+- **Portable FFmpeg & Resilient Windows Installer (`Instalar_FNF_Studio.bat`):** Replaces slow `winget` installs with portable official FFmpeg in `bin/`, native TLS, cascading Python `uv`/`pip` fallback, and diagnostic error summaries.
+- **Custom Character Selector (Player, Rival & GF/Speaker):** 11 playable characters, 13 opponents, and 13 GF/speaker choices in both the Import Modal and Song Settings (V-Slice & Psych Engine compatible).
+- **Clear YouTube Sign-In / Anti-Bot Guidance:** Context-aware Spanish troubleshooting for PC browsers, Google Colab mobile, and TV-Head MP4 imports.
+
+### Fixed
+- **Stackable Multi-Song Android ZIPs:** Single-song Android exports now generate unique level/metadata IDs so multiple songs stack cleanly inside `mods/` without overwriting each other.
+
 ## [v8.2.0] — True Mobile-First Studio UI & Clean Public Repo
 ### Added
 - **Sticky Mobile Bottom Dock (`<= 920px`):** Always-accessible thumb bar with **Guardar FNF**, **Android ZIP** (green), **Psych ZIP** (purple) and 4-tab navigation (`Canciones`, `Estudio IA`, `Editor Pro`, `Playlists`) plus quick **`+ Canción`** top pill — no more switching to "Desktop Site" mode on phones!

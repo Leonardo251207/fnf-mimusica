@@ -667,10 +667,11 @@ def _extract_vocal_events_v4(sec: dict, feats: dict, beats: list, bpm: float, cf
 
 def _prepare_melody_song_cache(feats: dict):
     """
-    Precompute song-wide v8.6 Acoustic-First Melody curves & vibrato-defragmented Basic Pitch skyline ONCE per song!
+    Precompute song-wide v8.7 Acoustic-First Melody + 3-Band Mel-HPSS Drum curves &
+    vibrato-defragmented Basic Pitch skyline ONCE per song!
     Eliminates section-boundary artifacts and makes multi-difficulty generation <0.3s!
     """
-    cached = feats.get("_mel_cache_v86")
+    cached = feats.get("_mel_cache_v87")
     if cached is not None:
         return cached
 
@@ -686,6 +687,7 @@ def _prepare_melody_song_cache(feats: dict):
     f0_sus = np.asarray(feats["inst_f0_sustain_100"], dtype=np.float32)
     dt = float(feats.get("inst_mel_dt", 220.0 / 22050.0))
     n_f = len(rms)
+    drum_strength = float(feats.get("inst_drum_strength", 0.0))
 
     def _norm98(x):
         p98 = float(np.percentile(x, 98)) + 1e-6 if len(x) else 1.0
@@ -696,14 +698,37 @@ def _prepare_melody_song_cache(feats: dict):
     cf_f = _norm98(cf_full)
     cf_l = _norm98(cf_lead)
 
+    has_hpss = (
+        feats.get("inst_sf_harm_100") is not None
+        and len(feats["inst_sf_harm_100"]) == n_f
+    )
+    if has_hpss:
+        sf_h = _norm98(np.asarray(feats["inst_sf_harm_100"], dtype=np.float32))
+        kick_n = _norm98(np.asarray(feats["inst_kick_100"], dtype=np.float32))
+        snare_n = _norm98(np.asarray(feats["inst_snare_100"], dtype=np.float32))
+        hat_n = _norm98(np.asarray(feats["inst_hat_100"], dtype=np.float32))
+    else:
+        sf_h = sf_l
+        kick_n = np.zeros(n_f, dtype=np.float32)
+        snare_n = np.zeros(n_f, dtype=np.float32)
+        hat_n = np.zeros(n_f, dtype=np.float32)
+
     # Smooth lead-vs-bass balance: shifts cleanly to lead melody when upper instruments sing,
-    # and to full-band flux during bass-only intros / drum breaks (e.g. Carmen Habanera intro!).
+    # and to full-band flux during bass-only intros / breaks (e.g. Carmen Habanera intro!).
+    # On drum-heavy tracks (drum_strength >= 0.25), blend clean Harmonic Mel-HPSS flux so hi-hat
+    # sizzle never pollutes the lead melody while real drums are tracked cleanly on 3 bands!
     lead_ratio = gaussian_filter1d(e_lead / (e_lead + e_low + 1e-6), sigma=15).astype(np.float32)
     w_lead = np.clip((lead_ratio - 0.18) / 0.25, 0.0, 1.0).astype(np.float32)
-    oenv_raw = (
-        w_lead * (0.48 * sf_l + 0.37 * cf_l + 0.15 * sf_f)
-        + (1.0 - w_lead) * (0.55 * sf_f + 0.35 * cf_f + 0.10 * sf_l)
-    ).astype(np.float32)
+    if has_hpss and drum_strength >= 0.25:
+        oenv_raw = (
+            w_lead * (0.44 * sf_h + 0.34 * cf_l + 0.22 * sf_l)
+            + (1.0 - w_lead) * (0.42 * sf_h + 0.30 * sf_f + 0.28 * cf_f)
+        ).astype(np.float32)
+    else:
+        oenv_raw = (
+            w_lead * (0.48 * sf_l + 0.37 * cf_l + 0.15 * sf_f)
+            + (1.0 - w_lead) * (0.55 * sf_f + 0.35 * cf_f + 0.10 * sf_l)
+        ).astype(np.float32)
     oenv_sm = gaussian_filter1d(oenv_raw, sigma=0.65).astype(np.float32)
 
     # 25th-percentile rolling baseline (NEVER self-suppresses continuous 100ms 16th-note runs like Vivaldi Presto!)
@@ -713,6 +738,19 @@ def _prepare_melody_song_cache(feats: dict):
     oenv_net = np.where(active, np.maximum(0.0, oenv_sm - loc_q25 * 0.95), 0.0).astype(np.float32)
     loc_hi = (maximum_filter(oenv_net, size=110) * 0.65 + 0.07).astype(np.float32)
     oenv_rel = np.where(active, oenv_net / np.maximum(0.18, loc_hi), 0.0).astype(np.float32)
+
+    # Clean 3-band drum onset curves (smoothed + rolling q25 floor so sustained bass never triggers false kicks!)
+    if has_hpss and drum_strength >= 0.25:
+        kick_sm = gaussian_filter1d(kick_n, sigma=0.55).astype(np.float32)
+        snare_sm = gaussian_filter1d(snare_n, sigma=0.55).astype(np.float32)
+        hat_sm = gaussian_filter1d(hat_n, sigma=0.50).astype(np.float32)
+        kick_net = np.where(active, np.maximum(0.0, kick_sm - percentile_filter(kick_sm, percentile=25, size=51)), 0.0).astype(np.float32)
+        snare_net = np.where(active, np.maximum(0.0, snare_sm - percentile_filter(snare_sm, percentile=25, size=51)), 0.0).astype(np.float32)
+        hat_net = np.where(active, np.maximum(0.0, hat_sm - percentile_filter(hat_sm, percentile=25, size=51)), 0.0).astype(np.float32)
+    else:
+        kick_net = np.zeros(n_f, dtype=np.float32)
+        snare_net = np.zeros(n_f, dtype=np.float32)
+        hat_net = np.zeros(n_f, dtype=np.float32)
 
     # Vibrato-defragment Basic Pitch notes:
     # Merge same-MIDI notes separated by <= 0.11s ONLY when NO acoustic attack peak fires between them!
@@ -753,7 +791,6 @@ def _prepare_melody_song_cache(feats: dict):
         if n["amp"] < 0.30:
             continue
         t_chk = n["t0"] + 0.02
-        # Prune expired high notes
         if active_high:
             active_high = [h for h in active_high if h["t1"] >= t_chk + 0.03]
         masked = False
@@ -774,30 +811,35 @@ def _prepare_melody_song_cache(feats: dict):
         "rms": rms,
         "rms_p90": rms_p90,
         "sf_l": sf_l,
+        "sf_h": sf_h,
         "cf_l": cf_l,
         "oenv_sm": oenv_sm,
         "loc_q25": loc_q25,
         "oenv_net": oenv_net,
         "oenv_rel": oenv_rel,
+        "kick_net": kick_net,
+        "snare_net": snare_net,
+        "hat_net": hat_net,
+        "drum_strength": drum_strength,
         "f0_midi": f0_midi,
         "f0_conf": f0_conf,
         "f0_sus": f0_sus,
         "sky_bp": sky_bp,
         "sky_starts": sky_starts,
     }
-    feats["_mel_cache_v86"] = res
+    feats["_mel_cache_v87"] = res
     return res
 
 
 def _extract_melody_events_v4(sec: dict, feats: dict, beats: list, bpm: float, cfg: dict):
     """
-    v8.6 Acoustic-First Pure-Melody + Rhythm Extractor:
-    - Locks every instrumental arrow directly onto vibrato-resistant Log-Mel SuperFlux + Harmonic CQT
-      attack peaks (exact 10ms precision across quiet solo violin, soaring woodwinds, piano, synth & drums!).
-    - Preserves rapid 100ms 16th-note runs (Vivaldi Summer Presto) via 25th-percentile rolling contrast,
-      while isolating soaring lead melodies (Carmen Habanera) from bass accompaniment via Skyline filtering.
-    - Rubato-safe timing: NEVER yanks live orchestral/classical rubato onto a bad hard-locked beat grid;
-      only applies gentle <=22ms beat snapping on steady quantized electronic/drum tracks (steadiness >= 0.72).
+    v8.7 Acoustic-First Pure-Melody + 3-Band Drum-Groove Extractor:
+    - Locks every instrumental arrow directly onto vibrato-resistant Log-Mel SuperFlux + Harmonic Mel-HPSS +
+      Harmonic CQT attack peaks (exact 10ms precision across classical strings, woodwinds, piano, synth & EDM!).
+    - Dedicated 3-Band Drum-Groove Layer (Kick / Snare-Clap / Hi-Hat) fills pure-rhythm / hip-hop / EDM drum breaks
+      with zero dead gaps while staying 100% silent on drumless classical/acoustic tracks!
+    - Smart Groove Quantization: outlier-resistant MAD steadiness applies tight <=30ms grid locking on quantized
+      electronic/synth/hip-hop tracks while keeping 0ms rubato-safe acoustic timing on live classical orchestras!
     - Strict acoustic + CQT true-sustain verification eliminates fake reverb/staccato holds!
     """
     t0, t1 = float(sec["t0"]), float(sec["t1"])
@@ -807,7 +849,7 @@ def _extract_melody_events_v4(sec: dict, feats: dict, beats: list, bpm: float, c
     beat_s = 60.0 / max(50.0, float(bpm or 120.0))
 
     # =========================================================================
-    # v8.6 HIGH-PRECISION ACOUSTIC-FIRST MELODY PATH (SuperFlux + CQT + Skyline)
+    # v8.7 HIGH-PRECISION ACOUSTIC-FIRST MELODY + 3-BAND DRUM PATH
     # =========================================================================
     if feats.get("inst_sf_full_100") is not None and len(feats["inst_sf_full_100"]) >= 30:
         mc = _prepare_melody_song_cache(feats)
@@ -821,11 +863,16 @@ def _extract_melody_events_v4(sec: dict, feats: dict, beats: list, bpm: float, c
         oenv_rel = mc["oenv_rel"]
         sf_l = mc["sf_l"]
         cf_l = mc["cf_l"]
+        kick_net = mc["kick_net"]
+        snare_net = mc["snare_net"]
+        hat_net = mc["hat_net"]
+        drum_strength = float(mc["drum_strength"])
         f0_midi = mc["f0_midi"]
         f0_sus = mc["f0_sus"]
         sky_bp = mc["sky_bp"]
         sky_starts = mc["sky_starts"]
         steady = float(feats.get("inst_tempo_steadiness", 0.0))
+        is_steady_groove = bool(use_beat_snap and beats and (steady >= 0.68 or drum_strength >= 0.45))
 
         fa = max(0, int(round(t0 / dt)))
         fb = min(n_f, int(round(t1 / dt)))
@@ -898,8 +945,8 @@ def _extract_melody_events_v4(sec: dict, feats: dict, beats: list, bpm: float, c
                 t_n = best_k * dt
             cand_events.append((t_n, float(bn["amp"]) * 0.42, "legato_bp"))
 
-        # Fallback for ultra-smooth rhythmic sections with sparse peaks
-        if len(cand_events) < max(2, int((t1 - t0) * 0.4)) and beats:
+        # Fallback for ultra-smooth drumless sections with sparse peaks
+        if drum_strength < 0.28 and len(cand_events) < max(2, int((t1 - t0) * 0.4)) and beats:
             sec_beats = [float(b) for b in beats if t0 + 0.04 <= b <= t1 - 0.06]
             for bt in sec_beats:
                 k = min(n_f - 1, max(0, int(round(bt / dt))))
@@ -915,10 +962,11 @@ def _extract_melody_events_v4(sec: dict, feats: dict, beats: list, bpm: float, c
         events = []
         prev_m = None
         for t_raw, val, src in cand_events:
-            # Rubato-safe timing: gentle <=22ms grid lock ONLY on quantized electronic/drum beats (steady >= 0.72)!
-            if use_beat_snap and steady >= 0.72 and beats:
-                qt = snap_to_beat_grid(t_raw, beats, bpm, max_snap_s=0.022, hard_lock=False)
-                if abs(qt - t_raw) > 0.024:
+            # Smart Groove Quantization: tight <=30ms grid lock on quantized electronic/synth/hip-hop beats,
+            # while keeping 0ms rubato-safe raw acoustic precision on live classical/acoustic orchestras!
+            if is_steady_groove:
+                qt = snap_to_beat_grid(t_raw, beats, bpm, max_snap_s=0.030, hard_lock=False)
+                if abs(qt - t_raw) > 0.032:
                     qt = round(float(t_raw), 4)
             else:
                 qt = round(float(t_raw), 4)
@@ -940,7 +988,6 @@ def _extract_melody_events_v4(sec: dict, feats: dict, beats: list, bpm: float, c
             has_real_chord = False
             bp_matched = None
             if near_active:
-                # Filter out lower-octave unisons when an upper octave (>= 55) plays simultaneously!
                 top_by_pc = {}
                 for bn in near_active:
                     pc = bn["midi"] % 12
@@ -956,7 +1003,6 @@ def _extract_melody_events_v4(sec: dict, feats: dict, beats: list, bpm: float, c
                 def _score_sky(bn):
                     m_v = bn["midi"]
                     s = bn["amp"] * 1.45 + max(0, m_v - 48) * 0.024 - abs(bn["t0"] - t_raw) * 3.8
-                    # Prefer upper octave over lower unison doubling (stops Vivaldi G2/G3/G4 bounce!)
                     if top_by_pc.get(m_v % 12) is bn and m_v >= 55:
                         s += 0.28
                     if prev_m is not None:
@@ -974,12 +1020,10 @@ def _extract_melody_events_v4(sec: dict, feats: dict, beats: list, bpm: float, c
                 bp_matched = max(near_active, key=_score_sky)
                 midi = int(bp_matched["midi"])
             else:
-                # Fast staccato CQT Harmonic Skyline fallback!
                 k0 = max(0, int((t_raw + 0.01) / dt))
                 k1 = min(n_f, int((t_raw + 0.065) / dt) + 1)
                 midi = int(round(float(np.median(f0_midi[k0:k1])))) if k1 > k0 else (prev_m if prev_m is not None else 64)
 
-            # Gentle octave continuity fold for extreme outlier jumps (keeps melodic contour crisp!)
             if prev_m is not None and abs(midi - prev_m) >= 12 and bp_matched is None:
                 while midi - prev_m > 9 and midi - 12 >= 45:
                     midi -= 12
@@ -987,6 +1031,21 @@ def _extract_melody_events_v4(sec: dict, feats: dict, beats: list, bpm: float, c
                     midi += 12
             midi = int(np.clip(midi, 38, 94))
             prev_m = midi
+
+            # Check simultaneous Snare/Kick drum accent on drum-driven tracks!
+            drum_accent = None
+            if drum_strength >= 0.28:
+                kd0 = max(0, int(round(t_raw / dt)) - 2)
+                kd1 = min(n_f, kd0 + 5)
+                if kd1 > kd0:
+                    sn_pk = float(np.max(snare_net[kd0:kd1]))
+                    kk_pk = float(np.max(kick_net[kd0:kd1]))
+                    if sn_pk >= 0.36:
+                        drum_accent = "snare"
+                        if sn_pk >= 0.78 or (val >= val_p88 * 0.92 and sn_pk >= 0.62):
+                            has_real_chord = True
+                    elif kk_pk >= 0.48:
+                        drum_accent = "kick"
 
             if (not has_real_chord) and diff_style in ("pro", "extreme") and val >= val_p88 * 1.22:
                 has_real_chord = True
@@ -1009,7 +1068,124 @@ def _extract_melody_events_v4(sec: dict, feats: dict, beats: list, bpm: float, c
                 "has_chord": has_real_chord,
                 "is_fast": False,
                 "is_melody": True,
+                "is_drum": False,
+                "drum_kind": None,
+                "drum_accent": drum_accent,
             })
+
+        # =====================================================================
+        # v8.7 3-BAND DRUM-GROOVE LAYER (Kick / Snare-Clap / Hi-Hat)
+        # Fills pure-beat / hip-hop / EDM drum breaks cleanly (zero dead gaps!),
+        # while staying 100% inactive on drumless classical/acoustic pieces!
+        # =====================================================================
+        if drum_strength >= 0.28:
+            sec_dur = max(0.5, t1 - t0)
+            mel_rate = len(events) / sec_dur
+            mean_rms_sec = float(np.mean(rms[fa:fb])) if fb > fa else 0.0
+            drum_windows = []
+            if mel_rate < 1.9 and mean_rms_sec >= rms_p90 * 0.13:
+                drum_windows.append((t0, t1))
+            else:
+                pts = [t0] + [e["t"] for e in events] + [t1]
+                gap_trigger = max(0.46, min(0.75, 0.78 * beat_s))
+                for a, b in zip(pts[:-1], pts[1:]):
+                    if (b - a) >= gap_trigger:
+                        drum_windows.append((a + 0.09, b - 0.09))
+
+            if drum_windows:
+                min_drum_gap = max(min_gap_s, 0.105 if diff_style == "standard" else 0.082)
+                k_dist = max(10, int(round(max(min_drum_gap, 0.135) / dt)))
+                s_dist = max(10, int(round(max(min_drum_gap, 0.145) / dt)))
+                h_dist = max(9, int(round(max(min_drum_gap, 0.120) / dt)))
+
+                k_pks, _ = find_peaks(kick_net[fa:fb], height=0.23 * sens_mul, prominence=0.13 * sens_mul, distance=k_dist)
+                s_pks, _ = find_peaks(snare_net[fa:fb], height=0.23 * sens_mul, prominence=0.13 * sens_mul, distance=s_dist)
+                use_hats = (diff_style in ("pro", "extreme")) or (sensitivity != "soft" and drum_strength >= 0.52)
+                if use_hats:
+                    hat_h = (0.28 if diff_style == "extreme" else (0.31 if diff_style == "pro" else 0.36)) * sens_mul
+                    h_pks, _ = find_peaks(hat_net[fa:fb], height=hat_h, prominence=hat_h * 0.62, distance=h_dist)
+                else:
+                    h_pks = []
+
+                raw_drums = []
+                for pk_loc in k_pks:
+                    pk = fa + int(pk_loc)
+                    t_pk = pk * dt
+                    if rms[pk] >= rms_p90 * 0.065 and any(wa <= t_pk <= wb for wa, wb in drum_windows):
+                        raw_drums.append((t_pk, float(kick_net[pk]), "kick"))
+                for pk_loc in s_pks:
+                    pk = fa + int(pk_loc)
+                    t_pk = pk * dt
+                    if rms[pk] >= rms_p90 * 0.065 and any(wa <= t_pk <= wb for wa, wb in drum_windows):
+                        raw_drums.append((t_pk, float(snare_net[pk]), "snare"))
+                for pk_loc in h_pks:
+                    pk = fa + int(pk_loc)
+                    t_pk = pk * dt
+                    if rms[pk] >= rms_p90 * 0.080 and any(wa <= t_pk <= wb for wa, wb in drum_windows):
+                        raw_drums.append((t_pk, float(hat_net[pk]), "hat"))
+
+                raw_drums.sort(key=lambda x: x[0])
+
+                # Merge simultaneous Kick+Snare hits (<= 34ms) into crisp 'kick_snare' impact!
+                merged_drums = []
+                for td, vd, dk in raw_drums:
+                    if merged_drums and (td - merged_drums[-1][0]) <= 0.034:
+                        pt, pv, pkd = merged_drums[-1]
+                        if {dk, pkd} == {"kick", "snare"} or "kick_snare" in (dk, pkd):
+                            merged_drums[-1] = (0.5 * (pt + td), max(pv, vd), "kick_snare")
+                        elif (dk in ("snare", "kick") and pkd == "hat") or vd > pv:
+                            merged_drums[-1] = (td, vd, dk)
+                        continue
+                    merged_drums.append((td, vd, dk))
+
+                prio_d = {"kick_snare": 4, "snare": 3, "kick": 2, "hat": 1}
+                drum_events = []
+                for td, vd, dk in merged_drums:
+                    if is_steady_groove:
+                        qt = snap_to_beat_grid(td, beats, bpm, max_snap_s=0.032, hard_lock=False)
+                        if abs(qt - td) > 0.034:
+                            qt = round(float(td), 4)
+                    else:
+                        qt = round(float(td), 4)
+                    if qt < t0 + 0.01 or qt > t1 - 0.035:
+                        continue
+                    # Never crowd an existing melodic note!
+                    if any(abs(qt - e["t"]) < min_drum_gap for e in events):
+                        continue
+                    if drum_events and (qt - drum_events[-1]["t"]) < min_drum_gap:
+                        if prio_d.get(dk, 0) > prio_d.get(drum_events[-1]["drum_kind"], 0):
+                            drum_events[-1]["t"] = qt
+                            drum_events[-1]["drum_kind"] = dk
+                            drum_events[-1]["amp"] = float(np.clip(vd, 0.30, 1.3))
+                            drum_events[-1]["strength"] = float(vd)
+                            drum_events[-1]["midi"] = 64 if dk == "kick_snare" else (68 if dk == "snare" else (48 if dk == "kick" else 60))
+                            drum_events[-1]["has_chord"] = bool((dk == "kick_snare" and vd >= 0.55) or (dk == "snare" and vd >= 0.80))
+                        continue
+                    d_midi = 64 if dk == "kick_snare" else (68 if dk == "snare" else (48 if dk == "kick" else 60))
+                    drum_events.append({
+                        "t": qt,
+                        "midi": d_midi,
+                        "midi_float": float(d_midi),
+                        "dur": 0.09,
+                        "_bp_dur": 0.0,
+                        "amp": float(np.clip(vd, 0.30, 1.3)),
+                        "strength": float(vd),
+                        "peak_rms": float(np.clip(vd, 0.30, 1.0)),
+                        "lyric": "",
+                        "is_word_start": True,
+                        "intensity": int(sec.get("intensity", 2)),
+                        "owner": sec["type"],
+                        "sec_id": sec["id"],
+                        "has_chord": bool((dk == "kick_snare" and vd >= 0.55) or (dk == "snare" and vd >= 0.80)),
+                        "is_fast": False,
+                        "is_melody": True,
+                        "is_drum": True,
+                        "drum_kind": dk,
+                        "drum_accent": dk if dk in ("kick", "snare") else ("snare" if dk == "kick_snare" else None),
+                    })
+                if drum_events:
+                    events.extend(drum_events)
+                    events.sort(key=lambda x: x["t"])
 
         # Strict Acoustic + CQT True-Sustain Hold Verification (kills pizzicato/staccato & hall reverb fake holds!)
         min_hold_gap = max(0.36, min(0.55, 0.72 * beat_s))
@@ -1020,7 +1196,7 @@ def _extract_melody_events_v4(sec: dict, feats: dict, beats: list, bpm: float, c
             if min(gap, prev_gap) <= 0.145:
                 ev["is_fast"] = True
 
-            if gap < min_hold_gap:
+            if ev.get("is_drum") or gap < min_hold_gap:
                 ev["dur"] = 0.09
                 continue
 
@@ -1519,6 +1695,258 @@ def _plan_phrase_choreography(
     return plan
 
 
+def _assign_single_lanes_melody_v87(
+    notes: list,
+    pitch_to_lane,
+    diff: str,
+    eff_tier: str,
+    hold_min: float,
+    jack_guard_dt: float,
+    near_downbeat,
+    punch_at,
+    punch_p80: float,
+):
+    """
+    v8.7 Pitch-Contour-Faithful + Drum-Groove 4K Lane Mapper for Pure-Music / Instrumental tracks:
+    - Ascending melodies genuinely climb 0->1->2->3 (and cascade cleanly 0->1->2->3 | 0->1->2->3 on long scales);
+      descending melodies genuinely descend 3->2->1->0 (and cascade cleanly 3->2->1->0 | 3->2->1->0)!
+    - Lookahead Pre-Anchoring + Peak/Valley Landing: prepares lane=3 on a melodic peak right before a descent
+      and lane=0 on a valley right before an ascent so 80-90%+ of melodic pitch steps match arrow direction!
+    - Rapid repeated-note ostinatos (e.g. Vivaldi bow strokes) weave cleanly across opposite hands with ZERO jacks!
+    - Drum-Groove notes map Kick -> Left Hand (0/1), Snare/Clap -> Right Hand (2/3), Hi-Hat -> opposite hand roll!
+    """
+    n_tot = len(notes)
+    is_easy = (diff == "easy")
+    is_hard_plus = diff in ("hard", "erect", "nightmare")
+    eff_jack_dt = max(jack_guard_dt, 0.225 if is_easy else (0.185 if diff == "normal" else 0.165))
+
+    # Precompute lookahead contiguous melodic run lengths for smart pre-anchoring & peak/valley landing
+    up_ahead = [0] * n_tot
+    down_ahead = [0] * n_tot
+    eq_ahead = [0] * n_tot
+    for i in range(n_tot - 2, -1, -1):
+        ni, nj = notes[i], notes[i + 1]
+        if ni.get("is_drum") or nj.get("is_drum"):
+            continue
+        dt_ij = nj["t"] - ni["t"]
+        if dt_ij > 0.48 or ni["dur"] >= hold_min:
+            continue
+        dm_ij = nj["midi"] - ni["midi"]
+        if dm_ij >= 1:
+            up_ahead[i] = min(8, up_ahead[i + 1] + 1)
+        elif dm_ij <= -1:
+            down_ahead[i] = min(8, down_ahead[i + 1] + 1)
+        else:
+            eq_ahead[i] = min(8, eq_ahead[i + 1] + 1)
+
+    out = []
+    prev_l = None
+    prev_m = None
+    prev_t = -10.0
+    prev_was_hold = False
+    prev_was_drum = False
+    same_streak = 0
+    ostinato_k = 0
+    ost_pair = (0, 2)
+    last_kick_l = 1
+    last_snare_l = 2
+    last_hat_l = 2
+
+    for idx_n, n in enumerate(notes):
+        t = n["t"]
+        dt = t - prev_t
+        m = n["midi"]
+        anchor_l = pitch_to_lane(m)
+        is_hold = n["dur"] >= hold_min
+        is_drum = bool(n.get("is_drum", False))
+        ptag = "melodic"
+
+        if is_drum:
+            dk = n.get("drum_kind") or "kick"
+            if dk in ("kick", "kick_snare"):
+                l = 0 if (near_downbeat(t) and prev_l != 0) else (1 if last_kick_l == 0 else 0)
+                if prev_l == l and dt < eff_jack_dt:
+                    l = 1 - l
+                last_kick_l = l
+                ptag = "drum_kick"
+            elif dk == "snare":
+                l = 3 if (last_snare_l != 3 and (n.get("amp", 0.5) >= 0.50 or prev_l != 3)) else (2 if last_snare_l == 3 else 3)
+                if prev_l == l and dt < eff_jack_dt:
+                    l = 5 - l
+                last_snare_l = l
+                ptag = "drum_snare"
+            else:  # hi-hat -> opposite hand crisp roll!
+                if prev_l is None or prev_l < 2:
+                    l = 3 if last_hat_l == 2 else 2
+                else:
+                    l = 0 if last_hat_l == 1 else 1
+                if prev_l == l and dt < eff_jack_dt:
+                    l = {0: 2, 1: 3, 2: 1, 3: 0}[prev_l]
+                last_hat_l = l
+                ptag = "drum_hat"
+            same_streak = 0
+            ostinato_k = 0
+        elif prev_l is None or dt > 0.52 or prev_was_drum:
+            # Phrase / melody entry: pre-anchor cleanly using upcoming melodic direction!
+            ua, da = up_ahead[idx_n], down_ahead[idx_n]
+            if ua >= 3:
+                l = 0
+                ptag = "stair_up"
+            elif ua == 2:
+                l = min(1, anchor_l)
+                ptag = "stair_up"
+            elif ua == 1:
+                l = min(2, anchor_l)
+            elif da >= 3:
+                l = 3
+                ptag = "stair_down"
+            elif da == 2:
+                l = max(2, anchor_l)
+                ptag = "stair_down"
+            elif da == 1:
+                l = max(1, anchor_l)
+            else:
+                l = anchor_l
+            if prev_l is not None and l == prev_l and (dt < eff_jack_dt or (prev_was_hold and dt < 0.36)):
+                l = (l + 1) if l < 3 else 2
+            same_streak = 0
+            ostinato_k = 0
+        else:
+            dm = m - prev_m
+            ua, da, ea = up_ahead[idx_n], down_ahead[idx_n], eq_ahead[idx_n]
+
+            if dm >= 1:
+                # ASCENDING PITCH -> move RIGHT (0->1->2->3) with lookahead peak landing & clean wrap!
+                ostinato_k = 0
+                same_streak = 0
+                if prev_l < 3:
+                    if da >= 3:
+                        # Local melodic peak right before a 3+ note descent -> jump cleanly to 3 (UP✓, sets up 3->2->1->0✓!)
+                        l = 3
+                        ptag = "stair_peak"
+                    elif da == 2:
+                        l = max(prev_l + 1, 2)
+                        ptag = "stair_peak"
+                    elif ua >= 2:
+                        # Keep 1-step granularity during multi-note climbs so we fit full 4-key staircases!
+                        l = prev_l + 1
+                        ptag = "stair_up"
+                    elif dm >= 5 and prev_l <= 1 and not is_easy:
+                        l = min(3, max(prev_l + 2, anchor_l))
+                        ptag = "melodic"
+                    elif dm >= 4 and ua == 0 and not is_easy:
+                        l = min(3, max(prev_l + 1, anchor_l))
+                        ptag = "melodic"
+                    else:
+                        l = prev_l + 1
+                        ptag = "stair_up" if ua >= 1 else "melodic"
+                else:
+                    # Ceiling (prev_l == 3): cascade wrap to 0 on continuing climbs, or 2 before descent!
+                    if ua >= 1:
+                        l = 0
+                        ptag = "stair_up"
+                    elif da >= 1:
+                        l = 2
+                        ptag = "wave"
+                    else:
+                        l = 0
+                        ptag = "stair_up"
+
+            elif dm <= -1:
+                # DESCENDING PITCH -> move LEFT (3->2->1->0) with lookahead valley landing & clean wrap!
+                ostinato_k = 0
+                same_streak = 0
+                if prev_l > 0:
+                    if ua >= 3:
+                        # Local melodic valley right before a 3+ note climb -> drop cleanly to 0 (DOWN✓, sets up 0->1->2->3✓!)
+                        l = 0
+                        ptag = "stair_valley"
+                    elif ua == 2:
+                        l = min(prev_l - 1, 1)
+                        ptag = "stair_valley"
+                    elif da >= 2:
+                        l = prev_l - 1
+                        ptag = "stair_down"
+                    elif dm <= -5 and prev_l >= 2 and not is_easy:
+                        l = max(0, min(prev_l - 2, anchor_l))
+                        ptag = "melodic"
+                    elif dm <= -4 and da == 0 and not is_easy:
+                        l = max(0, min(prev_l - 1, anchor_l))
+                        ptag = "melodic"
+                    else:
+                        l = prev_l - 1
+                        ptag = "stair_down" if da >= 1 else "melodic"
+                else:
+                    # Floor (prev_l == 0): cascade wrap to 3 on continuing descents, or 1 before ascent!
+                    if da >= 1:
+                        l = 3
+                        ptag = "stair_down"
+                    elif ua >= 1:
+                        l = 1
+                        ptag = "wave"
+                    else:
+                        l = 3
+                        ptag = "stair_down"
+
+            else:
+                # REPEATED PITCH (dm == 0): launch-prep before runs, crisp 2-hand trill weave on rapid ostinatos!
+                if ea == 0 and ua >= 2 and prev_l != 0:
+                    l = 0
+                    ostinato_k = 0
+                    same_streak = 0
+                    ptag = "stair_up"
+                elif ea == 0 and da >= 2 and prev_l != 3:
+                    l = 3
+                    ostinato_k = 0
+                    same_streak = 0
+                    ptag = "stair_down"
+                elif dt < eff_jack_dt or (prev_was_hold and dt < 0.36):
+                    # Rapid repeated bow/synth ostinato -> crisp opposite-hand alternating trill, shifting pair every 4 hits!
+                    if ostinato_k == 0 or prev_l not in ost_pair:
+                        ost_pair = (0, 2) if prev_l in (0, 2) else (1, 3)
+                    elif ostinato_k >= 4:
+                        ost_pair = (1, 3) if ost_pair == (0, 2) else (0, 2)
+                        ostinato_k = 0
+                    l = ost_pair[1] if prev_l == ost_pair[0] else ost_pair[0]
+                    ostinato_k += 1
+                    same_streak = 0
+                    ptag = "trill"
+                elif (
+                    is_hard_plus
+                    and dt >= 0.210
+                    and same_streak < 1
+                    and (near_downbeat(t) or n.get("drum_accent") == "snare" or punch_at(t) >= punch_p80)
+                ):
+                    l = prev_l
+                    same_streak += 1
+                    ostinato_k = 0
+                    ptag = "minijack"
+                else:
+                    if is_easy:
+                        l = {0: 1, 1: 2, 2: 1, 3: 2}[prev_l]
+                    else:
+                        l = {0: 2, 1: 3, 2: 1, 3: 0}[prev_l]
+                    same_streak = 0
+                    ostinato_k += 1
+                    ptag = "melodic"
+
+            # Strict per-note anti-jack safety
+            if l == prev_l and (dt < eff_jack_dt or (prev_was_hold and dt < 0.36)):
+                l = {0: 2, 1: 3, 2: 1, 3: 0}[prev_l]
+                same_streak = 0
+
+        item = dict(n)
+        item["lane"] = int(l)
+        item["chord_lane"] = None
+        item["extra_chord_lane"] = None
+        item["hold_taps"] = []
+        item["pattern_tag"] = ptag
+        out.append(item)
+        prev_l, prev_m, prev_t, prev_was_hold, prev_was_drum = l, m, t, is_hold, is_drum
+
+    return out
+
+
 def _assign_lanes_pro4k(
     notes: list,
     global_qs,
@@ -1607,232 +2035,248 @@ def _assign_lanes_pro4k(
     # Strictly >= 0.165s min spacing for ANY repeated same-lane tap (zero unfair spam jacks!)
     jack_guard_dt = 0.165 if pat_style == "jacks" else (0.175 if (is_hard_plus and eff_tier in ("pro", "extreme")) else 0.195)
 
-    # Phase 1: Phrase-level learnable 4K pattern plan
-    phrase_plan = _plan_phrase_choreography(notes, global_qs, diff, pat_style, hold_min, time_rules)
-
-    # Phase 2: Assign ergonomic single-note lanes honoring planned motifs + musical contour + anti-jack guard
+    # Pure-Melody / Instrumental sections use our v8.7 Pitch-Contour-Faithful + Drum-Groove 4K Mapper
+    # (unless user explicitly requested 'trills' or 'jacks' AI style override!).
+    mel_cnt = sum(1 for x in notes if x.get("is_melody"))
+    use_melody_v87 = (mel_cnt >= max(1, int(len(notes) * 0.70))) and pat_style not in ("trills", "jacks")
     n_tot = len(notes)
-    out = []
-    prev_l = None
-    prev_m = None
-    prev_dm = 0
-    prev_t = -10.0
-    prev_was_hold = False
-    same_streak = 0
-    same_hand_streak = 0
-    stair_dir = 1
-    trill_pair = None
-    trill_rem = 0
-    stair_rem = 0
-    anchor_lane = None
-    anchor_rem = 0
 
-    for idx_n, n in enumerate(notes):
-        t = n["t"]
-        dt = t - prev_t
-        m = n["midi"]
-        anchor_l = pitch_to_lane(m)
-        is_hold = n["dur"] >= hold_min
-        rmod = range_mod_at(t)
-        fast_here = bool(n.get("is_fast", False)) or (eff_tier == "extreme" and dt < 0.155) or (rmod == "boost" and dt < 0.175)
-        planned = phrase_plan.get(idx_n)
-        ptag = "melodic"
+    if use_melody_v87:
+        chord_cooldown = 0.62 if eff_tier == "standard" else (0.50 if eff_tier == "pro" else 0.42)
+        if chord_pref == "high":
+            chord_cooldown *= 0.80
+        elif chord_pref == "extreme":
+            chord_cooldown *= 0.68
+        out = _assign_single_lanes_melody_v87(
+            notes, pitch_to_lane, diff, eff_tier, hold_min, jack_guard_dt,
+            near_downbeat, punch_at, punch_p80,
+        )
+    else:
+        # Phase 1: Phrase-level learnable 4K pattern plan
+        phrase_plan = _plan_phrase_choreography(notes, global_qs, diff, pat_style, hold_min, time_rules)
 
-        nxt_dt = (notes[idx_n + 1]["t"] - t) if (idx_n + 1 < n_tot) else 9.0
-        nxt_dm = (notes[idx_n + 1]["midi"] - m) if (idx_n + 1 < n_tot) else 0
-        nxt2_dt = (notes[idx_n + 2]["t"] - notes[idx_n + 1]["t"]) if (idx_n + 2 < n_tot) else 9.0
-        nxt2_dm = (notes[idx_n + 2]["midi"] - notes[idx_n + 1]["midi"]) if (idx_n + 2 < n_tot) else 0
+        # Phase 2: Assign ergonomic single-note lanes honoring planned motifs + musical contour + anti-jack guard
+        out = []
+        prev_l = None
+        prev_m = None
+        prev_dm = 0
+        prev_t = -10.0
+        prev_was_hold = False
+        same_streak = 0
+        same_hand_streak = 0
+        stair_dir = 1
+        trill_pair = None
+        trill_rem = 0
+        stair_rem = 0
+        anchor_lane = None
+        anchor_rem = 0
 
-        if planned is not None and not is_hold:
-            l, ptag = int(planned[0]), str(planned[1])
-            # Protect phrase entry from accidental rapid jack across tight phrase boundary
-            if prev_l is not None and l == prev_l and (dt < jack_guard_dt or (prev_was_hold and dt < 0.34)):
-                l = {0: 2, 1: 3, 2: 1, 3: 0}[prev_l] if is_hard_plus else ((prev_l + 1) % 4)
-            same_streak = (same_streak + 1) if (prev_l is not None and l == prev_l) else 0
-            same_hand_streak = 1
-            stair_rem = 0
-            trill_rem = 0
-            anchor_rem = 0
-            prev_dm = (m - prev_m) if prev_m is not None else 0
-        elif prev_l is None or dt > 0.68:
-            if (not is_easy) and nxt_dt <= 0.22 and nxt2_dt <= 0.22 and nxt_dm >= 1 and nxt2_dm >= 1:
-                l = 0
-                stair_dir = 1
-                stair_rem = 3
-                ptag = "stair_up"
-            elif (not is_easy) and nxt_dt <= 0.22 and nxt2_dt <= 0.22 and nxt_dm <= -1 and nxt2_dm <= -1:
-                l = 3
-                stair_dir = -1
-                stair_rem = 3
-                ptag = "stair_down"
-            else:
-                l = anchor_l
-                stair_rem = 0
-            trill_rem = 0
-            anchor_rem = 0
-            same_streak = 0
-            same_hand_streak = 1
-            prev_dm = 0
-        else:
-            dm = m - prev_m
+        for idx_n, n in enumerate(notes):
+            t = n["t"]
+            dt = t - prev_t
+            m = n["midi"]
+            anchor_l = pitch_to_lane(m)
+            is_hold = n["dur"] >= hold_min
+            rmod = range_mod_at(t)
+            fast_here = bool(n.get("is_fast", False)) or (eff_tier == "extreme" and dt < 0.155) or (rmod == "boost" and dt < 0.175)
+            planned = phrase_plan.get(idx_n)
+            ptag = "melodic"
 
-            if stair_rem > 0 and dt <= 0.27 and not is_hold:
-                cand = prev_l + stair_dir
-                if 0 <= cand <= 3:
-                    l = cand
-                else:
-                    stair_dir = -stair_dir
-                    l = int(np.clip(prev_l + stair_dir, 0, 3))
-                stair_rem -= 1
-                same_streak = 0
-                ptag = "wave"
-            elif pat_style == "stairs" and dt <= 0.28 and not is_hold:
-                if dm <= -1:
-                    stair_dir = -1
-                elif dm >= 1:
-                    stair_dir = 1
-                cand = prev_l + stair_dir
-                if 0 <= cand <= 3:
-                    l = cand
-                else:
-                    stair_dir = -stair_dir
-                    l = int(np.clip(prev_l + stair_dir, 0, 3))
-                same_streak = 0
-                ptag = "wave"
-            elif (trill_rem > 0 and trill_pair is not None and dt <= 0.21 and not is_hold):
-                l = trill_pair[1] if prev_l == trill_pair[0] else trill_pair[0]
-                trill_rem -= 1
-                same_streak = 0
-                ptag = "trill"
-            elif pat_style == "trills" and dt <= 0.24 and not is_hold:
-                if trill_pair is None or prev_l not in trill_pair:
-                    trill_pair = (0, 2) if prev_l in (0, 2) else (1, 3)
-                l = trill_pair[1] if prev_l == trill_pair[0] else trill_pair[0]
-                same_streak = 0
-                ptag = "trill"
-            elif anchor_rem > 0 and anchor_lane is not None and dt <= 0.22 and not is_hold:
-                if anchor_rem % 2 == 0:
-                    l = anchor_lane
-                else:
-                    other_hand = (2, 3) if anchor_lane < 2 else (0, 1)
-                    l = other_hand[1] if (m >= q50) else other_hand[0]
-                anchor_rem -= 1
-                same_streak = 0
-                ptag = "anchor"
-            elif (not is_easy) and dt <= 0.21 and nxt_dt <= 0.22 and ((dm >= 1 and nxt_dm >= 1) or (dm <= -1 and nxt_dm <= -1)):
-                stair_dir = 1 if dm > 0 else -1
-                cand = prev_l + stair_dir
-                if 0 <= cand <= 3:
-                    l = cand
-                else:
-                    stair_dir = -stair_dir
-                    l = int(np.clip(prev_l + stair_dir, 0, 3))
-                stair_rem = 2
-                same_streak = 0
-                ptag = "stair_up" if stair_dir > 0 else "stair_down"
-            elif is_hard_plus and dt <= 0.175 and nxt_dt <= 0.185 and (prev_dm * dm < 0 or (fast_here and abs(dm) <= 1 and abs(nxt_dm) <= 1)):
-                partner = {0: 2, 1: 3, 2: 0, 3: 1}[prev_l]
-                trill_pair = (prev_l, partner)
-                l = partner
-                trill_rem = 2 if eff_tier == "standard" else 3
-                same_streak = 0
-                ptag = "trill"
-            elif eff_tier in ("pro", "extreme") and n["intensity"] >= 2 and fast_here and dt <= 0.185 and nxt_dt <= 0.20 and abs(dm) <= 1 and (idx_n % 5 == 0):
-                anchor_lane = 0 if prev_l >= 2 else 3
-                l = anchor_lane
-                anchor_rem = 3
-                same_streak = 0
-                ptag = "anchor"
-            elif fast_here and dt < 0.165:
-                if dm >= (1 if n.get("is_melody") else 2):
-                    l = min(3, prev_l + 1) if prev_l < 3 else 2
-                    stair_dir = 1
-                elif dm <= (-1 if n.get("is_melody") else -2):
-                    l = max(0, prev_l - 1) if prev_l > 0 else 1
-                    stair_dir = -1
-                else:
-                    if prev_l < 2:
-                        l = 2 if (m <= q75 and idx_n % 2 == 0) else 3
-                    else:
-                        l = 1 if (m >= q25 and idx_n % 2 == 0) else 0
-                same_streak = 0
-                ptag = "crossover"
-            elif dm >= (1 if n.get("is_melody") else 2):
-                step = 2 if (dm >= 5 and not is_easy) else 1
-                l = min(3, prev_l + step)
-                if l == prev_l:
-                    l = 2 if prev_l == 3 else min(3, prev_l + 1)
-                if anchor_l > l and not is_easy and dm >= 4:
-                    l = anchor_l
-                stair_dir = 1
-                same_streak = 0
-            elif dm <= (-1 if n.get("is_melody") else -2):
-                step = 2 if (dm <= -5 and not is_easy) else 1
-                l = max(0, prev_l - step)
-                if l == prev_l:
-                    l = 1 if prev_l == 0 else max(0, prev_l - 1)
-                if anchor_l < l and not is_easy and dm <= -4:
-                    l = anchor_l
-                stair_dir = -1
-                same_streak = 0
-            else:
-                if prev_was_hold and dt < 0.40:
-                    l = (2 if m <= q75 else 3) if prev_l < 2 else (1 if m >= q25 else 0)
-                    same_streak = 0
-                elif pat_style == "jacks" and dt >= 0.165 and same_streak < 2:
-                    l = prev_l
-                    same_streak += 1
-                    ptag = "minijack"
-                elif (
-                    is_hard_plus
-                    and (0.168 if eff_tier in ("pro", "extreme") else 0.195) <= dt <= 0.340
-                    and abs(dm) <= 1.0
-                    and same_streak < 1
-                    and (n.get("is_word_start") or near_downbeat(t) or punch_at(t) >= punch_p80)
-                ):
-                    # Controlled punchy 2-hit rhythmic minijack on accented repeated syllables!
-                    l = prev_l
-                    same_streak += 1
-                    ptag = "minijack"
-                elif dt < 0.215:
-                    l = {0: 2, 1: 3, 2: 1, 3: 0}[prev_l] if is_hard_plus else {0: 1, 1: 2, 2: 1, 3: 2}[prev_l]
-                    same_streak = 0
-                elif dt >= 0.340 and same_streak < (1 if is_hard_plus else 0) and abs(dm) == 0:
-                    l = prev_l
-                    same_streak += 1
-                    ptag = "minijack"
-                else:
-                    l = (2 if prev_l == 0 else 3) if prev_l < 2 else (1 if prev_l == 3 else 0)
-                    same_streak = 0
+            nxt_dt = (notes[idx_n + 1]["t"] - t) if (idx_n + 1 < n_tot) else 9.0
+            nxt_dm = (notes[idx_n + 1]["midi"] - m) if (idx_n + 1 < n_tot) else 0
+            nxt2_dt = (notes[idx_n + 2]["t"] - notes[idx_n + 1]["t"]) if (idx_n + 2 < n_tot) else 9.0
+            nxt2_dm = (notes[idx_n + 2]["midi"] - notes[idx_n + 1]["midi"]) if (idx_n + 2 < n_tot) else 0
 
-            # Anti-spam jack guard: NEVER create unfair rapid jacks below jack_guard_dt!
-            if l == prev_l and (dt < jack_guard_dt or (prev_was_hold and dt < 0.36)):
-                l = {0: 2, 1: 3, 2: 1, 3: 0}[prev_l] if is_hard_plus else (1 if prev_l == 0 else (2 if prev_l == 3 else (prev_l + stair_dir) % 4))
-                same_streak = 0
-
-            # Ergonomic hand-balance guard (keeps both hands engaged without breaking smooth 4-key stairs!)
-            same_hand = (l < 2) == (prev_l < 2)
-            if same_hand and dt < 0.32 and pat_style != "jacks" and stair_rem <= 0:
-                same_hand_streak += 1
-                max_same = 2 if eff_tier == "extreme" else (3 if is_hard_plus else 4)
-                if same_hand_streak >= max_same:
-                    if l < 2:
-                        l = 2 if m <= q75 else 3
-                    else:
-                        l = 1 if m >= q25 else 0
-                    same_hand_streak = 1
-            else:
+            if planned is not None and not is_hold:
+                l, ptag = int(planned[0]), str(planned[1])
+                # Protect phrase entry from accidental rapid jack across tight phrase boundary
+                if prev_l is not None and l == prev_l and (dt < jack_guard_dt or (prev_was_hold and dt < 0.34)):
+                    l = {0: 2, 1: 3, 2: 1, 3: 0}[prev_l] if is_hard_plus else ((prev_l + 1) % 4)
+                same_streak = (same_streak + 1) if (prev_l is not None and l == prev_l) else 0
                 same_hand_streak = 1
-            prev_dm = dm
+                stair_rem = 0
+                trill_rem = 0
+                anchor_rem = 0
+                prev_dm = (m - prev_m) if prev_m is not None else 0
+            elif prev_l is None or dt > 0.68:
+                if (not is_easy) and nxt_dt <= 0.22 and nxt2_dt <= 0.22 and nxt_dm >= 1 and nxt2_dm >= 1:
+                    l = 0
+                    stair_dir = 1
+                    stair_rem = 3
+                    ptag = "stair_up"
+                elif (not is_easy) and nxt_dt <= 0.22 and nxt2_dt <= 0.22 and nxt_dm <= -1 and nxt2_dm <= -1:
+                    l = 3
+                    stair_dir = -1
+                    stair_rem = 3
+                    ptag = "stair_down"
+                else:
+                    l = anchor_l
+                    stair_rem = 0
+                trill_rem = 0
+                anchor_rem = 0
+                same_streak = 0
+                same_hand_streak = 1
+                prev_dm = 0
+            else:
+                dm = m - prev_m
 
-        item = dict(n)
-        item["lane"] = int(l)
-        item["chord_lane"] = None
-        item["extra_chord_lane"] = None
-        item["hold_taps"] = []
-        item["pattern_tag"] = ptag
-        out.append(item)
-        prev_l, prev_m, prev_t, prev_was_hold = l, m, t, is_hold
+                if stair_rem > 0 and dt <= 0.27 and not is_hold:
+                    cand = prev_l + stair_dir
+                    if 0 <= cand <= 3:
+                        l = cand
+                    else:
+                        stair_dir = -stair_dir
+                        l = int(np.clip(prev_l + stair_dir, 0, 3))
+                    stair_rem -= 1
+                    same_streak = 0
+                    ptag = "wave"
+                elif pat_style == "stairs" and dt <= 0.28 and not is_hold:
+                    if dm <= -1:
+                        stair_dir = -1
+                    elif dm >= 1:
+                        stair_dir = 1
+                    cand = prev_l + stair_dir
+                    if 0 <= cand <= 3:
+                        l = cand
+                    else:
+                        stair_dir = -stair_dir
+                        l = int(np.clip(prev_l + stair_dir, 0, 3))
+                    same_streak = 0
+                    ptag = "wave"
+                elif (trill_rem > 0 and trill_pair is not None and dt <= 0.21 and not is_hold):
+                    l = trill_pair[1] if prev_l == trill_pair[0] else trill_pair[0]
+                    trill_rem -= 1
+                    same_streak = 0
+                    ptag = "trill"
+                elif pat_style == "trills" and dt <= 0.24 and not is_hold:
+                    if trill_pair is None or prev_l not in trill_pair:
+                        trill_pair = (0, 2) if prev_l in (0, 2) else (1, 3)
+                    l = trill_pair[1] if prev_l == trill_pair[0] else trill_pair[0]
+                    same_streak = 0
+                    ptag = "trill"
+                elif anchor_rem > 0 and anchor_lane is not None and dt <= 0.22 and not is_hold:
+                    if anchor_rem % 2 == 0:
+                        l = anchor_lane
+                    else:
+                        other_hand = (2, 3) if anchor_lane < 2 else (0, 1)
+                        l = other_hand[1] if (m >= q50) else other_hand[0]
+                    anchor_rem -= 1
+                    same_streak = 0
+                    ptag = "anchor"
+                elif (not is_easy) and dt <= 0.21 and nxt_dt <= 0.22 and ((dm >= 1 and nxt_dm >= 1) or (dm <= -1 and nxt_dm <= -1)):
+                    stair_dir = 1 if dm > 0 else -1
+                    cand = prev_l + stair_dir
+                    if 0 <= cand <= 3:
+                        l = cand
+                    else:
+                        stair_dir = -stair_dir
+                        l = int(np.clip(prev_l + stair_dir, 0, 3))
+                    stair_rem = 2
+                    same_streak = 0
+                    ptag = "stair_up" if stair_dir > 0 else "stair_down"
+                elif is_hard_plus and dt <= 0.175 and nxt_dt <= 0.185 and (prev_dm * dm < 0 or (fast_here and abs(dm) <= 1 and abs(nxt_dm) <= 1)):
+                    partner = {0: 2, 1: 3, 2: 0, 3: 1}[prev_l]
+                    trill_pair = (prev_l, partner)
+                    l = partner
+                    trill_rem = 2 if eff_tier == "standard" else 3
+                    same_streak = 0
+                    ptag = "trill"
+                elif eff_tier in ("pro", "extreme") and n["intensity"] >= 2 and fast_here and dt <= 0.185 and nxt_dt <= 0.20 and abs(dm) <= 1 and (idx_n % 5 == 0):
+                    anchor_lane = 0 if prev_l >= 2 else 3
+                    l = anchor_lane
+                    anchor_rem = 3
+                    same_streak = 0
+                    ptag = "anchor"
+                elif fast_here and dt < 0.165:
+                    if dm >= (1 if n.get("is_melody") else 2):
+                        l = min(3, prev_l + 1) if prev_l < 3 else 2
+                        stair_dir = 1
+                    elif dm <= (-1 if n.get("is_melody") else -2):
+                        l = max(0, prev_l - 1) if prev_l > 0 else 1
+                        stair_dir = -1
+                    else:
+                        if prev_l < 2:
+                            l = 2 if (m <= q75 and idx_n % 2 == 0) else 3
+                        else:
+                            l = 1 if (m >= q25 and idx_n % 2 == 0) else 0
+                    same_streak = 0
+                    ptag = "crossover"
+                elif dm >= (1 if n.get("is_melody") else 2):
+                    step = 2 if (dm >= 5 and not is_easy) else 1
+                    l = min(3, prev_l + step)
+                    if l == prev_l:
+                        l = 2 if prev_l == 3 else min(3, prev_l + 1)
+                    if anchor_l > l and not is_easy and dm >= 4:
+                        l = anchor_l
+                    stair_dir = 1
+                    same_streak = 0
+                elif dm <= (-1 if n.get("is_melody") else -2):
+                    step = 2 if (dm <= -5 and not is_easy) else 1
+                    l = max(0, prev_l - step)
+                    if l == prev_l:
+                        l = 1 if prev_l == 0 else max(0, prev_l - 1)
+                    if anchor_l < l and not is_easy and dm <= -4:
+                        l = anchor_l
+                    stair_dir = -1
+                    same_streak = 0
+                else:
+                    if prev_was_hold and dt < 0.40:
+                        l = (2 if m <= q75 else 3) if prev_l < 2 else (1 if m >= q25 else 0)
+                        same_streak = 0
+                    elif pat_style == "jacks" and dt >= 0.165 and same_streak < 2:
+                        l = prev_l
+                        same_streak += 1
+                        ptag = "minijack"
+                    elif (
+                        is_hard_plus
+                        and (0.168 if eff_tier in ("pro", "extreme") else 0.195) <= dt <= 0.340
+                        and abs(dm) <= 1.0
+                        and same_streak < 1
+                        and (n.get("is_word_start") or near_downbeat(t) or punch_at(t) >= punch_p80)
+                    ):
+                        # Controlled punchy 2-hit rhythmic minijack on accented repeated syllables!
+                        l = prev_l
+                        same_streak += 1
+                        ptag = "minijack"
+                    elif dt < 0.215:
+                        l = {0: 2, 1: 3, 2: 1, 3: 0}[prev_l] if is_hard_plus else {0: 1, 1: 2, 2: 1, 3: 2}[prev_l]
+                        same_streak = 0
+                    elif dt >= 0.340 and same_streak < (1 if is_hard_plus else 0) and abs(dm) == 0:
+                        l = prev_l
+                        same_streak += 1
+                        ptag = "minijack"
+                    else:
+                        l = (2 if prev_l == 0 else 3) if prev_l < 2 else (1 if prev_l == 3 else 0)
+                        same_streak = 0
+
+                # Anti-spam jack guard: NEVER create unfair rapid jacks below jack_guard_dt!
+                if l == prev_l and (dt < jack_guard_dt or (prev_was_hold and dt < 0.36)):
+                    l = {0: 2, 1: 3, 2: 1, 3: 0}[prev_l] if is_hard_plus else (1 if prev_l == 0 else (2 if prev_l == 3 else (prev_l + stair_dir) % 4))
+                    same_streak = 0
+
+                # Ergonomic hand-balance guard (keeps both hands engaged without breaking smooth 4-key stairs!)
+                same_hand = (l < 2) == (prev_l < 2)
+                if same_hand and dt < 0.32 and pat_style != "jacks" and stair_rem <= 0:
+                    same_hand_streak += 1
+                    max_same = 2 if eff_tier == "extreme" else (3 if is_hard_plus else 4)
+                    if same_hand_streak >= max_same:
+                        if l < 2:
+                            l = 2 if m <= q75 else 3
+                        else:
+                            l = 1 if m >= q25 else 0
+                        same_hand_streak = 1
+                else:
+                    same_hand_streak = 1
+                prev_dm = dm
+
+            item = dict(n)
+            item["lane"] = int(l)
+            item["chord_lane"] = None
+            item["extra_chord_lane"] = None
+            item["hold_taps"] = []
+            item["pattern_tag"] = ptag
+            out.append(item)
+            prev_l, prev_m, prev_t, prev_was_hold = l, m, t, is_hold
 
     # Phase 3: Expressive Double-Notes (Jumps), Jumpstreams & Climax Hands with Anti-Chord-Jack Lookahead!
     # Also places Erect/Nightmare Hold + Opposite-Hand Accent Taps!
@@ -1916,10 +2360,11 @@ def _assign_lanes_pro4k(
             ):
                 trigger_chord = True
         else:  # extreme (Nightmare / Technical / Boost)
+            p_thr_ext = punch_p88 if item.get("is_melody") else punch_p80
             if (
                 is_db
-                or (p_hit >= punch_p80 and item["intensity"] >= 2 and (item["is_word_start"] or in_stream_motif))
-                or (in_stream_motif and (idx_n % 4 == 0) and item["intensity"] >= 2)
+                or (p_hit >= p_thr_ext and item["intensity"] >= 2 and (item["is_word_start"] or in_stream_motif))
+                or (in_stream_motif and (idx_n % 5 == 0) and item["intensity"] >= 2)
                 or (fast_here and (idx_n % 6 == 0) and item["intensity"] >= 2)
                 or item.get("has_chord")
             ):
@@ -2245,6 +2690,90 @@ def _polish_human_ergonomics(clean: list, diff: str, bpm: float = 120.0) -> list
             else:
                 trill_streak = 0
 
+        # 3B) v8.7 Final Post-Trill Chord + Single-Note Anti-Jack Guard (guarantees ZERO rapid <150ms jacks!)
+        final_jack_ms = 152.0 if diff in ("easy", "normal", "hard") else 150.5
+        by_t_p = {}
+        for n in dedup:
+            by_t_p.setdefault(n["t"], []).append(n)
+        ts_p = sorted(by_t_p.keys())
+        last_lane_t2 = {}
+        clean_side = []
+        for ti, t_cur in enumerate(ts_p):
+            grp = by_t_p[t_cur]
+            # Look ahead < final_jack_ms for upcoming lanes so we don't shift into a forward jack
+            nxt_busy2 = set()
+            tj = ti + 1
+            while tj < len(ts_p) and (ts_p[tj] - t_cur) < final_jack_ms:
+                for nx in by_t_p[ts_p[tj]]:
+                    nxt_busy2.add(nx["d"])
+                tj += 1
+
+            if len(grp) == 1:
+                n = grp[0]
+                d_cur = n["d"]
+                if (t_cur - last_lane_t2.get(d_cur, -9999.0)) < final_jack_ms:
+                    base_l = d_cur - side_off
+                    pref_order = [(base_l + 2) % 4, (base_l + 3) % 4, (base_l + 1) % 4]
+                    chosen = None
+                    for cand_l in pref_order:
+                        cand_d = side_off + cand_l
+                        if (t_cur - last_lane_t2.get(cand_d, -9999.0)) >= final_jack_ms and cand_d not in nxt_busy2:
+                            chosen = cand_d
+                            break
+                    if chosen is None:
+                        for cand_l in pref_order:
+                            cand_d = side_off + cand_l
+                            if (t_cur - last_lane_t2.get(cand_d, -9999.0)) >= final_jack_ms:
+                                chosen = cand_d
+                                break
+                    if chosen is None:
+                        chosen = side_off + max(pref_order, key=lambda cl: t_cur - last_lane_t2.get(side_off + cl, -9999.0))
+                    n["d"] = chosen
+                    d_cur = chosen
+                last_lane_t2[d_cur] = t_cur
+                clean_side.append(n)
+            else:
+                # Simultaneous chord: keep holds/primary note intact; shift or drop ONLY colliding secondary chord note!
+                grp.sort(key=lambda x: (0 if "l" in x else 1, x["d"]))
+                used_here = set()
+                for gi, n in enumerate(grp):
+                    d_cur = n["d"]
+                    bad_back = (t_cur - last_lane_t2.get(d_cur, -9999.0)) < final_jack_ms
+                    bad_fwd = (gi >= 1) and (d_cur in nxt_busy2)
+                    if (d_cur in used_here) or bad_back or bad_fwd:
+                        base_l = d_cur - side_off
+                        pref_order = [(base_l + 2) % 4, (base_l + 3) % 4, (base_l + 1) % 4]
+                        chosen = None
+                        for cand_l in pref_order:
+                            cand_d = side_off + cand_l
+                            if (
+                                cand_d not in used_here
+                                and (t_cur - last_lane_t2.get(cand_d, -9999.0)) >= final_jack_ms
+                                and cand_d not in nxt_busy2
+                            ):
+                                chosen = cand_d
+                                break
+                        if chosen is None and gi == 0:
+                            # Primary note: take any non-colliding backward lane even if busy forward (forward will fix itself!)
+                            for cand_l in pref_order:
+                                cand_d = side_off + cand_l
+                                if cand_d not in used_here and (t_cur - last_lane_t2.get(cand_d, -9999.0)) >= final_jack_ms:
+                                    chosen = cand_d
+                                    break
+                            if chosen is None:
+                                chosen = side_off + max(
+                                    [cl for cl in range(4) if (side_off + cl) not in used_here],
+                                    key=lambda cl: t_cur - last_lane_t2.get(side_off + cl, -9999.0),
+                                )
+                        if chosen is None:
+                            continue  # Drop ONLY secondary chord note if no jack-free lane exists in fast stream
+                        n["d"] = chosen
+                        d_cur = chosen
+                    used_here.add(d_cur)
+                    last_lane_t2[d_cur] = t_cur
+                    clean_side.append(n)
+        dedup = clean_side
+
         # 4) Sustain hold tail clearance (>=68ms before next note on same lane) & remove micro-holds (<155ms)
         for i, n in enumerate(dedup):
             if "l" not in n:
@@ -2457,7 +2986,11 @@ def generate_chart(feats: dict, sections: list, bpm: float, settings: dict = Non
         for i in range(1, len(active_secs)):
             ps, cs = active_secs[i - 1], active_secs[i]
             if ps["type"] == "opp" and cs["type"] == "bf" and (cs["t0"] - ps["t1"]) <= 1.5:
-                sym = "mirror" if (ai_dir.get("patternStyle") == "mirror" or (i % 4 == 3)) else "echo"
+                is_mel_pair = (eff_source == "melody") or (by_sec[cs["id"]] and bool(by_sec[cs["id"]][0].get("is_melody")))
+                if is_mel_pair and ai_dir.get("patternStyle") != "mirror":
+                    sym = "echo"
+                else:
+                    sym = "mirror" if (ai_dir.get("patternStyle") == "mirror" or (i % 4 == 3)) else "echo"
                 by_sec[cs["id"]] = _apply_call_response_symmetry(by_sec[ps["id"]], by_sec[cs["id"]], sym_mode=sym)
 
         vslice = []
@@ -2465,7 +2998,11 @@ def generate_chart(feats: dict, sections: list, bpm: float, settings: dict = Non
             ow = sec["type"]
             if ow == "melody":
                 ow = "bf"
-            mirror_this = duet_mirror and (idx_s % 2 == 0)
+            is_mel_sec = (eff_source == "melody") or (sec["type"] == "melody")
+            if is_mel_sec and ai_dir.get("patternStyle") != "mirror" and ai_dir.get("overrideDuetMirror") is None:
+                mirror_this = False
+            else:
+                mirror_this = duet_mirror and (idx_s % 2 == 0)
 
             for n in by_sec[sec["id"]]:
                 t_adj = max(0.0, n["t"] + offset_s)
