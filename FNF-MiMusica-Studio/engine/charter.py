@@ -11,6 +11,7 @@ FNF MiMusica Studio v4 — Neural FNF Auto-Charter (Official FNF + Pro 4K VSRG P
 import bisect
 import numpy as np
 from scipy.signal import find_peaks
+from scipy.ndimage import gaussian_filter1d, maximum_filter, percentile_filter
 
 from .config import ANA_SR, HOP, DEFAULT_SETTINGS
 from .neural import split_word_to_syllables
@@ -664,22 +665,408 @@ def _extract_vocal_events_v4(sec: dict, feats: dict, beats: list, bpm: float, cf
     return cleaned
 
 
+def _prepare_melody_song_cache(feats: dict):
+    """
+    Precompute song-wide v8.6 Acoustic-First Melody curves & vibrato-defragmented Basic Pitch skyline ONCE per song!
+    Eliminates section-boundary artifacts and makes multi-difficulty generation <0.3s!
+    """
+    cached = feats.get("_mel_cache_v86")
+    if cached is not None:
+        return cached
+
+    rms = np.asarray(feats["inst_rms_100"], dtype=np.float32)
+    e_lead = np.asarray(feats["inst_e_lead_100"], dtype=np.float32)
+    e_low = np.asarray(feats["inst_e_low_100"], dtype=np.float32)
+    sf_full = np.asarray(feats["inst_sf_full_100"], dtype=np.float32)
+    sf_lead = np.asarray(feats["inst_sf_lead_100"], dtype=np.float32)
+    cf_full = np.asarray(feats["inst_cqt_flux_full_100"], dtype=np.float32)
+    cf_lead = np.asarray(feats["inst_cqt_flux_lead_100"], dtype=np.float32)
+    f0_midi = np.asarray(feats["inst_f0_midi_100"], dtype=np.float32)
+    f0_conf = np.asarray(feats["inst_f0_conf_100"], dtype=np.float32)
+    f0_sus = np.asarray(feats["inst_f0_sustain_100"], dtype=np.float32)
+    dt = float(feats.get("inst_mel_dt", 220.0 / 22050.0))
+    n_f = len(rms)
+
+    def _norm98(x):
+        p98 = float(np.percentile(x, 98)) + 1e-6 if len(x) else 1.0
+        return np.clip(x / p98, 0.0, 3.0).astype(np.float32)
+
+    sf_f = _norm98(sf_full)
+    sf_l = _norm98(sf_lead)
+    cf_f = _norm98(cf_full)
+    cf_l = _norm98(cf_lead)
+
+    # Smooth lead-vs-bass balance: shifts cleanly to lead melody when upper instruments sing,
+    # and to full-band flux during bass-only intros / drum breaks (e.g. Carmen Habanera intro!).
+    lead_ratio = gaussian_filter1d(e_lead / (e_lead + e_low + 1e-6), sigma=15).astype(np.float32)
+    w_lead = np.clip((lead_ratio - 0.18) / 0.25, 0.0, 1.0).astype(np.float32)
+    oenv_raw = (
+        w_lead * (0.48 * sf_l + 0.37 * cf_l + 0.15 * sf_f)
+        + (1.0 - w_lead) * (0.55 * sf_f + 0.35 * cf_f + 0.10 * sf_l)
+    ).astype(np.float32)
+    oenv_sm = gaussian_filter1d(oenv_raw, sigma=0.65).astype(np.float32)
+
+    # 25th-percentile rolling baseline (NEVER self-suppresses continuous 100ms 16th-note runs like Vivaldi Presto!)
+    rms_p90 = float(np.percentile(rms, 90)) + 1e-6 if n_f else 0.1
+    active = rms >= (rms_p90 * 0.055)
+    loc_q25 = percentile_filter(oenv_sm, percentile=25, size=51).astype(np.float32)
+    oenv_net = np.where(active, np.maximum(0.0, oenv_sm - loc_q25 * 0.95), 0.0).astype(np.float32)
+    loc_hi = (maximum_filter(oenv_net, size=110) * 0.65 + 0.07).astype(np.float32)
+    oenv_rel = np.where(active, oenv_net / np.maximum(0.18, loc_hi), 0.0).astype(np.float32)
+
+    # Vibrato-defragment Basic Pitch notes:
+    # Merge same-MIDI notes separated by <= 0.11s ONLY when NO acoustic attack peak fires between them!
+    # -> Kills sustained vibrato retriggers (Carmen flute/strings) while keeping crisp repeated bow strokes (Vivaldi)!
+    bp_src = feats.get("bp_inst_v86") or feats.get("bp_inst") or []
+    by_midi = {}
+    for n in bp_src:
+        if 34 <= int(n["midi"]) <= 98:
+            by_midi.setdefault(int(n["midi"]), []).append({
+                "t0": float(n["t0"]),
+                "t1": float(n["t1"]),
+                "midi": int(n["midi"]),
+                "amp": float(n["amp"]),
+            })
+
+    bp_clean = []
+    for lst in by_midi.values():
+        lst.sort(key=lambda x: x["t0"])
+        merged = [lst[0]]
+        for n in lst[1:]:
+            prev = merged[-1]
+            if (n["t0"] - prev["t1"]) <= 0.11:
+                k0 = max(0, int((n["t0"] - 0.03) / dt))
+                k1 = min(n_f, int((n["t0"] + 0.03) / dt) + 1)
+                pk_here = float(np.max(oenv_net[k0:k1])) if k1 > k0 else 0.0
+                if pk_here < 0.15:
+                    prev["t1"] = max(prev["t1"], n["t1"])
+                    prev["amp"] = max(prev["amp"], n["amp"])
+                    continue
+            merged.append(n)
+        bp_clean.extend(merged)
+    bp_clean.sort(key=lambda x: (x["t0"], -x["amp"]))
+
+    # Fast O(N) skyline filter: drop low accompaniment notes starting underneath an already-ringing higher melody!
+    sky_bp = []
+    active_high = []  # notes with amp >= 0.42 sorted by expiration
+    for n in bp_clean:
+        if n["amp"] < 0.30:
+            continue
+        t_chk = n["t0"] + 0.02
+        # Prune expired high notes
+        if active_high:
+            active_high = [h for h in active_high if h["t1"] >= t_chk + 0.03]
+        masked = False
+        if n["amp"] < 0.56:
+            for h in active_high:
+                if h["midi"] >= n["midi"] + 7 and h["t0"] <= t_chk - 0.04:
+                    masked = True
+                    break
+        if not masked:
+            sky_bp.append(n)
+        if n["amp"] >= 0.42:
+            active_high.append(n)
+
+    sky_starts = [n["t0"] for n in sky_bp]
+    res = {
+        "dt": dt,
+        "n_f": n_f,
+        "rms": rms,
+        "rms_p90": rms_p90,
+        "sf_l": sf_l,
+        "cf_l": cf_l,
+        "oenv_sm": oenv_sm,
+        "loc_q25": loc_q25,
+        "oenv_net": oenv_net,
+        "oenv_rel": oenv_rel,
+        "f0_midi": f0_midi,
+        "f0_conf": f0_conf,
+        "f0_sus": f0_sus,
+        "sky_bp": sky_bp,
+        "sky_starts": sky_starts,
+    }
+    feats["_mel_cache_v86"] = res
+    return res
+
+
 def _extract_melody_events_v4(sec: dict, feats: dict, beats: list, bpm: float, cfg: dict):
     """
-    v8.5 Hybrid Musical Lead Melody + Pure Rhythm / Drum-Bass Extractor:
-    - Extracts exact musical pitch notes (MIDI 36..96: bass, guitar, 8-bit, piano, synth lead) via Spotify Basic Pitch.
-    - When a track has NO vocals and sparse pitched melody (pure rhythm, drums, phonk, EDM drops, beats),
-      fuses crisp percussive/beat peaks from `inst_punch_100` + beat grid accents so EVERY note & drum hit
-      translates into exact, super-playable rhythmic FNF arrows locked 100% to the musical BPM grid!
+    v8.6 Acoustic-First Pure-Melody + Rhythm Extractor:
+    - Locks every instrumental arrow directly onto vibrato-resistant Log-Mel SuperFlux + Harmonic CQT
+      attack peaks (exact 10ms precision across quiet solo violin, soaring woodwinds, piano, synth & drums!).
+    - Preserves rapid 100ms 16th-note runs (Vivaldi Summer Presto) via 25th-percentile rolling contrast,
+      while isolating soaring lead melodies (Carmen Habanera) from bass accompaniment via Skyline filtering.
+    - Rubato-safe timing: NEVER yanks live orchestral/classical rubato onto a bad hard-locked beat grid;
+      only applies gentle <=22ms beat snapping on steady quantized electronic/drum tracks (steadiness >= 0.72).
+    - Strict acoustic + CQT true-sustain verification eliminates fake reverb/staccato holds!
     """
     t0, t1 = float(sec["t0"]), float(sec["t1"])
+    sensitivity = cfg.get("sensitivity", "balanced")
+    diff_style = cfg.get("difficultyStyle", "standard")
+    use_beat_snap = bool(cfg.get("beatSnap", True))
+    beat_s = 60.0 / max(50.0, float(bpm or 120.0))
+
+    # =========================================================================
+    # v8.6 HIGH-PRECISION ACOUSTIC-FIRST MELODY PATH (SuperFlux + CQT + Skyline)
+    # =========================================================================
+    if feats.get("inst_sf_full_100") is not None and len(feats["inst_sf_full_100"]) >= 30:
+        mc = _prepare_melody_song_cache(feats)
+        dt = mc["dt"]
+        n_f = mc["n_f"]
+        rms = mc["rms"]
+        rms_p90 = mc["rms_p90"]
+        oenv_sm = mc["oenv_sm"]
+        loc_q25 = mc["loc_q25"]
+        oenv_net = mc["oenv_net"]
+        oenv_rel = mc["oenv_rel"]
+        sf_l = mc["sf_l"]
+        cf_l = mc["cf_l"]
+        f0_midi = mc["f0_midi"]
+        f0_sus = mc["f0_sus"]
+        sky_bp = mc["sky_bp"]
+        sky_starts = mc["sky_starts"]
+        steady = float(feats.get("inst_tempo_steadiness", 0.0))
+
+        fa = max(0, int(round(t0 / dt)))
+        fb = min(n_f, int(round(t1 / dt)))
+        if fb <= fa + 4:
+            return []
+
+        # Sensitivity & tier controls
+        sens_mul = {"soft": 1.32, "balanced": 1.0, "detailed": 0.84}.get(sensitivity, 1.0)
+        if diff_style == "extreme":
+            min_gap_s = max(0.068, 0.072 * (1.15 if sensitivity == "soft" else 1.0))
+            h_thr, p_thr, rel_thr = 0.072 * sens_mul, 0.048 * sens_mul, 0.16 * sens_mul
+        elif diff_style == "pro":
+            min_gap_s = max(0.078, 0.082 * (1.15 if sensitivity == "soft" else 1.0))
+            h_thr, p_thr, rel_thr = 0.086 * sens_mul, 0.058 * sens_mul, 0.18 * sens_mul
+        else:
+            min_gap_s = {"soft": 0.135, "balanced": 0.088, "detailed": 0.078}.get(sensitivity, 0.088)
+            h_thr, p_thr, rel_thr = 0.102 * sens_mul, 0.070 * sens_mul, 0.20 * sens_mul
+
+        seg_net = oenv_net[fa:fb]
+        dist_f = max(6, int(round(min_gap_s / dt)))
+        pks, _ = find_peaks(seg_net, height=h_thr, prominence=p_thr, distance=dist_f)
+
+        # Slice skyline BP notes overlapping this section for O(log N) lookup
+        i_bp0 = max(0, bisect.bisect_left(sky_starts, t0 - 2.5))
+        i_bp1 = min(len(sky_bp), bisect.bisect_right(sky_starts, t1 + 0.15))
+        sec_sky = sky_bp[i_bp0:i_bp1]
+
+        cand_events = []
+        for pk_loc in pks:
+            pk = fa + int(pk_loc)
+            t_pk = pk * dt
+            if t_pk < t0 or t_pk > t1 - 0.035:
+                continue
+            val = float(oenv_net[pk])
+            rel = float(oenv_rel[pk])
+            if rel < rel_thr and val < (h_thr * 2.1):
+                continue
+
+            # Suppress background bass accompaniment bumps while a soaring upper melody note is continuously ringing!
+            near_sky_start = False
+            mid_high_ringing = False
+            for bn in sec_sky:
+                if abs(bn["t0"] - t_pk) <= 0.055:
+                    near_sky_start = True
+                    break
+                if bn["midi"] >= 68 and bn["amp"] >= 0.48 and bn["t0"] < t_pk - 0.06 and bn["t1"] > t_pk + 0.08:
+                    mid_high_ringing = True
+            if (not near_sky_start) and mid_high_ringing and val < 0.34:
+                if float(sf_l[pk]) < 0.19 and float(cf_l[pk]) < 0.19:
+                    continue
+
+            cand_events.append((t_pk, val, "acoustic"))
+
+        # Add high-confidence legato skyline pitch changes (smooth slurred upper-melody flute/violin/synth transitions)
+        for bn in sec_sky:
+            if bn["t0"] < t0 or bn["t0"] > t1 - 0.04 or bn["amp"] < 0.56 or bn["midi"] < 60:
+                continue
+            t_n = bn["t0"]
+            if any(abs(t_n - c[0]) < max(0.075, min_gap_s * 0.85) for c in cand_events):
+                continue
+            # Require actual local CQT pitch-change bump so static accompaniment harmonics never create off-beat notes!
+            ka = max(fa, int((t_n - 0.035) / dt))
+            kb = min(fb, int((t_n + 0.035) / dt) + 1)
+            if kb <= ka:
+                continue
+            if float(np.max(cf_l[ka:kb])) < 0.14:
+                continue
+            best_k = ka + int(np.argmax(oenv_sm[ka:kb]))
+            if oenv_sm[best_k] > loc_q25[best_k] * 1.15:
+                t_n = best_k * dt
+            cand_events.append((t_n, float(bn["amp"]) * 0.42, "legato_bp"))
+
+        # Fallback for ultra-smooth rhythmic sections with sparse peaks
+        if len(cand_events) < max(2, int((t1 - t0) * 0.4)) and beats:
+            sec_beats = [float(b) for b in beats if t0 + 0.04 <= b <= t1 - 0.06]
+            for bt in sec_beats:
+                k = min(n_f - 1, max(0, int(round(bt / dt))))
+                if rms[k] >= rms_p90 * 0.14 and not any(abs(bt - c[0]) < min_gap_s for c in cand_events):
+                    cand_events.append((bt, 0.22, "beat_fallback"))
+
+        cand_events.sort(key=lambda x: x[0])
+
+        # Compute section flux 88th percentile for genuine climax double-note chords
+        nz_vals = [c[1] for c in cand_events]
+        val_p88 = float(np.percentile(nz_vals, 88)) if len(nz_vals) >= 6 else 0.45
+
+        events = []
+        prev_m = None
+        for t_raw, val, src in cand_events:
+            # Rubato-safe timing: gentle <=22ms grid lock ONLY on quantized electronic/drum beats (steady >= 0.72)!
+            if use_beat_snap and steady >= 0.72 and beats:
+                qt = snap_to_beat_grid(t_raw, beats, bpm, max_snap_s=0.022, hard_lock=False)
+                if abs(qt - t_raw) > 0.024:
+                    qt = round(float(t_raw), 4)
+            else:
+                qt = round(float(t_raw), 4)
+
+            if qt < t0 - 0.01 or qt > t1 - 0.035:
+                continue
+
+            if events and (qt - events[-1]["t"]) < min_gap_s:
+                if val > events[-1]["amp"] * 1.28:
+                    events[-1]["t"] = qt
+                    events[-1]["amp"] = float(val)
+                    events[-1]["strength"] = float(val)
+                continue
+
+            # Resolve exact octave-continuous Skyline MIDI pitch (NO scale-quantization crushing chromatic lines!)
+            near_start = [bn for bn in sec_sky if (bn["t0"] - 0.045) <= t_raw <= (bn["t0"] + 0.055)]
+            near_active = near_start if near_start else [bn for bn in sec_sky if bn["t0"] <= t_raw + 0.03 and bn["t1"] >= t_raw + 0.02]
+
+            has_real_chord = False
+            bp_matched = None
+            if near_active:
+                # Filter out lower-octave unisons when an upper octave (>= 55) plays simultaneously!
+                top_by_pc = {}
+                for bn in near_active:
+                    pc = bn["midi"] % 12
+                    if pc not in top_by_pc or bn["midi"] > top_by_pc[pc]["midi"]:
+                        top_by_pc[pc] = bn
+
+                # Genuine forte orchestral chord / multi-voice accent (avoid spamming chords on quiet solo passages!)
+                if len(near_start) >= 2 and val >= val_p88 * 0.92:
+                    strong_pcs = set(bn["midi"] % 12 for bn in near_start if bn["amp"] >= 0.48)
+                    if len(strong_pcs) >= 2:
+                        has_real_chord = True
+
+                def _score_sky(bn):
+                    m_v = bn["midi"]
+                    s = bn["amp"] * 1.45 + max(0, m_v - 48) * 0.024 - abs(bn["t0"] - t_raw) * 3.8
+                    # Prefer upper octave over lower unison doubling (stops Vivaldi G2/G3/G4 bounce!)
+                    if top_by_pc.get(m_v % 12) is bn and m_v >= 55:
+                        s += 0.28
+                    if prev_m is not None:
+                        d = abs(m_v - prev_m)
+                        if d <= 5:
+                            s += 0.45
+                        elif d <= 9:
+                            s += 0.22
+                        elif d in (12, 24):
+                            s -= 0.15
+                        elif d >= 14:
+                            s -= 0.28
+                    return s
+
+                bp_matched = max(near_active, key=_score_sky)
+                midi = int(bp_matched["midi"])
+            else:
+                # Fast staccato CQT Harmonic Skyline fallback!
+                k0 = max(0, int((t_raw + 0.01) / dt))
+                k1 = min(n_f, int((t_raw + 0.065) / dt) + 1)
+                midi = int(round(float(np.median(f0_midi[k0:k1])))) if k1 > k0 else (prev_m if prev_m is not None else 64)
+
+            # Gentle octave continuity fold for extreme outlier jumps (keeps melodic contour crisp!)
+            if prev_m is not None and abs(midi - prev_m) >= 12 and bp_matched is None:
+                while midi - prev_m > 9 and midi - 12 >= 45:
+                    midi -= 12
+                while prev_m - midi > 9 and midi + 12 <= 90:
+                    midi += 12
+            midi = int(np.clip(midi, 38, 94))
+            prev_m = midi
+
+            if (not has_real_chord) and diff_style in ("pro", "extreme") and val >= val_p88 * 1.22:
+                has_real_chord = True
+
+            bp_dur = float(bp_matched["t1"] - bp_matched["t0"]) if bp_matched is not None else 0.0
+            events.append({
+                "t": qt,
+                "midi": midi,
+                "midi_float": float(midi),
+                "dur": 0.09,
+                "_bp_dur": bp_dur,
+                "amp": float(np.clip(val, 0.25, 1.5)),
+                "strength": float(val),
+                "peak_rms": float(np.clip(val, 0.25, 1.0)),
+                "lyric": "",
+                "is_word_start": True,
+                "intensity": int(sec.get("intensity", 2)),
+                "owner": sec["type"],
+                "sec_id": sec["id"],
+                "has_chord": has_real_chord,
+                "is_fast": False,
+                "is_melody": True,
+            })
+
+        # Strict Acoustic + CQT True-Sustain Hold Verification (kills pizzicato/staccato & hall reverb fake holds!)
+        min_hold_gap = max(0.36, min(0.55, 0.72 * beat_s))
+        for i, ev in enumerate(events):
+            nxt_t = events[i + 1]["t"] if i + 1 < len(events) else t1
+            gap = nxt_t - ev["t"]
+            prev_gap = (ev["t"] - events[i - 1]["t"]) if i > 0 else 1.0
+            if min(gap, prev_gap) <= 0.145:
+                ev["is_fast"] = True
+
+            if gap < min_hold_gap:
+                ev["dur"] = 0.09
+                continue
+
+            k_atk0 = max(0, int(round(ev["t"] / dt)))
+            k_atk1 = min(n_f, k_atk0 + 8)
+            pk_rms = float(np.max(rms[k_atk0:k_atk1])) if k_atk1 > k_atk0 else 0.0
+            pk_sus = float(np.max(f0_sus[k_atk0:k_atk1])) if k_atk1 > k_atk0 else 0.0
+            if pk_rms < rms_p90 * 0.08:
+                ev["dur"] = 0.09
+                continue
+
+            k_lim = min(n_f, int((nxt_t - 0.065) / dt))
+            end_k = k_atk0 + 6
+            low_run = 0
+            for k in range(k_atk0 + 6, k_lim):
+                if rms[k] >= pk_rms * 0.50:
+                    end_k = k
+                    low_run = 0
+                else:
+                    low_run += 1
+                    if low_run >= 6:
+                        break
+
+            sus_dur = (end_k - k_atk0) * dt
+            k_mid = min(n_f - 1, k_atk0 + int((end_k - k_atk0) * 0.55))
+            mid_rms_ratio = float(rms[k_mid]) / (pk_rms + 1e-6)
+            mid_sus_ratio = float(f0_sus[k_mid]) / (pk_sus + 1e-6) if pk_sus > 1e-5 else 0.0
+            bp_ok = float(ev.get("_bp_dur", 0.0)) >= 0.32
+
+            # Require BOTH flat RMS sustain AND harmonic/BP pitch continuity (rejects pizzicato & room echo!)
+            if sus_dur >= 0.30 and mid_rms_ratio >= 0.54 and (mid_sus_ratio >= 0.42 or bp_ok):
+                ev["dur"] = round(min(2.6, min(sus_dur, gap - 0.06)), 3)
+            else:
+                ev["dur"] = 0.09
+
+        for ev in events:
+            ev.pop("_bp_dur", None)
+        return events
+
+    # =========================================================================
+    # LEGACY FALLBACK (only when v8.6 curves were not attached)
+    # =========================================================================
     bp_inst = feats.get("bp_inst") or []
     scale_pcs = feats["scale_pcs"]
     inst_punch_100 = feats.get("inst_punch_100")
 
-    sensitivity = cfg.get("sensitivity", "balanced")
-    diff_style = cfg.get("difficultyStyle", "standard")
-    use_beat_snap = bool(cfg.get("beatSnap", True))
     eff_bpm = float(bpm or 120.0)
     if eff_bpm < 95.0:
         eff_bpm *= 2.0
@@ -691,7 +1078,6 @@ def _extract_melody_events_v4(sec: dict, feats: dict, beats: list, bpm: float, c
     elif diff_style == "extreme":
         min_gap_s = max(0.075, step16_s * 0.88)
 
-    # 1) Full musical range MIDI 36..96 (captures basslines, guitar riffs, 8-bit chiptune & synth leads!)
     raw = [n for n in bp_inst if t0 <= n["t0"] < t1 - 0.04 and 36 <= n["midi"] <= 96]
     if not raw:
         raw = [n for n in bp_inst if t0 <= n["t0"] < t1 - 0.04]
@@ -723,7 +1109,6 @@ def _extract_melody_events_v4(sec: dict, feats: dict, beats: list, bpm: float, c
                 clusters[-1].append(n)
 
         for cl in clusters:
-            # Prefer strong melodic lead note over muddy low harmonics when polyphonic
             best = max(cl, key=lambda x: x["amp"] * 1.45 + (x["midi"] - 48) * 0.018)
             qt = snap_to_beat_grid(best["t0"], beats, bpm, max_snap_s=0.068, hard_lock=True) if use_beat_snap else round(best["t0"], 4)
             if qt < t0 - 0.02 or qt > t1 - 0.035:
@@ -748,19 +1133,16 @@ def _extract_melody_events_v4(sec: dict, feats: dict, beats: list, bpm: float, c
                 "sec_id": sec["id"],
                 "has_chord": has_real_chord,
                 "is_fast": False,
+                "is_melody": True,
             })
 
-    # 2) Pure-Rhythm / Drum-Beat Fusion: fill energetic rhythmic spans with zero/sparse pitched melody
-    #    using exact drum/bass punch peaks (`inst_punch_100`) quantized strictly to the musical BPM grid!
     if inst_punch_100 is not None and len(inst_punch_100) >= 50:
         f0 = max(0, int(round(t0 * 100.0)))
         f1 = min(len(inst_punch_100), int(round(t1 * 100.0)))
         seg_p = np.asarray(inst_punch_100[f0:f1], dtype=np.float32)
         if len(seg_p) >= 20 and float(np.max(seg_p)) > 0.05:
-            beat_s = 60.0 / max(50.0, float(bpm or 120.0))
             span_dur = max(0.5, t1 - t0)
             mel_rate = len(events) / span_dur
-            # Find gaps >= 1.15 * beat_s (or entire section if pure percussion/rhythm with < 1.2 notes/s)
             fill_windows = []
             if mel_rate < 1.25:
                 fill_windows = [(t0, t1)]
@@ -776,14 +1158,7 @@ def _extract_melody_events_v4(sec: dict, feats: dict, beats: list, bpm: float, c
             dist_frames = max(8, int(round(min_gap_s * 100.0)))
             peaks_idx, _ = find_peaks(seg_p, height=max(0.14, p_med + prom * 0.5), prominence=prom, distance=dist_frames)
 
-            # Also pull rhythmic beat grid ticks if drum peaks are subtle
-            cand_rhythm = []
-            for pk in peaks_idx:
-                rt = (f0 + int(pk)) / 100.0
-                val = float(seg_p[pk])
-                cand_rhythm.append((rt, val))
-
-            # Fallback to strong beat ticks if section is energetic steady groove with smooth synths
+            cand_rhythm = [((f0 + int(pk)) / 100.0, float(seg_p[pk])) for pk in peaks_idx]
             if not cand_rhythm and mel_rate < 0.6 and beats:
                 sec_beats = [b for b in beats if t0 + 0.05 <= b <= t1 - 0.08]
                 for bi, bt in enumerate(sec_beats):
@@ -791,7 +1166,6 @@ def _extract_melody_events_v4(sec: dict, feats: dict, beats: list, bpm: float, c
                     if diff_style in ("pro", "extreme") and bi + 1 < len(sec_beats):
                         cand_rhythm.append(((bt + sec_beats[bi + 1]) * 0.5, 0.48))
 
-            # Assign musical rhythm contour (kick=low 54, snare=mid 62, hi/accent=high 70)
             r_notes = []
             r_step = 0
             for rt, val in sorted(cand_rhythm, key=lambda x: x[0]):
@@ -802,7 +1176,6 @@ def _extract_melody_events_v4(sec: dict, feats: dict, beats: list, bpm: float, c
                     continue
                 if any(abs(qt - e["t"]) < min_gap_s for e in events) or any(abs(qt - e["t"]) < min_gap_s for e in r_notes):
                     continue
-                # Rhythmic phrase pitch contour: strong downbeat/punch -> anchor pitch, offbeats step melodically
                 r_midi = [55, 60, 64, 67, 62, 69, 64, 58][r_step % 8]
                 if val >= p_p88 * 1.05:
                     r_midi = 69 if (r_step % 2 == 1) else 55
@@ -823,6 +1196,7 @@ def _extract_melody_events_v4(sec: dict, feats: dict, beats: list, bpm: float, c
                     "sec_id": sec["id"],
                     "has_chord": bool(diff_style in ("pro", "extreme") and val >= p_p88 * 1.12 and (r_step % 4 == 1)),
                     "is_fast": False,
+                    "is_melody": True,
                 })
             if r_notes:
                 events.extend(r_notes)
@@ -1002,6 +1376,38 @@ def _plan_phrase_choreography(
             r_span = max(r_midis) - min(r_midis)
             r_dms = [r_midis[k] - r_midis[k - 1] for k in range(1, rl)]
             r_flips = sum(1 for k in range(1, len(r_dms)) if r_dms[k] * r_dms[k - 1] < 0)
+            is_mel_run = any(x.get("is_melody") for x in r_notes)
+
+            # v8.6 Instrumental / Pure-Melody Contour Fidelity:
+            # Honor real ascending/descending scales (e.g. Vivaldi runs & Carmen chromatic Habanera)
+            # and crisp two-hand trills on rapid repeated bow-stroke ostinatos instead of pitch-blind weaves!
+            if is_mel_run and pat_style not in ("trills", "jacks"):
+                r_asc = sum(1 for d in r_dms if d >= 1)
+                r_desc = sum(1 for d in r_dms if d <= -1)
+                mono_thr = max(2, int(round((rl - 1) * 0.62)))
+                if (r_asc >= mono_thr and r_net >= 2) or (r_desc >= mono_thr and r_net <= -2):
+                    go_up = (r_net >= 0)
+                    seq = [0, 1, 2, 3, 2, 1] if (go_up and rl >= 5) else ([3, 2, 1, 0, 1, 2] if rl >= 5 else ([0, 1, 2, 3] if go_up else [3, 2, 1, 0]))
+                    tag = "stair_up" if go_up else "stair_down"
+                    for k, ni in enumerate(r_idxs):
+                        plan[ni] = (seq[k % len(seq)], tag)
+                    last_arch = tag
+                    continue
+                elif (not is_normal) and r_span <= 2 and r_dt <= 0.155:
+                    # Rapid repeated-note violin/synth ostinato -> clean alternating two-hand trill!
+                    pairs = ((0, 2), (1, 3), (0, 3), (1, 2))
+                    la, lb = pairs[(p_idx + r_idx) % len(pairs)]
+                    for k, ni in enumerate(r_idxs):
+                        if k < 6:
+                            plan[ni] = (la if (k % 2 == 0) else lb, "trill")
+                        else:
+                            exit_seq = [3, 2, 1, 0] if lb in (0, 1) else [0, 1, 2, 3]
+                            plan[ni] = (exit_seq[(k - 6) % 4], "wave")
+                    last_arch = "trill"
+                    continue
+                else:
+                    # Let Phase 2 pitch-contour stepper follow exact melodic rises & falls!
+                    continue
 
             # Normal difficulty: gentle learnable staircases & smooth waves only on clean 4-8 note runs
             if is_normal:
@@ -1338,10 +1744,10 @@ def _assign_lanes_pro4k(
                 same_streak = 0
                 ptag = "anchor"
             elif fast_here and dt < 0.165:
-                if dm >= 2:
+                if dm >= (1 if n.get("is_melody") else 2):
                     l = min(3, prev_l + 1) if prev_l < 3 else 2
                     stair_dir = 1
-                elif dm <= -2:
+                elif dm <= (-1 if n.get("is_melody") else -2):
                     l = max(0, prev_l - 1) if prev_l > 0 else 1
                     stair_dir = -1
                 else:
@@ -1351,7 +1757,7 @@ def _assign_lanes_pro4k(
                         l = 1 if (m >= q25 and idx_n % 2 == 0) else 0
                 same_streak = 0
                 ptag = "crossover"
-            elif dm >= 2:
+            elif dm >= (1 if n.get("is_melody") else 2):
                 step = 2 if (dm >= 5 and not is_easy) else 1
                 l = min(3, prev_l + step)
                 if l == prev_l:
@@ -1360,7 +1766,7 @@ def _assign_lanes_pro4k(
                     l = anchor_l
                 stair_dir = 1
                 same_streak = 0
-            elif dm <= -2:
+            elif dm <= (-1 if n.get("is_melody") else -2):
                 step = 2 if (dm <= -5 and not is_easy) else 1
                 l = max(0, prev_l - step)
                 if l == prev_l:
@@ -1781,24 +2187,40 @@ def _polish_human_ergonomics(clean: list, diff: str, bpm: float = 120.0) -> list
             last_any_t = n["t"]
             dedup.append(n)
 
-        # 2) Break accidental single-note rapid jacks while keeping chords intact
+        # 2) Break accidental single-note rapid jacks (including right after a chord!) while keeping chords intact
         t_counts = {}
         for n in dedup:
             t_counts[n["t"]] = t_counts.get(n["t"], 0) + 1
 
-        prev_n = None
-        for n in dedup:
-            if (
-                prev_n is not None
-                and t_counts.get(n["t"], 1) == 1
-                and t_counts.get(prev_n["t"], 1) == 1
-                and n["d"] == prev_n["d"]
-                and (n["t"] - prev_n["t"]) < min_jack_ms
-            ):
-                base_l = n["d"] - side_off
-                alt_l = (base_l + 2) % 4
-                n["d"] = side_off + alt_l
-            prev_n = n
+        jack_guard_ms = 152.0 if diff in ("easy", "normal", "hard") else (142.0 if diff == "erect" else 132.0)
+        last_lane_t = {}
+        for idx_j, n in enumerate(dedup):
+            t_j = n["t"]
+            d_j = n["d"]
+            if t_counts.get(t_j, 1) == 1:
+                prev_same_t = last_lane_t.get(d_j, -9999.0)
+                if (t_j - prev_same_t) < jack_guard_ms:
+                    # Pick a clean opposite-hand lane that ALSO won't jack into the next note!
+                    nxt_busy = set()
+                    for k_nxt in range(idx_j + 1, min(len(dedup), idx_j + 5)):
+                        if (dedup[k_nxt]["t"] - t_j) < jack_guard_ms:
+                            nxt_busy.add(dedup[k_nxt]["d"])
+                        else:
+                            break
+                    base_l = d_j - side_off
+                    pref_order = [(base_l + 2) % 4, (base_l + 3) % 4, (base_l + 1) % 4]
+                    chosen = None
+                    for cand_l in pref_order:
+                        cand_d = side_off + cand_l
+                        if (t_j - last_lane_t.get(cand_d, -9999.0)) >= jack_guard_ms and cand_d not in nxt_busy:
+                            chosen = cand_d
+                            break
+                    if chosen is None:
+                        # Pick whichever alternative lane has the largest clearance from previous hit
+                        chosen = side_off + max(pref_order, key=lambda cl: t_j - last_lane_t.get(side_off + cl, -9999.0))
+                    n["d"] = chosen
+                    d_j = chosen
+            last_lane_t[d_j] = t_j
 
         # 3) Anti-Robotic 2-Lane Trill Breaker: if >=5 consecutive single notes bounce ONLY between 2 lanes (A-B-A-B-A)
         #    at moderate pace (dt >= 98ms), bend the 5th+ note smoothly into the unused 2 lanes (musical 4-lane flow!)
@@ -1889,9 +2311,39 @@ def _apply_call_response_symmetry(call_notes, resp_notes, sym_mode="echo"):
 
 
 def _thin_for_difficulty(raw_ns: list, sec: dict, diff: str):
-    """Official-FNF-style Easy & Normal thinning (absorbs dense bursts into clean holds, zero overcharting!)."""
+    """
+    Official-FNF-style Easy & Normal thinning:
+    - For vocal tracks: absorbs dense bursts cleanly into smooth vocal holds (zero overcharting).
+    - For pure-melody / instrumental tracks (v8.6): NEVER inflates dropped fast staccato notes into
+      fake giant holds! Keeps the strongest musical attacks & phrase anchors with their true acoustic duration.
+    """
     if not raw_ns:
         return []
+    is_mel = bool(raw_ns[0].get("is_melody"))
+    if is_mel:
+        min_gap = 0.165 if diff == "normal" else 0.255
+        kept = []
+        for idx_n, n in enumerate(raw_ns):
+            if not kept:
+                kept.append(dict(n))
+                continue
+            gap = n["t"] - kept[-1]["t"]
+            if gap >= min_gap:
+                kept.append(dict(n))
+            else:
+                # If a much stronger downbeat/melodic attack arrives right after a weaker pickup note
+                # (and won't crowd the note before kept[-1]), prefer the stronger musical accent!
+                prev_ok = (len(kept) < 2) or ((n["t"] - kept[-2]["t"]) >= min_gap)
+                cur_str = float(n.get("strength", n.get("amp", 0.5)))
+                lst_str = float(kept[-1].get("strength", kept[-1].get("amp", 0.5)))
+                if prev_ok and cur_str > lst_str * 1.45 and kept[-1]["dur"] < 0.24:
+                    kept[-1] = dict(n)
+        t1 = float(sec["t1"])
+        for i in range(len(kept)):
+            nxt = kept[i + 1]["t"] if i + 1 < len(kept) else t1
+            kept[i]["dur"] = min(kept[i]["dur"], max(0.08, nxt - kept[i]["t"] - 0.055))
+        return kept
+
     min_gap = 0.160 if diff == "normal" else 0.235
     kept = []
     for n in raw_ns:

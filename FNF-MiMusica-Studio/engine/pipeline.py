@@ -11,6 +11,7 @@ from .analyzer import (
     build_waveform_peaks,
     detect_auto_trim,
     extract_neural_features_cached,
+    ensure_inst_melody_features,
 )
 from .diarizer import analyze_structure_v35
 from .charter import generate_chart
@@ -171,6 +172,14 @@ def process_new_song(
     if ai_dir.get("overrideDuetMirror") is not None:
         cfg["duetMirror"] = bool(ai_dir["overrideDuetMirror"])
     sections = apply_section_directives(base_sections, dur_s, ai_dir)
+
+    if (
+        eff_source == "melody"
+        or cfg.get("chartSource") in ("melody", "hybrid")
+        or any(s.get("type") == "melody" for s in sections)
+    ) and "inst_sf_full_100" not in feats:
+        sig_v3 = f"v3_{round(t_start, 3)}_{round(t_end, 3)}_{len(inst_tr)}"
+        feats = ensure_inst_melody_features(proj_dir, voc_tr, inst_tr, sig_v3, feats, force=True, progress_cb=progress_cb)
 
     peaks = build_waveform_peaks(voc_tr, inst_tr, n_bins=1200)
     chart_json, stats, lyrics, fast_bursts = generate_chart(feats, sections, bpm, cfg, eff_source=eff_source)
@@ -408,6 +417,14 @@ def rebuild_project(song_id: str, payload: dict, chart_only: bool = False, progr
             sections = normalize_sections(raw_secs, dur_s)
         cs = cfg.get("chartSource", "auto")
         eff_source = proj.get("effectiveSource", "vocals") if cs == "auto" else cs
+
+    if (
+        eff_source == "melody"
+        or cfg.get("chartSource") in ("melody", "hybrid")
+        or any(s.get("type") == "melody" for s in sections)
+    ) and "inst_sf_full_100" not in feats:
+        sig_v3 = f"v3_{round(new_t0, 3)}_{round(new_t1, 3)}_{len(inst_tr)}"
+        feats = ensure_inst_melody_features(proj_dir, voc_tr, inst_tr, sig_v3, feats, force=True, progress_cb=progress_cb)
 
     peaks = build_waveform_peaks(voc_tr, inst_tr, n_bins=1200) if (trim_changed or not proj.get("peaks")) else proj["peaks"]
     chart_json, stats, lyrics, fast_bursts = generate_chart(feats, sections, bpm, cfg, eff_source=eff_source)

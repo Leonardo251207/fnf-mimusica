@@ -1760,44 +1760,138 @@ def analyze_structure_v35(
         return [{"t0": round(t0, 2), "t1": round(eff_t1, 2), "type": "disco", "intensity": 3}] + out_tail
 
     # =========================================================================
-    # 2. ELECTRONIC / SPARSE-VOCAL MELODY MODE (Notes follow Lead Melodies + Disco on pure breaks!)
+    # 2. PURE INSTRUMENTAL / MELODY MODE (v8.6 Silence-Aware + Phrase-Valley Turns!)
     # =========================================================================
     if eff_source == "melody":
-        bar_s = 4.0 * 60.0 / max(60.0, bpm)
-        db = [d for d in downbeats if 0.2 <= d <= dur_s - 0.5]
-        if len(db) < 4:
-            db = list(np.arange(0.0, dur_s, bar_s))
-        step_bars = 4 if bar_s <= 2.4 else 2
-        cuts = [0.0] + [round(float(db[i]), 2) for i in range(0, len(db), step_bars) if db[i] > 1.5]
-        if dur_s - cuts[-1] > 1.0:
-            cuts.append(round(dur_s, 2))
+        # Prefer v8.6 normalized 100 Hz RMS curve (accurately handles quiet classical & rests!)
+        rms_100 = feats.get("inst_rms_100")
+        mel_dt = float(feats.get("inst_mel_dt", 0.01))
+        if rms_100 is not None and len(rms_100) >= 20:
+            grid_rms = np.zeros(n_grid, dtype=np.float32)
+            for k in range(n_grid):
+                fa = max(0, int((k * step_s) / mel_dt))
+                fb = min(len(rms_100), max(fa + 1, int(((k + 1) * step_s) / mel_dt)))
+                grid_rms[k] = float(np.mean(rms_100[fa:fb])) if fb > fa else 0.0
         else:
-            cuts[-1] = round(dur_s, 2)
+            grid_rms = i_rms.copy()
+
+        g_p90 = float(np.percentile(grid_rms, 90)) if np.any(grid_rms > 0) else 0.1
+        # Detect genuine orchestral/musical silences (< 7.5% of p90 for >= 0.70s)
+        is_sound = grid_rms >= (g_p90 * 0.075)
+        is_sound = binary_closing(is_sound, structure=np.ones(2))  # keep >= 0.75s rests, ignore tiny 0.25s breaths
+        is_sound = binary_opening(is_sound, structure=np.ones(2))
+
+        raw_m_spans = []
+        cur_st = bool(is_sound[0])
+        cur_k = 0
+        for k in range(1, n_grid):
+            if bool(is_sound[k]) != cur_st:
+                raw_m_spans.append((cur_k, k, cur_st))
+                cur_k, cur_st = k, bool(is_sound[k])
+        raw_m_spans.append((cur_k, n_grid, cur_st))
+
+        # Only keep genuine silence spans >= 0.75s (merge shorter dips back into sound; never clip opening pickup!)
+        m_spans = []
+        for idx_sp, (ka, kb, st) in enumerate(raw_m_spans):
+            sp_len = (kb - ka) * step_s
+            if (not st) and idx_sp == 0 and sp_len < 1.0:
+                # Never cut off opening pickup notes at t=0.35..0.60s!
+                st = True
+            if (not st) and sp_len < 0.75 and m_spans and m_spans[-1][2]:
+                m_spans[-1] = (m_spans[-1][0], kb, True)
+            elif m_spans and m_spans[-1][2] == st:
+                m_spans[-1] = (m_spans[-1][0], kb, st)
+            else:
+                m_spans.append((ka, kb, st))
+
+        bar_s = 4.0 * 60.0 / max(60.0, bpm)
+        steady = float(elec_prof.get("tempoSteadiness", feats.get("inst_tempo_steadiness", 0.0)))
+        db = [float(d) for d in downbeats if 0.2 <= d <= dur_s - 0.5]
+        target_turn_s = float(np.clip(bar_s * (4.0 if bar_s <= 2.4 else 2.0), 4.8, 9.2))
+        min_turn_s = max(2.8, target_turn_s * 0.55)
 
         mel_blocks = []
         turn_i = 0
-        for a, b in zip(cuts[:-1], cuts[1:]):
-            if b - a < 0.4:
+        for idx_sp, (ka, kb, st) in enumerate(m_spans):
+            sp_t0 = round(ka * step_s, 2)
+            sp_t1 = round(dur_s if kb >= n_grid else kb * step_s, 2)
+            # Pad active musical entry slightly earlier (-0.18s) after a silence so soft pickups aren't clipped!
+            if st and idx_sp > 0 and mel_blocks and mel_blocks[-1]["type"] == "silence":
+                pad_t0 = round(max(mel_blocks[-1]["t0"] + 0.25, sp_t0 - 0.18), 2)
+                if pad_t0 < sp_t0:
+                    mel_blocks[-1]["t1"] = pad_t0
+                    sp_t0 = pad_t0
+            if sp_t1 - sp_t0 < 0.35:
                 continue
-            ka = max(0, min(n_grid - 1, int(a / step_s)))
-            kb = max(ka + 1, min(n_grid, int(b / step_s)))
-            e_rel = float(np.mean(i_rms[ka:kb])) / (i_p85 + 1e-5)
-            b_rel = float(np.mean(i_bass_rms[ka:kb])) / (b_p85 + 1e-5)
-            m_dens = float(np.sum(mel_inst_count[ka:kb])) / max(0.5, b - a)
+            if not st:
+                mel_blocks.append({"t0": sp_t0, "t1": sp_t1, "type": "silence", "intensity": 0})
+                continue
 
-            # Silent intro/outro fade-out only when instrumental energy is genuinely near zero!
-            if e_rel < 0.18 and b_rel < 0.22 and m_dens < 0.35:
-                mel_blocks.append({"t0": a, "t1": b, "type": "silence", "intensity": 0})
-            else:
-                # v8.5 Pure Rhythm / Instrumental Mode: NEVER drop energetic rhythm/drum/bass sections into 0-arrow disco!
-                # Every active musical or percussive bar becomes a playable Rival <-> BF <-> Duet battle phrase!
-                inten = 3 if (e_rel >= 0.80 or b_rel >= 0.80) else (2 if e_rel >= 0.48 else 1)
+            # Split active musical span cleanly into Rival <-> BF <-> Duet phrases!
+            cuts = [sp_t0]
+            cur_t = sp_t0
+            while sp_t1 - cur_t > target_turn_s * 1.42:
+                ideal = cur_t + target_turn_s
+                lo_t = cur_t + min_turn_s
+                hi_t = min(sp_t1 - min_turn_s, ideal + 2.0)
+                if hi_t <= lo_t:
+                    break
+                if steady >= 0.68 and db:
+                    # Electronic / steady-beat track: snap to clean downbeat with lowest local RMS
+                    db_c = [d for d in db if lo_t <= d <= hi_t]
+                    if db_c:
+                        nxt_t = min(
+                            db_c,
+                            key=lambda d: abs(d - ideal) * 0.22 + float(grid_rms[min(n_grid - 1, int(d / step_s))]) / (g_p90 + 1e-5),
+                        )
+                    else:
+                        kl = max(0, int(lo_t / step_s))
+                        kh = min(n_grid, int(hi_t / step_s))
+                        nxt_t = (kl + int(np.argmin(grid_rms[kl:kh]))) * step_s if kh > kl else ideal
+                else:
+                    # Live classical / rubato track: snap to deepest natural phrase valley (never mid-run!)
+                    kl = max(0, int(lo_t / step_s))
+                    kh = min(n_grid, int(hi_t / step_s))
+                    if kh > kl:
+                        rel_rms = grid_rms[kl:kh] / (g_p90 + 1e-5)
+                        ts_cand = np.arange(kl, kh) * step_s
+                        scores = rel_rms + np.abs(ts_cand - ideal) * 0.08
+                        nxt_t = float(ts_cand[int(np.argmin(scores))])
+                    else:
+                        nxt_t = ideal
+                cuts.append(round(float(nxt_t), 2))
+                cur_t = nxt_t
+            cuts.append(sp_t1)
+
+            for a, b in zip(cuts[:-1], cuts[1:]):
+                if b - a < 0.35:
+                    continue
+                ca = max(0, min(n_grid - 1, int(a / step_s)))
+                cb = max(ca + 1, min(n_grid, int(b / step_s)))
+                e_rel = float(np.mean(grid_rms[ca:cb])) / (g_p90 + 1e-5)
+                b_rel = float(np.mean(i_bass_rms[ca:cb])) / (b_p85 + 1e-5)
+                inten = 3 if (e_rel >= 0.78 or b_rel >= 0.80) else (2 if e_rel >= 0.44 else 1)
                 if inten == 3 and (turn_i % 4 == 3) and voice_mode != "solo":
                     tp = "duet"
                 else:
                     tp = "opp" if (turn_i % 2 == 0) else "bf"
                 turn_i += 1
                 mel_blocks.append({"t0": a, "t1": b, "type": tp, "intensity": inten})
+
+        # Ensure Boyfriend + Duet playable share >= 52% of active music (never make the player sit idle!)
+        play_s = sum(s["t1"] - s["t0"] for s in mel_blocks if s["type"] in ("bf", "duet"))
+        act_s = sum(s["t1"] - s["t0"] for s in mel_blocks if s["type"] in ("opp", "bf", "duet"))
+        if act_s > 0 and (play_s / act_s) < 0.52:
+            opp_cands = [s for s in mel_blocks if s["type"] == "opp"]
+            # Upgrade strongest late-song opp turns to duet/bf until playable >= 52%
+            opp_cands.sort(key=lambda s: (-int(s.get("intensity", 1)), -(s["t1"] - s["t0"])))
+            for s in opp_cands:
+                if (play_s / act_s) >= 0.52:
+                    break
+                if s["t0"] < 2.0 and len(opp_cands) > 1:
+                    continue  # Keep Rival opening intro when possible
+                s["type"] = "duet" if (int(s.get("intensity", 1)) >= 2 and voice_mode != "solo") else "bf"
+                play_s += (s["t1"] - s["t0"])
 
         clean_m = []
         for s in mel_blocks:
