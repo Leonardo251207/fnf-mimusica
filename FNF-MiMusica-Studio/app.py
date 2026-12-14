@@ -347,6 +347,7 @@ def start_zip_export_job(kind: str, params: dict) -> str:
                     song_id=sid,
                     include_videos=bool(params.get("include_videos", True)),
                     lite_video=bool(params.get("lite_video", True)),
+                    lite_audio=bool(params.get("lite_audio", True)),
                     fnf_version=str(params.get("fnf_version") or "0.8.0"),
                     progress_cb=on_p,
                 )
@@ -359,6 +360,7 @@ def start_zip_export_job(kind: str, params: dict) -> str:
                     "size": fsize,
                     "sizeMB": stats.get("sizeMB", round(fsize / (1024 * 1024), 2)),
                     "songs": stats.get("songs", 0),
+                    "driveFile": stats.get("driveFile"),
                     "createdAt": time.time(),
                 }
             dl_url = f"/api/export-zip/file/{tok}/{quote(dl_name)}"
@@ -372,6 +374,7 @@ def start_zip_export_job(kind: str, params: dict) -> str:
                 sizeBytes=fsize,
                 sizeMB=stats.get("sizeMB", 0.0),
                 songs=stats.get("songs", 0),
+                driveFile=stats.get("driveFile"),
             )
         except Exception as exc:
             traceback.print_exc()
@@ -483,6 +486,7 @@ class StudioHandler(BaseHTTPRequestHandler):
                 return
 
             if path.startswith("/api/export-zip/file/"):
+                import socket as _sock
                 parts = path[len("/api/export-zip/file/"):].split("/", 1)
                 tok = parts[0].strip() if parts else ""
                 with EXPORTS_LOCK:
@@ -493,20 +497,54 @@ class StudioHandler(BaseHTTPRequestHandler):
                 zip_path = info["path"]
                 dl_name = info["filename"]
                 file_size = os.path.getsize(zip_path)
-                self.send_response(HTTPStatus.OK)
+                try:
+                    self.connection.setsockopt(_sock.IPPROTO_TCP, _sock.TCP_NODELAY, 1)
+                except Exception:
+                    pass
+
+                # Full HTTP Range (206 Partial Content) support for fast resumable Android Chrome downloads
+                range_hdr = self.headers.get("Range")
+                start_byte = 0
+                end_byte = file_size - 1
+                status_code = HTTPStatus.OK
+                if range_hdr and range_hdr.startswith("bytes="):
+                    try:
+                        spec = range_hdr[6:].split(",")[0].strip()
+                        p0, p1 = spec.split("-", 1)
+                        if p0:
+                            start_byte = int(p0)
+                            end_byte = int(p1) if p1 else (file_size - 1)
+                        elif p1:
+                            tail = int(p1)
+                            start_byte = max(0, file_size - tail)
+                            end_byte = file_size - 1
+                        if 0 <= start_byte <= end_byte < file_size:
+                            status_code = HTTPStatus.PARTIAL_CONTENT
+                        else:
+                            start_byte, end_byte = 0, file_size - 1
+                    except Exception:
+                        start_byte, end_byte = 0, file_size - 1
+
+                send_len = (end_byte - start_byte) + 1
+                self.send_response(status_code)
                 self.send_header("Content-Type", "application/zip")
                 self.send_header("Content-Disposition", f'attachment; filename="{dl_name}"')
-                self.send_header("Content-Length", str(file_size))
-                self.send_header("Accept-Ranges", "none")
+                self.send_header("Accept-Ranges", "bytes")
+                if status_code == HTTPStatus.PARTIAL_CONTENT:
+                    self.send_header("Content-Range", f"bytes {start_byte}-{end_byte}/{file_size}")
+                self.send_header("Content-Length", str(send_len))
                 self.send_header("Cache-Control", "no-store")
                 self.end_headers()
                 try:
                     with open(zip_path, "rb") as f:
-                        while True:
-                            chunk = f.read(65536)
+                        f.seek(start_byte)
+                        rem = send_len
+                        while rem > 0:
+                            chunk = f.read(min(524288, rem))
                             if not chunk:
                                 break
                             self.wfile.write(chunk)
+                            rem -= len(chunk)
                 except (BrokenPipeError, ConnectionResetError):
                     pass
                 return

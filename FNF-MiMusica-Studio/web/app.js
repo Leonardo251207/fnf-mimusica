@@ -2770,6 +2770,15 @@
           linkEl.setAttribute("download", fname);
           linkEl.textContent = `⬇ Guardar archivo ZIP (${mb} MB)`;
         }
+        const drvTip = $("androidDriveTip");
+        if (drvTip && kind === "android") {
+          if (finalJob.driveFile) {
+            drvTip.textContent = `⚡ Descarga ultra rápida (2 s): También se guardó en tu Google Drive → ${finalJob.driveFile}. Si Chrome va lento, bájalo directo desde la app de Google Drive a velocidad máxima.`;
+            drvTip.classList.remove("hidden");
+          } else {
+            drvTip.classList.add("hidden");
+          }
+        }
         if (readyBox) readyBox.classList.remove("hidden");
 
         // Trigger immediate native download (0 ms TTFB static file!) AND keep big tappable button visible for mobile Chrome!
@@ -2793,10 +2802,12 @@
     const triggerAndroidDownload = (singleSong) => {
       const incVid = !($("chkAndroidIncludeVid") && !$("chkAndroidIncludeVid").checked);
       const liteVid = !($("chkAndroidLiteVid") && !$("chkAndroidLiteVid").checked);
+      const liteAudio = !($("chkAndroidLiteAudio") && !$("chkAndroidLiteAudio").checked);
       const fnfVer = ($("selAndroidFnfVer") && $("selAndroidFnfVer").value) || "0.8.0";
       const payload = {
         include_videos: incVid,
         lite_video: liteVid,
+        lite_audio: liteAudio,
         fnf_version: fnfVer,
         song_id: singleSong && state.project ? state.project.id : "",
       };

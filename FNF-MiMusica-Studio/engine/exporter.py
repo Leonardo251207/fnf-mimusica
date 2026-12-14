@@ -1536,7 +1536,7 @@ def export_mod_package(
                     "player": "bf",
                     "girlfriend": "gf",
                     "opponent": "dad",
-                    "instrumental": "erect",
+                    "instrumental": "",
                     "altInstrumentals": [],
                     "opponentVocals": ["dad"],
                     "playerVocals": ["bf"],

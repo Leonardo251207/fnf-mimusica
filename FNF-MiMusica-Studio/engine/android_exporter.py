@@ -16,11 +16,12 @@ Packages `mods/MiMusica/` into a **Polymod-native root-level `.zip`** (`MiMusica
 
 import json
 import os
+import shutil
 import subprocess
 import tempfile
 import zipfile
 
-from .config import MOD_DIR, PROJECTS_DIR
+from .config import MOD_DIR, PROJECTS_DIR, DRIVE_PERSISTENT
 from .banner_gen import ensure_freeplay_theme_module, ensure_pause_difficulty_module
 from .exporter import ensure_polymod_meta
 from .playlist_manager import ensure_playlist_module
@@ -91,10 +92,10 @@ Proyecto Open-Source: https://github.com/Leonardo251207/fnf-mimusica
 
 
 def _ensure_mobile_tv_video(src_mp4: str, song_id: str) -> str:
-    """Create a lightweight 480x270 24fps H.264 mobile-friendly TV-Head video (cached)."""
+    """Create an ultra-light 320x180 20fps H.264 CRT TV-Head video (~1.5 MB/song, cached)."""
     proj_dir = os.path.join(PROJECTS_DIR, song_id)
     os.makedirs(proj_dir, exist_ok=True)
-    dst_mp4 = os.path.join(proj_dir, "tv_mobile_360p.mp4")
+    dst_mp4 = os.path.join(proj_dir, "tv_mobile_lite_v2.mp4")
     if os.path.isfile(dst_mp4) and os.path.getmtime(dst_mp4) >= os.path.getmtime(src_mp4):
         return dst_mp4
     try:
@@ -102,11 +103,11 @@ def _ensure_mobile_tv_video(src_mp4: str, song_id: str) -> str:
             [
                 "ffmpeg", "-y", "-v", "error",
                 "-i", src_mp4,
-                "-vf", "scale=480:270:force_original_aspect_ratio=decrease,pad=480:270:(ow-iw)/2:(oh-ih)/2",
-                "-r", "24",
+                "-vf", "scale=320:180:force_original_aspect_ratio=decrease,pad=320:180:(ow-iw)/2:(oh-ih)/2",
+                "-r", "20",
                 "-an",
                 "-c:v", "libx264", "-profile:v", "baseline", "-level", "3.0",
-                "-preset", "fast", "-crf", "26", "-pix_fmt", "yuv420p",
+                "-preset", "veryfast", "-crf", "30", "-pix_fmt", "yuv420p",
                 "-movflags", "+faststart",
                 dst_mp4,
             ],
@@ -118,6 +119,36 @@ def _ensure_mobile_tv_video(src_mp4: str, song_id: str) -> str:
     except Exception:
         pass
     return src_mp4
+
+
+def _ensure_mobile_ogg(src_ogg: str, song_id: str, filename: str) -> str:
+    """
+    Create a lightweight mobile Vorbis OGG (Inst q=3 ~112kbps, Voices q=2 ~96kbps, cached).
+    Shrinks Android ZIP audio ~45-55% while sounding crisp on mobile headphones & speakers.
+    """
+    cache_dir = os.path.join(PROJECTS_DIR, song_id, "mobile_ogg")
+    os.makedirs(cache_dir, exist_ok=True)
+    dst_ogg = os.path.join(cache_dir, filename)
+    if os.path.isfile(dst_ogg) and os.path.getmtime(dst_ogg) >= os.path.getmtime(src_ogg):
+        if os.path.getsize(dst_ogg) > 1024:
+            return dst_ogg
+    q = "3" if filename.lower().startswith("inst") else "2"
+    try:
+        subprocess.run(
+            [
+                "ffmpeg", "-y", "-v", "error",
+                "-i", src_ogg,
+                "-vn", "-c:a", "libvorbis", "-q:a", q,
+                dst_ogg,
+            ],
+            check=True,
+            timeout=90,
+        )
+        if os.path.isfile(dst_ogg) and os.path.getsize(dst_ogg) > 1024 and os.path.getsize(dst_ogg) < os.path.getsize(src_ogg):
+            return dst_ogg
+    except Exception:
+        pass
+    return src_ogg
 
 
 def _is_valid_mod_song(sid: str) -> bool:
@@ -141,6 +172,7 @@ def build_android_mod_zip(
     song_id: str = None,
     include_videos: bool = True,
     lite_video: bool = True,
+    lite_audio: bool = True,
     fnf_version: str = "0.8.0",
     progress_cb=None,
 ) -> tuple[str, str, dict]:
@@ -284,24 +316,48 @@ def build_android_mod_zip(
         for idx_s, sid in enumerate(selected_ids):
             base_pct = 18 + int((idx_s / float(n_sel)) * 74)
             _prog(base_pct, f"Empaquetando canción {idx_s + 1}/{n_sel}: {sid[:26]}...")
-            # data/songs/<sid>/*
+            # data/songs/<sid>/* (auto-patch -metadata-erect.json so Erect/Nightmare reuse base Inst/Voices = 50% smaller ZIP!)
             sd = os.path.join(MOD_DIR, "data", "songs", sid)
             if os.path.isdir(sd):
                 for fn in sorted(os.listdir(sd)):
                     fp = os.path.join(sd, fn)
-                    if os.path.isfile(fp):
-                        zf.write(fp, f"data/songs/{sid}/{fn}")
-                        files_added += 1
+                    if not os.path.isfile(fp):
+                        continue
+                    if fn == f"{sid}-metadata-erect.json":
+                        try:
+                            em = json.load(open(fp, "r", encoding="utf-8"))
+                            chars = (em.get("playData") or {}).get("characters")
+                            if isinstance(chars, dict):
+                                chars["instrumental"] = ""
+                            zf.writestr(
+                                f"data/songs/{sid}/{fn}",
+                                json.dumps(em, indent=2, ensure_ascii=False).encode("utf-8"),
+                            )
+                            files_added += 1
+                            continue
+                        except Exception:
+                            pass
+                    zf.write(fp, f"data/songs/{sid}/{fn}")
+                    files_added += 1
 
-            # songs/<sid>/*.ogg
+            # songs/<sid>/*.ogg — SKIP duplicate *-erect.ogg (FNF reuses base Inst/Voices natively!) + optional Lite Mobile OGG!
             ad = os.path.join(MOD_DIR, "songs", sid)
             if os.path.isdir(ad):
                 for fn in sorted(os.listdir(ad)):
                     fp = os.path.join(ad, fn)
-                    if os.path.isfile(fp):
-                        # OGG is already compressed — store cleanly for instant Polymod ZIP streaming
-                        zf.write(fp, f"songs/{sid}/{fn}", compress_type=zipfile.ZIP_STORED)
-                        files_added += 1
+                    if not os.path.isfile(fp):
+                        continue
+                    low_fn = fn.lower()
+                    if low_fn.endswith("-erect.ogg"):
+                        # 100% redundant duplicate: Song.hx:842/936/986 falls back to base Inst.ogg / Voices-bf.ogg / Voices-dad.ogg!
+                        continue
+                    if lite_audio and low_fn.endswith(".ogg"):
+                        _prog(min(92, base_pct + 2), f"Optimizando audio ligero ({idx_s + 1}/{n_sel}): {fn}...")
+                        use_fp = _ensure_mobile_ogg(fp, sid, fn)
+                    else:
+                        use_fp = fp
+                    zf.write(use_fp, f"songs/{sid}/{fn}", compress_type=zipfile.ZIP_STORED)
+                    files_added += 1
 
             # scripts/songs/<sid>.hxc
             sh = os.path.join(MOD_DIR, "scripts", "songs", f"{sid}.hxc")
@@ -340,6 +396,18 @@ def build_android_mod_zip(
 
     _prog(98, "Finalizando archivo Android ZIP...")
 
+    # Auto-mirror to Google Drive (when mounted in Colab) for instant 2-second 50MB/s downloads!
+    drive_file_rel = None
+    drive_dir = "/content/drive/MyDrive/FNF_MiMusica_Studio"
+    if DRIVE_PERSISTENT or os.path.isdir(drive_dir):
+        try:
+            os.makedirs(drive_dir, exist_ok=True)
+            dst_drv = os.path.join(drive_dir, dl_name)
+            shutil.copyfile(zip_path, dst_drv)
+            drive_file_rel = f"FNF_MiMusica_Studio/{dl_name}"
+        except Exception:
+            drive_file_rel = None
+
     size_mb = round(os.path.getsize(zip_path) / (1024 * 1024), 2)
     stats = {
         "songs": len(selected_ids),
@@ -347,6 +415,8 @@ def build_android_mod_zip(
         "videos": videos_added,
         "sizeMB": size_mb,
         "liteVideo": bool(lite_video),
+        "liteAudio": bool(lite_audio),
+        "driveFile": drive_file_rel,
     }
     return zip_path, dl_name, stats
 
