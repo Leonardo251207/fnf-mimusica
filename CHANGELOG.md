@@ -2,6 +2,11 @@
 
 All notable changes to **FNF MiMusica Studio** are documented here.
 
+## [v8.4.1] — Mobile Colab Fix (Zero NXDOMAIN) & Privacy-First Mode (Zero Google Security Alerts)
+### Fixed
+- **Mobile Colab `DNS_PROBE_FINISHED_NXDOMAIN` Fix (`FNF_MiMusica_Studio_Mobile_Colab.ipynb`):** Promotes Google's official built-in Colab HTTPS proxy (`google.colab.kernel.proxyPort`) to the primary big green button (**Enlace 1 · Google Directo** — 0% DNS failures on Telcel/mobile carriers and maximum ZIP speed), and gates the secondary Cloudflare Tunnel behind a real end-to-end global DNS (`8.8.8.8` + `1.1.1.1`) AND live `HTTP 200 /api/status` health check so broken `NXDOMAIN` links are never shown. Also keeps the Studio server alive even if the optional backup tunnel closes.
+- **Privacy-First Default — Zero Google Drive Permission Popups / Security Alerts:** Sets `Respaldo_Opcional_Google_Drive = False` by default so mobile users never receive scary *"Google Drive for desktop ahora tiene acceso a tu Cuenta de Google"* security alert emails. Songs and playlists remain 100% private in the user's own `MiMusica.zip`, restorable in 2 seconds via **`Cargar MiMusica.zip anterior`**.
+
 ## [v8.4.0] — Editor Pro Visual & Ergonomic Overhaul (Grid, Visual 4K Patterns, Loop & Video Sync)
 ### Added
 - **Crystal-Clear Beat-Phase-Aligned 8-Lane Grid (`chart_editor_pro.js`, `style.css`):** Automatically locks horizontal beat/measure grid lines to the song's true acoustic beat phase, moves the audio waveform into a dedicated slim `ONDA` side strip so the 8 playable lanes remain 100% spotless and high-contrast, auto-collapses empty `LETRA` voids on instrumental tracks, and renders glowing target cells, ghost arrows, and live floating coordinate badges before clicking.

@@ -1578,7 +1578,7 @@
       if (state.runtime.isCloud) {
         $("runtimeDeviceLabel").textContent = state.runtime.drivePersistent
           ? `Colab + Drive ☁️ · ${state.runtime.device}`
-          : `Colab Temporal · ${state.runtime.device}`;
+          : `Colab Privado 🔒 · ${state.runtime.device}`;
       } else {
         $("runtimeDeviceLabel").textContent = `${state.runtime.device} · Easy → Nightmare`;
       }
@@ -1589,10 +1589,10 @@
         persistEl.classList.remove("hidden", "ok", "warn");
         if (state.runtime.drivePersistent) {
           persistEl.classList.add("ok");
-          persistEl.textContent = "☁️ Guardado automático activo en tu Google Drive (no perderás tus canciones ni playlists al cerrar Colab).";
+          persistEl.textContent = "☁️ Respaldo opcional en Google Drive activo (tus canciones y playlists se guardan en tu nube).";
         } else {
-          persistEl.classList.add("warn");
-          persistEl.textContent = "⚠ Sesión temporal de Colab: activa Google Drive en Colab o usa el botón de arriba para cargar tu MiMusica.zip anterior.";
+          persistEl.classList.add("ok");
+          persistEl.textContent = "🔒 Modo Privado (sin permisos de Google Drive): descarga tu MiMusica.zip al terminar y úsalo en 'Cargar MiMusica.zip anterior' cuando regreses otro día.";
         }
       } else {
         persistEl.classList.add("hidden");

@@ -1224,7 +1224,7 @@ def main():
     server = ReusableThreadingHTTPServer((bind_host, port), StudioHandler)
     rt = get_runtime_info()
     print(f"====================================================")
-    print(f"  FNF MiMusica Studio v8.2 activo en: {url} (bind {bind_host}:{port})")
+    print(f"  FNF MiMusica Studio v8.4 activo en: {url} (bind {bind_host}:{port})")
     print(f"  Motor IA:          {rt['device']}")
     print(f"  Modo Nube/Móvil:   {'SI (Google Colab / Cloud)' if (args.cloud or rt['isCloud']) else 'PC Local'}")
     print(f"  Carpeta de musica: {MI_MUSICA_DIR}")
