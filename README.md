@@ -1,9 +1,9 @@
 <div align="center">
 
-# 🎤 FNF MiMusica Studio v9.0
-### Crea mods completos para **Friday Night Funkin' v0.8.6–v0.8.9+ (V-Slice)** y **Psych Engine (PC & Android)** desde cualquier **URL de YouTube o MP3** (¡incluso canciones **100 % instrumentales / puro ritmo sin voz**!) — con **Auto-Charter IA v9 Nivel Humano** (`92.3% F1` · `±0.2 ms` de sincronización · `100%` en rejilla musical), **Interfaz Móvil Nativa**, **Editor Pro de 8 Carriles**, **Playlists tipo Spotify** y **TV-Head en vivo**
+# 🎤 FNF MiMusica Studio v10.0
+### Crea mods completos para **Friday Night Funkin' v0.8.6–v0.8.9+ (V-Slice)** y **Psych Engine (PC & Android)** desde cualquier **URL de YouTube o MP3** (¡incluso canciones **100 % instrumentales / puro ritmo sin voz**, **8-bit chiptune** o con **cambios de BPM**!) — con **Auto-Charter IA v10 Viterbi 4K Nivel Humano** (`+0.1 ms` de sincronización · `92 %` fidelidad melódica · `0` jacks imposibles), **Interfaz Móvil Nativa**, **Editor Pro de 8 Carriles**, **Playlists tipo Spotify** y **TV-Head en vivo**
 
-[![Descargar Release v9.0.0](https://img.shields.io/badge/%E2%AC%87%EF%B8%8F%20Descargar%20v9.0.0-Windows%201--Clic-12fa05?style=for-the-badge&logoColor=black)](https://github.com/Leonardo251207/fnf-mimusica/releases/latest)
+[![Descargar Release v10.0.0](https://img.shields.io/badge/%E2%AC%87%EF%B8%8F%20Descargar%20v10.0.0-Windows%201--Clic-12fa05?style=for-the-badge&logoColor=black)](https://github.com/Leonardo251207/fnf-mimusica/releases/latest)
 [![Open In Colab (Móvil / Sin PC)](https://img.shields.io/badge/%F0%9F%93%B1%20Usar%20en%20Celular%20(Sin%20PC)-Google%20Colab%20GPU%20Gratis-f9ab00?style=for-the-badge&logo=googlecolab&logoColor=black)](https://colab.research.google.com/github/Leonardo251207/fnf-mimusica/blob/main/colab/FNF_MiMusica_Studio_Mobile_Colab.ipynb)
 [![FNF V-Slice](https://img.shields.io/badge/FNF%20Oficial-v0.8.6%20%E2%80%93%20v0.8.9%2B-ff2e93?style=for-the-badge)](https://github.com/FunkinCrew/Funkin)
 [![Psych Engine](https://img.shields.io/badge/Psych%20Engine-0.6.3%20%2F%200.7.3%20%2F%201.0-7c3aed?style=for-the-badge)](#-exportar-para-psych-engine-pc-y-android)

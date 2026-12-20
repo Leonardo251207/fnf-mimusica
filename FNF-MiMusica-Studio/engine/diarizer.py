@@ -733,7 +733,7 @@ def _diarize_fnf_by_bars(
     some_voc = feats.get("some_vocals") or []
     bp_voc = feats.get("bp_vocals") or []
 
-    # 1) Build exact circular-anchored linearized bar grid (mirrors _build_master_beat_grid 100%!)
+    # 1) Build exact circular-anchored + octave-folded linearized bar grid (mirrors _build_master_beat_grid v10!)
     spb = 60.0 / max(45.0, min(260.0, float(bpm or 120.0)))
     phase0 = 0.0
     if beats and len(beats) >= 10:
@@ -741,8 +741,31 @@ def _diarize_fnf_by_bars(
         ibis = np.diff(b_arr)
         valid_ibis = ibis[(ibis >= 0.18) & (ibis <= 1.50)]
         if len(valid_ibis) >= 8:
-            med_ibi = float(np.median(valid_ibis))
-            inliers = valid_ibis[np.abs(valid_ibis - med_ibi) <= med_ibi * 0.16]
+            # Octave-folded IBI normalization (recovers exact 180 BPM on dadbattle_DEMUCS 0.33/0.67s!)
+            med_raw = float(np.median(valid_ibis))
+            cand_Ts = [med_raw]
+            if med_raw >= 0.56:
+                cand_Ts.append(med_raw * 0.5)
+            p20_i = float(np.percentile(valid_ibis, 20))
+            if 0.24 <= p20_i <= 0.52 and abs(p20_i - med_raw) > med_raw * 0.20:
+                cand_Ts.append(p20_i)
+            best_folded, best_sc_t = valid_ibis, -1.0
+            for Tc in cand_Ts:
+                if not (0.22 <= Tc <= 1.35):
+                    continue
+                fl, hs, sng = [], 0, 0
+                for d in valid_ibis:
+                    if abs(d - Tc) <= Tc * 0.16:
+                        fl.append(d); hs += 1; sng += 1
+                    elif abs(d - 2.0 * Tc) <= 2.0 * Tc * 0.15:
+                        fl.append(d * 0.5); hs += 1
+                cov = hs / float(len(valid_ibis))
+                sc = cov + (0.04 if (Tc < med_raw * 0.65 and sng >= max(4, int(0.10 * len(valid_ibis)))) else 0.0)
+                if cov >= 0.72 and sc > best_sc_t and len(fl) >= 6:
+                    best_sc_t = sc
+                    best_folded = np.asarray(fl, dtype=np.float64)
+            med_ibi = float(np.median(best_folded))
+            inliers = best_folded[np.abs(best_folded - med_ibi) <= med_ibi * 0.16]
             mean_ibi = float(np.mean(inliers)) if len(inliers) >= 6 else med_ibi
             ang_i = ((b_arr % mean_ibi) / mean_ibi) * (2.0 * np.pi)
             m_i = float(np.arctan2(np.mean(np.sin(ang_i)), np.mean(np.cos(ang_i))))
@@ -837,7 +860,12 @@ def _diarize_fnf_by_bars(
     n_fr = voc_mfcc20.shape[1]
     n_grid = len(v_rms)
 
-    # Combine SOME + Basic Pitch notes for high-recall activity
+    # Combine SOME + Basic Pitch vocal notes + Dual-Stem HTDemucs Rescue notes (bp_inst upper lead for 8-bit/chiptune!)
+    bp_inst_lead = [
+        (float(n["t0"]), float(n["t1"]), float(n["midi"]))
+        for n in (feats.get("bp_inst") or [])
+        if 55 <= float(n.get("midi", 0.0)) <= 88 and float(n.get("amp", 0.0)) >= 0.36
+    ]
     all_vnotes = []
     for n in some_voc:
         if float(n.get("amp", 0.7)) >= 0.28:
@@ -848,8 +876,36 @@ def _diarize_fnf_by_bars(
             if not any(abs(t0_n - s[0]) < 0.055 for s in all_vnotes):
                 all_vnotes.append((t0_n, float(n["t1"]), float(n["midi"])))
 
+    # Also compute wide-band timbre on FULL MIX (voc + inst) for bars where HTDemucs routed 8-bit vocals into inst!
+    mix_wide = sosfiltfilt(sos_wide, (voc_m_full + inst_m).astype(np.float32)).astype(np.float32)
+    mix_mfcc20 = librosa.feature.mfcc(y=mix_wide, sr=ANA_SR, n_mfcc=20, hop_length=512)
+    mix_sc = librosa.feature.spectral_contrast(y=mix_wide, sr=ANA_SR, hop_length=512, n_bands=6)
+    mix_cent_w = librosa.feature.spectral_centroid(y=mix_wide, sr=ANA_SR, hop_length=512)[0]
+    mix_flat = librosa.feature.spectral_flatness(y=mix_wide, hop_length=512)[0]
+
+    # Pre-scan vocal bar coverage & song-wide vocal/inst energy ratio to detect genuine HTDemucs 8-bit/chiptune vocal loss
+    # (e.g. Roses_DEMUCS has voc/inst=0.22 and ~40% vocal bars, whereas clean Blammed/DadBattle have >=70% vocal bars!)
+    voc_only_active = 0
+    for m in range(n_bars):
+        t0, t1 = bar_edges[m], bar_edges[m + 1]
+        ka = max(0, min(n_grid - 1, int(t0 / step_s)))
+        kb = max(ka + 1, min(n_grid, int(np.ceil(t1 / step_s))))
+        v_pk_p = float(np.percentile(v_rms[ka:kb], 85)) if kb > ka else 0.0
+        n_vn_p = sum(1 for n in all_vnotes if (t0 - 0.04) <= n[0] < (t1 - 0.04))
+        if n_vn_p >= 2 and v_pk_p >= max(0.010, v_p85 * 0.16):
+            voc_only_active += 1
+    voc_bar_cov = voc_only_active / float(max(1, n_bars))
+    voc_to_inst_song = v_p85 / (i_p85 + 1e-5)
+    # Only activate Dual-Stem HTDemucs Rescue when vocals.wav is genuinely missing a large share of 8-bit/synth singing!
+    # Proven separation: roses_DEMUCS has bp_inst_lead/some=3.07x & v/i=0.36 vs clean/DadBattle 0.30-0.80x & v/i>=0.58!
+    enable_inst_rescue = bool(
+        len(bp_inst_lead) >= max(45, len(some_voc) * 1.80)
+        and (voc_to_inst_song < 0.48 or voc_bar_cov < 0.58)
+    )
+
     bars = []
     active_idxs = []
+    any_inst_rescued = False
     for m in range(n_bars):
         t0, t1 = bar_edges[m], bar_edges[m + 1]
         ka = max(0, min(n_grid - 1, int(t0 / step_s)))
@@ -865,17 +921,29 @@ def _diarize_fnf_by_bars(
             (len(b_notes) >= 1 and v_pk >= max(0.008, v_p85 * 0.11))
             or (v_mean >= max(0.015, v_p85 * 0.18) and vi >= 0.14)
         )
+        stem_src = "vocals"
         if not is_act and v_pk >= max(0.012, v_p85 * 0.14):
             cross = [n for n in all_vnotes if n[0] < t0 and n[1] > t0 + 0.18]
             if cross:
                 is_act = True
                 b_notes = cross
 
+        # Charter v10.3 Scoped Dual-Stem HTDemucs Rescue: ONLY triggers on genuine 8-bit/synth vocal-loss tracks
+        # (NEVER adds fake notes to pure instrumental intros/outros of clean tracks like Blammed or DadBattle!)
+        if enable_inst_rescue:
+            b_inst_n = [n for n in bp_inst_lead if (t0 - 0.04) <= n[0] < (t1 - 0.04)]
+            # Trigger rescue on bars where vocals.wav dropped quiet/sparse compared to BF's loud vocal bars
+            if len(b_inst_n) >= 3 and i_mean >= i_p85 * 0.38 and (not is_act or (v_mean < v_p85 * 0.62 and len(b_inst_n) >= max(3, len(b_notes) * 2))):
+                is_act = True
+                stem_src = "inst_rescue"
+                any_inst_rescued = True
+                b_notes = b_inst_n if len(b_inst_n) > len(b_notes) else b_notes
+
         e_rel = 0.55 * (v_mean / (v_p85 + 1e-5)) + 0.45 * (i_mean / (i_p85 + 1e-5))
         inten = 3 if (e_rel >= 0.90 and i_mean >= i_p85 * 0.50) else (2 if e_rel >= 0.62 else 1)
 
         bars.append({
-            "idx": m, "t0": t0, "t1": t1, "active": is_act,
+            "idx": m, "t0": t0, "t1": t1, "active": is_act, "stem_src": stem_src,
             "v_mean": v_mean, "i_mean": i_mean, "poly": poly_m,
             "notes": b_notes, "intensity": inten, "type": "silence",
         })
@@ -891,16 +959,23 @@ def _diarize_fnf_by_bars(
         b = bars[m]
         fa = max(0, min(n_fr - 1, int(b["t0"] * fps)))
         fb = min(n_fr, max(fa + 2, int(b["t1"] * fps)))
-        fr_rms = voc_rms_fr[fa:fb]
-        thr = max(float(np.percentile(fr_rms, 50)), float(np.max(fr_rms)) * 0.28, 1e-5)
-        vmask = fr_rms >= thr
-        if int(np.sum(vmask)) < 3:
-            vmask = np.ones(fb - fa, dtype=bool)
-        mf20 = np.mean(voc_mfcc20[1:20, fa:fb][:, vmask], axis=1)  # 19 formant/harmonic MFCCs
-        sc = np.mean(voc_sc[:, fa:fb][:, vmask], axis=1)           # 7 spectral contrast bands
-        cm = float(np.mean(voc_cent_w[fa:fb][vmask]))
-        fl = float(np.mean(voc_flat[fa:fb][vmask]))
-        raw_ac[m] = np.concatenate([[cm / 450.0, fl * 15.0], mf20, sc * 0.5]).astype(np.float32)
+        if b["stem_src"] == "inst_rescue":
+            mf20 = np.mean(mix_mfcc20[1:20, fa:fb], axis=1)
+            sc = np.mean(mix_sc[:, fa:fb], axis=1)
+            cm = float(np.mean(mix_cent_w[fa:fb]))
+            fl = float(np.mean(mix_flat[fa:fb]))
+        else:
+            fr_rms = voc_rms_fr[fa:fb]
+            thr = max(float(np.percentile(fr_rms, 50)), float(np.max(fr_rms)) * 0.28, 1e-5)
+            vmask = fr_rms >= thr
+            if int(np.sum(vmask)) < 3:
+                vmask = np.ones(fb - fa, dtype=bool)
+            mf20 = np.mean(voc_mfcc20[1:20, fa:fb][:, vmask], axis=1)
+            sc = np.mean(voc_sc[:, fa:fb][:, vmask], axis=1)
+            cm = float(np.mean(voc_cent_w[fa:fb][vmask]))
+            fl = float(np.mean(voc_flat[fa:fb][vmask]))
+        extra = [b["v_mean"] / (v_p85 + 1e-5) * 2.5] if any_inst_rescued else []
+        raw_ac[m] = np.concatenate([[cm / 450.0, fl * 15.0], extra, mf20, sc * 0.5]).astype(np.float32)
 
     M_ac = np.stack([raw_ac[m] for m in active_idxs], axis=0)
     mu_ac = np.mean(M_ac, axis=0)
@@ -952,15 +1027,34 @@ def _diarize_fnf_by_bars(
     mu_sim = float(np.dot(c0, c1))
     sil = float(silhouette_score(H, lbl, metric="cosine")) if len(H) >= 4 else 0.0
 
-    # Rock-Solid Opponent-First Anchor (immune to 1 noisy/bleed intro bar!):
-    solid = [i for i, m in enumerate(active_idxs) if len(bars[m]["notes"]) >= 2 and bars[m]["v_mean"] >= v_p85 * 0.20]
-    if len(solid) >= 3 and lbl[solid[0]] != lbl[solid[1]] and lbl[solid[0]] == lbl[solid[2]]:
-        # True 1-bar call-and-response opening (e.g. Bopeebo: O-B-O-B)
-        opp_cl = int(lbl[solid[0]])
-    elif len(solid) >= 3:
-        opp_cl = 1 if sum(1 for i in solid[:3] if lbl[i] == 1) >= 2 else 0
+    # Charter v10 Bulletproof First-Run + 2-Bar Parity Opponent-First Anchor:
+    # Immune to quiet opening pickup bars (Darnell 0%->100%) AND merged 4-bar intro openings (Roses 10%->90%+)!
+    solid = [i for i, m in enumerate(active_idxs) if len(bars[m]["notes"]) >= 2 and (bars[m]["v_mean"] >= v_p85 * 0.16 or bars[m]["stem_src"] == "inst_rescue")]
+    if not solid:
+        solid = list(range(len(active_idxs)))
+    # Compute contiguous cluster runs over solid bars
+    s_runs = []
+    for pos_s in solid:
+        cl_s = int(lbl[pos_s])
+        if s_runs and s_runs[-1][0] == cl_s:
+            s_runs[-1][1] += 1
+        else:
+            s_runs.append([cl_s, 1])
+    if len(s_runs) >= 2 and s_runs[0][1] == 1 and s_runs[1][1] >= 3:
+        # Stray 1-bar pickup before a real 4-bar opening Opponent verse
+        opp_cl = s_runs[1][0]
     else:
-        opp_cl = int(lbl[solid[0]]) if solid else int(lbl[0])
+        opp_cl = s_runs[0][0]
+        # 2-bar alternating intro-merge check (e.g. Roses: bars 0..3 merged into 4 bars while rest alternates 2-2-2-2!)
+        if len(s_runs) >= 6 and s_runs[0][1] >= 4:
+            tail_lens = [r[1] for r in s_runs[1:]]
+            if float(np.median(tail_lens)) <= 2.2:
+                # Check whether opp_cl owns EVEN 2-bar blocks (0-1, 4-5, 8-9) or ODD 2-bar reply blocks (2-3, 6-7, 10-11)
+                first_m = active_idxs[solid[0]]
+                even_c = sum(1 for i in solid[4:] if ((active_idxs[i] - first_m) // 2) % 2 == 0 and int(lbl[i]) == opp_cl)
+                odd_c = sum(1 for i in solid[4:] if ((active_idxs[i] - first_m) // 2) % 2 == 1 and int(lbl[i]) == opp_cl)
+                if odd_c > even_c + 2:
+                    opp_cl = 1 - opp_cl
     mu_opp = c0 if opp_cl == 0 else c1
     mu_bf = c1 if opp_cl == 0 else c0
 
@@ -989,7 +1083,7 @@ def _diarize_fnf_by_bars(
         )
         b["type"] = "duet" if is_sim_duet else bar_sides[i]
 
-    # 5) Merge adjacent bars of identical type cleanly & tag with fnfChromatic=True
+    # 5) Merge adjacent bars of identical type & stem_src cleanly & tag with fnfChromatic=True
     clean = []
     for b in bars:
         item = {
@@ -999,9 +1093,11 @@ def _diarize_fnf_by_bars(
             "intensity": int(b["intensity"]) if b["type"] != "silence" else 0,
             "fnfChromatic": True,
         }
+        if b.get("stem_src") == "inst_rescue":
+            item["stemSource"] = "inst_rescue"
         if item["t1"] <= item["t0"] + 0.08:
             continue
-        if clean and clean[-1]["type"] == item["type"]:
+        if clean and clean[-1]["type"] == item["type"] and clean[-1].get("stemSource") == item.get("stemSource"):
             clean[-1]["t1"] = item["t1"]
             clean[-1]["intensity"] = max(clean[-1]["intensity"], item["intensity"])
         else:

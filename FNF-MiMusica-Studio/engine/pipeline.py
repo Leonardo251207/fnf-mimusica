@@ -34,7 +34,12 @@ def normalize_sections(sections: list, dur_s: float) -> list:
         if st not in valid_types:
             st = "silence"
         inten = int(max(0, min(3, int(s.get("intensity", 1)))))
-        cleaned.append({"t0": round(t0, 2), "t1": round(t1, 2), "type": st, "intensity": inten})
+        item = {"t0": round(t0, 2), "t1": round(t1, 2), "type": st, "intensity": inten}
+        if s.get("fnfChromatic"):
+            item["fnfChromatic"] = True
+        if s.get("stemSource"):
+            item["stemSource"] = s["stemSource"]
+        cleaned.append(item)
 
     cleaned.sort(key=lambda x: x["t0"])
     if not cleaned:
@@ -234,7 +239,7 @@ def process_new_song(
         "sourceFile": os.path.basename(src_path),
         "sourceUrl": source_url or "",
         "bpm": bpm,
-        "engineVersion": 9,
+        "engineVersion": 10,
         "someActive": bool(feats.get("some_vocals")),
         "refinerActive": bool(feats.get("refiner_active")),
         "effectiveSource": eff_source,
@@ -265,7 +270,7 @@ def process_new_song(
         json.dump(proj, f, indent=2, ensure_ascii=False)
 
     if progress_cb:
-        progress_cb(100, "¡Canción procesada con IA v9.0 (precisión nivel humano + 5 dificultades)!")
+        progress_cb(100, "¡Canción procesada con IA v10.0 (Viterbi 4K nivel humano + 5 dificultades)!")
 
     proj["chart"] = chart_json
     return proj
@@ -542,7 +547,7 @@ def rebuild_project(song_id: str, payload: dict, chart_only: bool = False, progr
         "title": title,
         "artist": artist,
         "bpm": bpm,
-        "engineVersion": 9,
+        "engineVersion": 10,
         "someActive": bool(feats.get("some_vocals")),
         "refinerActive": bool(feats.get("refiner_active")),
         "effectiveSource": eff_source,
@@ -881,7 +886,7 @@ def process_modder_stems(
         "sourceUrl": "",
         "modderMultiStem": True,
         "bpm": bpm,
-        "engineVersion": 9,
+        "engineVersion": 10,
         "someActive": bool(feats_main.get("some_vocals")),
         "refinerActive": bool(feats_main.get("refiner_active")),
         "effectiveSource": "vocals",
