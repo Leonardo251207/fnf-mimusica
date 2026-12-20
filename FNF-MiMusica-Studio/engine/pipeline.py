@@ -167,6 +167,7 @@ def process_new_song(
         voice_mode=cfg.get("voiceMode", "auto"),
         chart_source=cfg.get("chartSource", "auto"),
         song_title=raw_title,
+        song_artist=clean_artist,
         synced_lyrics=synced_lyrics,
     )
     base_sections = [dict(s) for s in sections]
@@ -393,11 +394,13 @@ def rebuild_project(song_id: str, payload: dict, chart_only: bool = False, progr
     if reanalyze:
         bpm = float(feats.get("bpm_detected", payload.get("bpm", proj.get("bpm", 120.0))))
         raw_title_hint = proj.get("rawTitle") or proj.get("sourceFile") or title
+        raw_artist_hint = proj.get("artist") or artist or ""
         raw_detected, eff_source, analysis_info = analyze_structure_v35(
             voc_tr, inst_tr, feats, bpm,
             voice_mode=cfg.get("voiceMode", "auto"),
             chart_source=cfg.get("chartSource", "auto"),
             song_title=raw_title_hint,
+            song_artist=raw_artist_hint,
             synced_lyrics=synced_lyrics,
         )
         base_sections = [dict(s) for s in raw_detected]

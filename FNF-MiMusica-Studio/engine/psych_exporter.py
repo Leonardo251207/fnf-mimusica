@@ -343,32 +343,72 @@ def _build_psych_lua_hud(display_name: str, artist: str, lyrics_lines: list) -> 
     safe_title = _lua_escape(display_name)
     safe_artist = _lua_escape(artist or "MiMusica Studio v8")
 
-    return f'''-- FNF MiMusica Studio v8.0 — Psych Engine Subtitles & Dynamic Camera HUD
+    return f'''-- FNF MiMusica Studio v8.6 — Psych Engine Real-Time Progress Bar, Subtitles & Dynamic Camera HUD
 local mmLyrics = {{
 {lyrics_lua}
 }}
 local lastIdx = -1
+local lastProgSec = -1
+local progBarX = 431
+local progBarW = 418
+
+local function fmtMMSS(ms)
+  local s = math.max(0, math.floor(ms / 1000))
+  local m = math.floor(s / 60)
+  local r = s % 60
+  return string.format("%d:%02d", m, r)
+end
 
 function onCreatePost()
-  makeLuaText("mmCredit", "{safe_title} - {safe_artist}  |  MiMusica Studio v8", 900, 190, 12)
-  setTextSize("mmCredit", 16)
-  setTextAlignment("mmCredit", "center")
-  setTextColor("mmCredit", "F9CF51")
-  setTextBorder("mmCredit", 1.5, "000000")
-  setObjectCamera("mmCredit", "hud")
-  addLuaText("mmCredit")
+  -- Real-Time Song Progress Bar at top center
+  makeLuaSprite("mmProgBorder", "", 419, 5)
+  makeGraphic("mmProgBorder", 442, 42, "38BDF8")
+  setProperty("mmProgBorder.alpha", 0.42)
+  setObjectCamera("mmProgBorder", "hud")
+  addLuaSprite("mmProgBorder", true)
+
+  makeLuaSprite("mmProgBg", "", 420, 6)
+  makeGraphic("mmProgBg", 440, 40, "090D16")
+  setProperty("mmProgBg.alpha", 0.86)
+  setObjectCamera("mmProgBg", "hud")
+  addLuaSprite("mmProgBg", true)
+
+  makeLuaSprite("mmProgTrack", "", progBarX, 31)
+  makeGraphic("mmProgTrack", progBarW, 9, "1E293B")
+  setObjectCamera("mmProgTrack", "hud")
+  addLuaSprite("mmProgTrack", true)
+
+  makeLuaSprite("mmProgFill", "", progBarX, 31)
+  makeGraphic("mmProgFill", progBarW, 9, "00E5FF")
+  setProperty("mmProgFill.origin.x", 0)
+  setProperty("mmProgFill.scale.x", 0.002)
+  setObjectCamera("mmProgFill", "hud")
+  addLuaSprite("mmProgFill", true)
+
+  makeLuaSprite("mmProgKnob", "", progBarX - 3, 29)
+  makeGraphic("mmProgKnob", 6, 13, "FFFFFF")
+  setObjectCamera("mmProgKnob", "hud")
+  addLuaSprite("mmProgKnob", true)
+
+  makeLuaText("mmProgText", "{safe_title}  ·  0:00", 440, 420, 9)
+  setTextSize("mmProgText", 14)
+  setTextAlignment("mmProgText", "center")
+  setTextColor("mmProgText", "F8FAFC")
+  setTextBorder("mmProgText", 1.5, "000000")
+  setObjectCamera("mmProgText", "hud")
+  addLuaText("mmProgText")
 
   if #mmLyrics > 0 then
     local isDown = false
     if downscroll then isDown = true end
-    local subY = isDown and 148 or 532
-    makeLuaSprite("mmSubBg", "", 280, subY)
-    makeGraphic("mmSubBg", 720, 52, "070A12")
+    local subY = isDown and 136 or 532
+    makeLuaSprite("mmSubBg", "", 330, subY)
+    makeGraphic("mmSubBg", 620, 52, "070A12")
     setProperty("mmSubBg.alpha", 0.0)
     setObjectCamera("mmSubBg", "hud")
     addLuaSprite("mmSubBg", true)
 
-    makeLuaText("mmSubText", "", 688, 296, subY + 10)
+    makeLuaText("mmSubText", "", 588, 346, subY + 10)
     setTextSize("mmSubText", 18)
     setTextAlignment("mmSubText", "center")
     setTextColor("mmSubText", "FFFFFF")
@@ -379,8 +419,22 @@ function onCreatePost()
 end
 
 function onUpdatePost(elapsed)
-  if #mmLyrics == 0 then return end
   local pos = getSongPosition()
+  local total = songLength or 0
+  if total > 1000 and pos >= 0 then
+    local frac = math.max(0.0, math.min(1.0, pos / total))
+    setProperty("mmProgFill.scale.x", math.max(0.002, frac))
+    setProperty("mmProgKnob.x", progBarX + progBarW * frac - 3)
+    local curSec = math.floor(pos / 1000)
+    if curSec ~= lastProgSec then
+      lastProgSec = curSec
+      local pct = math.floor(frac * 100 + 0.5)
+      local rem = math.max(0, total - pos)
+      setTextString("mmProgText", fmtMMSS(pos) .. " / " .. fmtMMSS(total) .. "  ·  " .. pct .. "%  (-" .. fmtMMSS(rem) .. ")")
+    end
+  end
+
+  if #mmLyrics == 0 then return end
   local found = 0
   for i = 1, #mmLyrics do
     local row = mmLyrics[i]
@@ -394,7 +448,7 @@ function onUpdatePost(elapsed)
     if found > 0 then
       setTextString("mmSubText", mmLyrics[found][3])
       setTextColor("mmSubText", mmLyrics[found][4])
-      setProperty("mmSubBg.alpha", 0.68)
+      setProperty("mmSubBg.alpha", 0.74)
     else
       setTextString("mmSubText", "")
       setProperty("mmSubBg.alpha", 0.0)

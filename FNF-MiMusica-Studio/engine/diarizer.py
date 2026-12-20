@@ -13,7 +13,7 @@ from scipy.ndimage import gaussian_filter1d, binary_closing, binary_opening
 from sklearn.cluster import AgglomerativeClustering
 from sklearn.metrics import silhouette_score
 
-from .config import SR, ANA_SR, is_rap_battle_title
+from .config import SR, ANA_SR, is_rap_battle_title, is_fnf_song_title
 from .speaker_id import extract_block_embeddings, extract_sliding_embeddings
 from .analyzer import is_non_lyrical_vocal_chop
 
@@ -1064,6 +1064,100 @@ def _viterbi_smooth_k_states(sims_mat: np.ndarray, stay_prob: float = 0.78) -> l
     return path
 
 
+def _assign_melody_character_turns(
+    mel_blocks: list,
+    mix_m: np.ndarray,
+    bp_inst: list,
+    is_fnf_chromatic: bool,
+    voice_mode: str = "auto",
+) -> bool:
+    """
+    Chromatic Lead Timbre + Pitch Diarization for FNF / synth-voice songs routed to 'melody' mode
+    (e.g. 8-bit Mario's Madness, Sonic.exe, chiptune mods where Demucs leaves chromatic voices in Inst).
+    Separates Opponent's chromatic timbre/register from Boyfriend's instead of blind 0-1-0-1 alternation!
+    Returns True if character clustering was applied.
+    """
+    if voice_mode == "solo":
+        return False
+    act_idxs = [
+        i for i, b in enumerate(mel_blocks)
+        if b.get("type") in ("opp", "bf", "duet") and (b["t1"] - b["t0"]) >= 1.2
+    ]
+    if len(act_idxs) < 4:
+        return False
+
+    try:
+        sos_lead = butter(4, [240, 4800], btype="bandpass", fs=ANA_SR, output="sos")
+        lead_sig = sosfiltfilt(sos_lead, mix_m).astype(np.float32)
+        mfcc_all = librosa.feature.mfcc(y=lead_sig, sr=ANA_SR, n_mfcc=13, hop_length=512)
+        cent_all = librosa.feature.spectral_centroid(y=lead_sig, sr=ANA_SR, hop_length=512)[0]
+        fps = ANA_SR / 512.0
+    except Exception:
+        return False
+
+    raw_vecs = []
+    pitches = []
+    cents = []
+    valid_idxs = []
+    for idx in act_idxs:
+        b = mel_blocks[idx]
+        fa = max(0, int(b["t0"] * fps))
+        fb = min(mfcc_all.shape[1], max(fa + 1, int(b["t1"] * fps)))
+        if fb <= fa:
+            continue
+        mf = np.mean(mfcc_all[1:10, fa:fb], axis=1)
+        ct = float(np.mean(cent_all[fa:fb]))
+        ns = [float(n["midi"]) for n in (bp_inst or []) if b["t0"] <= n["t0"] < b["t1"] and 40 <= n.get("midi", 0) <= 92]
+        pm = float(np.median(ns)) if ns else 64.0
+        raw_vecs.append(np.concatenate([mf, [ct / 1000.0, pm / 12.0]]).astype(np.float32))
+        pitches.append(pm)
+        cents.append(ct)
+        valid_idxs.append(idx)
+
+    if len(valid_idxs) < 4:
+        return False
+
+    X = np.stack(raw_vecs, axis=0)
+    mu = np.mean(X, axis=0)
+    sd = np.std(X, axis=0) + 1e-5
+    Xn = (X - mu) / sd
+    # Emphasize pitch register & spectral brightness (Boyfriend's chromatic voice is distinct from Opponent!)
+    Xn[:, -2] *= 1.55
+    Xn[:, -1] *= 1.85
+    Xn /= (np.linalg.norm(Xn, axis=1, keepdims=True) + 1e-8)
+
+    try:
+        ward = AgglomerativeClustering(n_clusters=2, linkage="ward").fit(Xn)
+        lbl = ward.labels_
+        c0 = int(np.sum(lbl == 0))
+        c1 = int(np.sum(lbl == 1))
+        if min(c0, c1) < max(1, int(len(valid_idxs) * 0.14)):
+            return False
+        sil = float(silhouette_score(Xn, lbl, metric="cosine")) if min(c0, c1) >= 2 else 0.20
+    except Exception:
+        return False
+
+    p_arr = np.asarray(pitches, dtype=np.float32)
+    c_arr = np.asarray(cents, dtype=np.float32)
+    pitch_gap = abs(float(np.median(p_arr[lbl == 0])) - float(np.median(p_arr[lbl == 1])))
+    cent_gap = abs(float(np.median(c_arr[lbl == 0])) - float(np.median(c_arr[lbl == 1])))
+
+    if not (is_fnf_chromatic or (sil >= 0.16 and (pitch_gap >= 2.2 or cent_gap >= 260.0))):
+        return False
+
+    # In FNF call-and-response, Opponent sings the opening turn (first block) and Boyfriend answers!
+    opp_cl = int(lbl[0])
+    # If opening block is tiny (<2.0s) and the other cluster has clearly lower pitch, prefer standard lower=opp
+    if (mel_blocks[valid_idxs[0]]["t1"] - mel_blocks[valid_idxs[0]]["t0"]) < 2.0 and pitch_gap >= 4.0:
+        opp_cl = 0 if float(np.median(p_arr[lbl == 0])) < float(np.median(p_arr[lbl == 1])) else 1
+
+    for pos, idx in enumerate(valid_idxs):
+        if mel_blocks[idx]["type"] == "duet":
+            continue
+        mel_blocks[idx]["type"] = "opp" if int(lbl[pos]) == opp_cl else "bf"
+    return True
+
+
 def _diarize_neural_voices(
     voc_st: np.ndarray,
     voc_blocks: list,
@@ -1073,14 +1167,16 @@ def _diarize_neural_voices(
     precomputed_embs: dict = None,
     char_vecs: dict = None,
     is_rap_battle: bool = False,
+    is_fnf_chromatic: bool = False,
 ):
     """
-    True Biometric + Voice-Character Multi-Voice Diarization v6:
+    True Biometric + Voice-Character Multi-Voice Diarization v6.5:
     - Combines CAM++ 3D-Speaker ONNX (192-dim voiceprint) + Acoustic Voice Character (pitch/formants/timbre).
-    - In Rap Battle 1v1 mode (auto-detected on 'vs'/'Batalla de Rap' OR voice_mode='rap_battle'),
-      always separates Voice A (Rival) vs Voice B (Boyfriend) even when 1 YouTuber performs 2 character voices,
-      and applies HMM Viterbi smoothing with ZERO artificial mid-verse fairness flips!
+    - In Rap Battle 1v1 mode OR FNF Chromatic Vocal mode (YouTube FNF mods like Mario's Madness, Sonic.exe,
+      Whitty, Silly Billy, etc.), fuses acoustic timbre/pitch heavily so Opponent vs Boyfriend chromatic voices
+      separate cleanly even when there are ZERO spoken lyrics!
     """
+    is_duel_mode = bool(is_rap_battle or is_fnf_chromatic)
     default_out = {
         "detectedVoices": 1,
         "multiVoice": False,
@@ -1094,6 +1190,7 @@ def _diarize_neural_voices(
         "pitchGap": 0.0,
         "neuralUsed": False,
         "rapBattleMode": bool(is_rap_battle),
+        "fnfChromaticMode": bool(is_fnf_chromatic),
     }
     if len(voc_blocks) < 2:
         return default_out
@@ -1101,29 +1198,36 @@ def _diarize_neural_voices(
     embs = precomputed_embs if precomputed_embs is not None else extract_block_embeddings(voc_st, voc_blocks, sr=SR)
     char_vecs = char_vecs or {}
 
-    # Build unified feature vectors per block: CAM++ biometric + (in rap battle / character voice) acoustic timbre!
+    # Build unified feature vectors per block:
+    # - FNF Chromatic mode: emphasize acoustic timbre/pitch/formants (0.94) + CAM++ (0.35) since BF/Rival are chromatic synths!
+    # - Rap Battle mode: balanced CAM++ (0.72) + acoustic timbre (0.69)
+    # - Standard Pop/Vocal: CAM++ biometrics (or acoustic fallback if CAM++ unavailable)
     feats_map = {}
     for idx_b in range(len(voc_blocks)):
         ce = embs.get(idx_b)
         cv = char_vecs.get(idx_b)
-        if ce is not None and cv is not None and is_rap_battle:
+        if ce is not None and cv is not None and is_fnf_chromatic and not is_rap_battle:
+            vec = np.concatenate([ce * 0.35, cv * 0.94]).astype(np.float32)
+            vec /= (np.linalg.norm(vec) + 1e-8)
+            feats_map[idx_b] = vec
+        elif ce is not None and cv is not None and is_rap_battle:
             vec = np.concatenate([ce * 0.72, cv * 0.69]).astype(np.float32)
             vec /= (np.linalg.norm(vec) + 1e-8)
             feats_map[idx_b] = vec
         elif ce is not None:
             feats_map[idx_b] = ce
-        elif cv is not None and is_rap_battle:
+        elif cv is not None and is_duel_mode:
             feats_map[idx_b] = cv
 
-    min_blocks_needed = 2 if is_rap_battle else 4
+    min_blocks_needed = 2 if is_duel_mode else 4
     if len(feats_map) < min_blocks_needed:
         return default_out
 
-    min_dur_act = 1.8 if is_rap_battle else 2.5
+    min_dur_act = 1.4 if is_fnf_chromatic else (1.8 if is_rap_battle else 2.5)
     active_idxs = [
         i for i in sorted(feats_map.keys())
         if (voc_blocks[i]["t1"] - voc_blocks[i]["t0"]) >= min_dur_act
-        and voc_blocks[i]["e_v"] >= v_p85 * (0.28 if is_rap_battle else 0.36)
+        and voc_blocks[i]["e_v"] >= v_p85 * (0.24 if is_duel_mode else 0.36)
     ]
     if len(active_idxs) < min_blocks_needed:
         active_idxs = sorted(feats_map.keys())
@@ -1147,7 +1251,7 @@ def _diarize_neural_voices(
     min_cnt = min(c0_cnt, c1_cnt)
     minor_ratio = min_cnt / float(len(anchor_idxs))
 
-    if min_cnt < (1 if is_rap_battle else 2):
+    if min_cnt < (1 if is_duel_mode else 2):
         return {**default_out, "neuralUsed": bool(embs)}
 
     sil2 = float(silhouette_score(E, lbl2, metric="cosine")) if (len(anchor_idxs) >= 3 and min_cnt >= 2) else 0.25
@@ -1178,8 +1282,8 @@ def _diarize_neural_voices(
 
     if voice_mode == "solo":
         multi_voice = False
-    elif is_rap_battle or voice_mode == "rap_battle":
-        # Rap battles are ALWAYS 1v1 between 2 distinct characters/rappers!
+    elif is_duel_mode or voice_mode == "rap_battle":
+        # Rap battles & FNF chromatic songs are ALWAYS 1v1 between Opponent & Boyfriend!
         multi_voice = (minor_ratio >= 0.12)
     elif voice_mode == "duet":
         multi_voice = (minor_ratio >= 0.14 and mu_sim <= 0.80 and sil2 >= 0.14)
@@ -1255,7 +1359,7 @@ def _diarize_neural_voices(
                 conf_map[idx_b] = round(float(top2[-1] - top2[-2]), 3)
                 mix_scores[idx_b] = -1.0
 
-        cl_path = _viterbi_smooth_k_states(sims_mat, stay_prob=0.78)
+        cl_path = _viterbi_smooth_k_states(sims_mat, stay_prob=(0.66 if is_fnf_chromatic else 0.78))
 
         # Analyze timeline footprint of each discovered speaker/voice cluster
         t_start_song = float(voc_blocks[0]["t0"])
@@ -1513,6 +1617,7 @@ def analyze_structure_v35(
     chart_source: str = "auto",
     song_title: str = "",
     synced_lyrics: list = None,
+    song_artist: str = "",
 ):
     """
     Full Musical Structure Intelligence v3.5:
@@ -1634,10 +1739,21 @@ def analyze_structure_v35(
                 ref_v_grid[k] = float(np.mean(sl_r))
                 ref_v_p85[k] = float(np.percentile(sl_r, 85))
 
-    synth_bleed = (voc_to_inst < 0.16) & (~w_present) & (i_rms >= i_p85 * 0.55)
-    if has_refiner:
-        # FNFChartRefinerNet trained against Demucs synth/dubstep bleed:
-        # Reject loud instrumental drops where neural p_voice stays low (kills dubstep wobbles & hallucinated "H-ha!")
+    # Detect FNF original / mod chromatic vocal songs (e.g. YouTube FNF links: Mario's Madness, Sonic.exe,
+    # Whitty, Silly Billy, etc.) via BOTH title/artist keywords AND acoustic wordless-chromatic vocal signature!
+    is_fnf_by_title = is_fnf_song_title(song_title, song_artist)
+    is_non_lyrical_pre, _ = is_non_lyrical_vocal_chop(words, dur_s)
+    raw_chrom_cov = float(np.mean((v_rms >= max(0.015, v_p85 * 0.18)) & (some_present | (voc_to_inst >= 0.24))))
+    n_chrom_notes = len(some_voc) + len(bp_voc)
+    is_fnf_chromatic = bool(
+        is_fnf_by_title
+        or (is_non_lyrical_pre and raw_chrom_cov >= 0.34 and n_chrom_notes >= 70 and v_p85 >= 0.022)
+    )
+
+    synth_bleed = (voc_to_inst < (0.12 if is_fnf_chromatic else 0.16)) & (~w_present) & (i_rms >= i_p85 * 0.55)
+    if has_refiner and not is_fnf_chromatic:
+        # FNFChartRefinerNet trained against Demucs synth/dubstep bleed on human songs:
+        # (Bypassed for FNF chromatic synth/8-bit voices so Opponent's chromatic voice is NEVER wiped out!)
         neural_bleed = (
             ((ref_v_grid < 0.28) & (ref_v_p85 < 0.44) & (~w_present) & (voc_to_inst < 0.24))
             | ((ref_v_grid < 0.22) & (ref_v_p85 < 0.36) & (~w_present))
@@ -1645,6 +1761,9 @@ def analyze_structure_v35(
         )
         synth_bleed = synth_bleed | neural_bleed
         has_neural_voc = has_neural_voc | (ref_v_p85 >= 0.54)
+    elif has_refiner and is_fnf_chromatic:
+        # In FNF chromatic songs, also accept strong tonal chromatic energy directly from vocals.wav
+        has_neural_voc = has_neural_voc | (ref_v_p85 >= 0.40) | (voc_to_inst >= 0.26)
 
     # Relative EDM Vocal-Chop / Synth Drop Detector (general across ALL EDM/pop/dubstep covers!):
     # Catches loud booming electronic drops containing pitched vocal-chops ("ah-ah-oh") that Demucs
@@ -1710,7 +1829,10 @@ def analyze_structure_v35(
 
     eff_source = chart_source
     if eff_source == "auto":
-        if elec_prof["isElectronicSparse"]:
+        # Protect FNF chromatic vocal songs from being misrouted to blind melody mode when vocals.wav has real singing!
+        if is_fnf_chromatic and float(np.mean(voc_active)) >= 0.28:
+            eff_source = "vocals"
+        elif elec_prof["isElectronicSparse"]:
             eff_source = "melody"
         else:
             eff_source = "vocals"
@@ -1904,15 +2026,22 @@ def analyze_structure_v35(
                 turn_i += 1
                 mel_blocks.append({"t0": a, "t1": b, "type": tp, "intensity": inten})
 
-        # Ensure Boyfriend + Duet playable share >= 52% of active music (never make the player sit idle!)
+        # Apply chromatic timbre/pitch character clustering for FNF 8-bit/synth songs routed to melody mode
+        # so Opponent vs Boyfriend voices follow WHO IS ACTUALLY SINGING instead of blind 0-1-0-1 alternation!
+        mel_char_clustered = _assign_melody_character_turns(
+            mel_blocks, (voc_m + inst_m).astype(np.float32), bp_inst,
+            is_fnf_chromatic=is_fnf_chromatic, voice_mode=voice_mode,
+        )
+
+        # Ensure Boyfriend + Duet playable share stays active (preserve exact 50/50 FNF Opponent vs BF turns!)
+        min_play_share = 0.35 if mel_char_clustered else 0.52
         play_s = sum(s["t1"] - s["t0"] for s in mel_blocks if s["type"] in ("bf", "duet"))
         act_s = sum(s["t1"] - s["t0"] for s in mel_blocks if s["type"] in ("opp", "bf", "duet"))
-        if act_s > 0 and (play_s / act_s) < 0.52:
+        if act_s > 0 and (play_s / act_s) < min_play_share:
             opp_cands = [s for s in mel_blocks if s["type"] == "opp"]
-            # Upgrade strongest late-song opp turns to duet/bf until playable >= 52%
             opp_cands.sort(key=lambda s: (-int(s.get("intensity", 1)), -(s["t1"] - s["t0"])))
             for s in opp_cands:
-                if (play_s / act_s) >= 0.52:
+                if (play_s / act_s) >= min_play_share:
                     break
                 if s["t0"] < 2.0 and len(opp_cands) > 1:
                     continue  # Keep Rival opening intro when possible
@@ -1934,8 +2063,9 @@ def analyze_structure_v35(
 
         summary = {
             **elec_prof,
-            "detectedVoices": 0,
-            "multiVoice": False,
+            "detectedVoices": 2 if mel_char_clustered else 0,
+            "multiVoice": bool(mel_char_clustered),
+            "fnfChromaticMode": bool(is_fnf_chromatic),
             "neuralUsed": False,
             "duetCount": sum(1 for s in clean_m if s["type"] == "duet"),
             "discoCount": sum(1 for s in clean_m if s["type"] in ("disco", "strobe")),
@@ -2025,8 +2155,13 @@ def analyze_structure_v35(
             rap_gaps.append((0.5 * (ref_seq[i]["t1"] + ref_seq[i + 1]["t0"]), g))
 
     bar_s = 4.0 * 60.0 / max(60.0, bpm)
-    target_turn_s = float(np.clip(bar_s * 4.0, 5.2, 11.0))
-    min_turn_s = float(np.clip(bar_s * 2.0, 3.0, 5.5))
+    if is_fnf_chromatic and not is_rap_battle:
+        # FNF call-and-response turns switch crisply every 2 or 4 bars (16 or 32 beats)!
+        target_turn_s = float(np.clip(bar_s * (2.0 if bar_s >= 1.75 else 4.0), 2.8, 6.2))
+        min_turn_s = float(np.clip(bar_s * 1.0, 1.4, 3.0))
+    else:
+        target_turn_s = float(np.clip(bar_s * 4.0, 5.2, 11.0))
+        min_turn_s = float(np.clip(bar_s * 2.0, 3.0, 5.5))
 
     def snap_rap_cut(raw_t: float, lo_bound: float, hi_bound: float) -> float:
         """Snap a detected speaker change to the nearest natural breath gap or downbeat within +-1.25s."""
@@ -2384,7 +2519,8 @@ def analyze_structure_v35(
         # 1) Run Hybrid CAM++ + Voice-Character Diarization with HMM Viterbi smoothing!
         diar_info = _diarize_neural_voices(
             voc_st, voc_blocks, v_p85, some_voc, voice_mode,
-            precomputed_embs=surv_embs, char_vecs=char_vecs, is_rap_battle=is_rap_battle,
+            precomputed_embs=surv_embs, char_vecs=char_vecs,
+            is_rap_battle=is_rap_battle, is_fnf_chromatic=is_fnf_chromatic,
         )
 
         # 2) Detect TRUE simultaneous DUETS (conservative in Rap Battle mode so solo verses NEVER get stolen!)
@@ -2436,9 +2572,9 @@ def analyze_structure_v35(
                     continue
                 assigned = diar_info["labels"].get(idx_b, "opp")
                 conf = float(confs.get(idx_b, 0.0))
-                # In Rap Battle mode: 100% faithful to each rapper's voice (ZERO artificial mid-verse flip!).
+                # In Rap Battle or FNF Chromatic mode: 100% faithful to each character's voice (ZERO artificial mid-verse flip!).
                 # In general multi-voice pop: only gently balance after 4+ consecutive low-confidence blocks.
-                if (not is_rap_battle) and assigned == consec_owner and consec_count >= 4 and conf < 0.08:
+                if (not is_rap_battle) and (not is_fnf_chromatic) and assigned == consec_owner and consec_count >= 4 and conf < 0.08:
                     assigned = "bf" if assigned == "opp" else "opp"
                     consec_count = 1
                 elif assigned == consec_owner:
@@ -2591,6 +2727,7 @@ def analyze_structure_v35(
         "detectedVoices": det_voices,
         "multiVoice": bool(diar_info["multiVoice"]),
         "rapBattleMode": bool(is_rap_battle),
+        "fnfChromaticMode": bool(is_fnf_chromatic),
         "neuralUsed": bool(diar_info["neuralUsed"]),
         "voiceSilhouette": diar_info.get("silhouette", 0.0),
         "voiceMuSim": diar_info.get("muSim", 1.0),

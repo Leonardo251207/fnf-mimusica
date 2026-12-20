@@ -167,6 +167,23 @@ _RAP_BATTLE_RE = re.compile(
     re.IGNORECASE,
 )
 
+_FNF_SONG_RE = re.compile(
+    r"\b(?:"
+    r"fnf|friday\s+night\s+funkin'?|funkin'?|psych\s+engine|v-?slice|pico\s+mix|"
+    r"mario'?s?\s+madness|marios\s+madness|sonic\.?exe|indie\s+cross|d-?sides|b-?sides|neo\s+fnf|"
+    r"vs\.?\s+(?:bf|boyfriend|whitty|tricky|hex|garcello|tabi|agoti|bob|kapi|sarvente|ruv|zardy|matt|shaggy|impostor|baldi|nonsense|kaine|qt|sonic|mario|luigi|mx|hypno|bendy|cuphead|sans|gorefield|dave|bambi|exe|majin|lord\s*x)|"
+    r"silly\s+billy|twiddlefinger|all-?stars|unbeatable|powerdown|overdue|paranoia|no\s+party|demise|"
+    r"ballistic|expurgation|zavodila|dadbattle|spookeez|philly\s+nice|blammed|satin\s+panties|thorns|ugh|guns|stress|2hot|blazin'?"
+    r")\b",
+    re.IGNORECASE,
+)
+
+
+def is_fnf_song_title(title: str, artist: str = "") -> bool:
+    """Detect Friday Night Funkin' original/mod songs (chromatic vocal call-and-response)."""
+    combined = f"{title or ''} {artist or ''}"
+    return bool(_FNF_SONG_RE.search(combined))
+
 _JUNK_PARENS_RE = re.compile(
     r"\s*[\(\[]\s*(?:"
     r"official\s+(?:music\s+)?video|official\s+audio|official\s+lyric(?:s)?(?:\s+video)?|"

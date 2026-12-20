@@ -474,13 +474,20 @@ class {cls_name} extends Song
   var fgBeamR:FunkinSprite = null;
   var beams:Array<FunkinSprite> = [];
 
-  // HUD Timer & Progress Bar
+  // HUD Timer & Real-Time Song Progress Bar
   var hudCreated:Bool = false;
+  var hudLayoutSynced:Bool = false;
   var timerBg:FunkinSprite = null;
+  var timerBorder:FunkinSprite = null;
   var timerTrack:FunkinSprite = null;
   var timerFill:FunkinSprite = null;
+  var timerKnob:FunkinSprite = null;
   var timerText:FlxText = null;
+  var timerBarX:Float = 0;
+  var timerBarY:Float = 0;
+  var timerBarW:Float = 240;
   var lastTimerSec:Int = -1;
+  var lastTimerPct:Int = -1;
 
   // HUD Exact Synced Subtitles
   var subBg:FunkinSprite = null;
@@ -591,6 +598,28 @@ class {cls_name} extends Song
     lightsCreated = true;
   }}
 
+  function detectBottomStrums():Bool
+  {{
+    var down:Bool = false;
+    try {{ down = Preferences.downscroll; }} catch (e:Dynamic) {{ down = false; }}
+    try
+    {{
+      if (PlayState.instance != null)
+      {{
+        if (PlayState.instance.playerStrumline != null && PlayState.instance.playerStrumline.y > hudSafeH * 0.42)
+        {{
+          down = true;
+        }}
+        if (PlayState.instance.healthBar != null && PlayState.instance.healthBar.y < hudSafeH * 0.35)
+        {{
+          down = true;
+        }}
+      }}
+    }}
+    catch (e:Dynamic) {{}}
+    return down;
+  }}
+
   function ensureBattleHud():Void
   {{
     if (hudCreated) return;
@@ -599,10 +628,6 @@ class {cls_name} extends Song
 
     try
     {{
-      var isDown:Bool = false;
-      try {{ isDown = Preferences.downscroll; }} catch (e:Dynamic) {{ isDown = false; }}
-      hudIsDown = isDown;
-
       hudSafeW = FlxG.width;
       hudSafeH = FlxG.height;
       try
@@ -615,45 +640,68 @@ class {cls_name} extends Song
       }}
       catch (e:Dynamic) {{}}
 
+      var isDown:Bool = detectBottomStrums();
+      hudIsDown = isDown;
+
       if (timerEnabled)
       {{
-        var bw:Int = Std.int(Math.min(300, Math.max(220, hudSafeW * 0.28)));
+        var bw:Int = Std.int(Math.min(440, Math.max(290, hudSafeW * 0.36)));
+        var bh:Int = 40;
         var bx:Float = (hudSafeW - bw) * 0.5;
-        var by:Float = isDown ? (hudSafeH - 44) : 12;
+        var by:Float = 6;
+        timerBarX = bx + 11;
+        timerBarY = by + 25;
+        timerBarW = bw - 22;
+
+        timerBorder = new FunkinSprite(bx - 1, by - 1);
+        timerBorder.makeSolidColor(bw + 2, bh + 2, 0xFF38BDF8);
+        timerBorder.alpha = 0.42;
+        timerBorder.scrollFactor.set(0, 0);
+        timerBorder.cameras = [PlayState.instance.camHUD];
+        timerBorder.zIndex = 2499;
+        PlayState.instance.add(timerBorder);
 
         timerBg = new FunkinSprite(bx, by);
-        timerBg.makeSolidColor(bw, 30, 0xFF0A0D14);
-        timerBg.alpha = 0.78;
+        timerBg.makeSolidColor(bw, bh, 0xFF090D16);
+        timerBg.alpha = 0.86;
         timerBg.scrollFactor.set(0, 0);
         timerBg.cameras = [PlayState.instance.camHUD];
-        timerBg.zIndex = 940;
+        timerBg.zIndex = 2500;
         PlayState.instance.add(timerBg);
 
-        timerTrack = new FunkinSprite(bx + 8, by + 23);
-        timerTrack.makeSolidColor(bw - 16, 4, 0xFF23293A);
-        timerTrack.alpha = 0.95;
+        timerTrack = new FunkinSprite(timerBarX, timerBarY);
+        timerTrack.makeSolidColor(Std.int(timerBarW), 9, 0xFF1E293B);
+        timerTrack.alpha = 0.96;
         timerTrack.scrollFactor.set(0, 0);
         timerTrack.cameras = [PlayState.instance.camHUD];
-        timerTrack.zIndex = 941;
+        timerTrack.zIndex = 2501;
         PlayState.instance.add(timerTrack);
 
-        timerFill = new FunkinSprite(bx + 8, by + 23);
-        timerFill.makeSolidColor(bw - 16, 4, accentColor);
+        timerFill = new FunkinSprite(timerBarX, timerBarY);
+        timerFill.makeSolidColor(Std.int(timerBarW), 9, 0xFF00E5FF);
         timerFill.origin.set(0, 0);
+        timerFill.offset.set(0, 0);
         timerFill.scale.x = 0.001;
         timerFill.scrollFactor.set(0, 0);
         timerFill.cameras = [PlayState.instance.camHUD];
-        timerFill.zIndex = 942;
+        timerFill.zIndex = 2502;
         PlayState.instance.add(timerFill);
 
-        timerText = new FlxText(bx, by + 3, bw, '0:00 / ' + formatMMSS(fallbackDurMs), 14);
-        timerText.setFormat(Paths.font('vcr.ttf'), 14, 0xFFF4F6FF, 'center', FlxTextBorderStyle.OUTLINE, 0xFF000000);
+        timerKnob = new FunkinSprite(timerBarX - 3, timerBarY - 2);
+        timerKnob.makeSolidColor(6, 13, 0xFFFFFFFF);
+        timerKnob.scrollFactor.set(0, 0);
+        timerKnob.cameras = [PlayState.instance.camHUD];
+        timerKnob.zIndex = 2503;
+        PlayState.instance.add(timerKnob);
+
+        timerText = new FlxText(bx, by + 3, bw, '0:00 / ' + formatMMSS(fallbackDurMs) + '  ·  0%', 14);
+        timerText.setFormat(Paths.font('vcr.ttf'), 14, 0xFFF8FAFC, 'center', FlxTextBorderStyle.OUTLINE, 0xFF000000);
         timerText.autoSize = false;
         timerText.fieldWidth = bw;
-        timerText.borderSize = 1.5;
+        timerText.borderSize = 1.6;
         timerText.scrollFactor.set(0, 0);
         timerText.cameras = [PlayState.instance.camHUD];
-        timerText.zIndex = 943;
+        timerText.zIndex = 2504;
         PlayState.instance.add(timerText);
       }}
 
@@ -673,18 +721,19 @@ class {cls_name} extends Song
 
         if (lyricLines != null && lyricLines.length > 0)
         {{
-          // Mobile-safe centered pill: max 680px & never wider than 68% of camHUD width (zero cutoff!)
-          var sw:Int = Std.int(Math.min(680, Math.max(360, hudSafeW * 0.68)));
+          // Mobile-safe centered pill: max 620px & never wider than 60% of camHUD width (zero cutoff!)
+          var sw:Int = Std.int(Math.min(620, Math.max(340, hudSafeW * 0.60)));
           subBoxW = sw;
           var sx:Float = (hudSafeW - sw) * 0.5;
-          var sy:Float = isDown ? 148 : (hudSafeH - 196);
+          // On Mobile/Downscroll (strums at bottom, health bar at top): sit cleanly in upper-center BELOW Score!
+          var sy:Float = isDown ? 136 : (hudSafeH - 196);
 
           subBg = new FunkinSprite(sx, sy);
           subBg.makeSolidColor(sw, 54, 0xFF080B12);
           subBg.alpha = 0.0;
           subBg.scrollFactor.set(0, 0);
           subBg.cameras = [PlayState.instance.camHUD];
-          subBg.zIndex = 945;
+          subBg.zIndex = 2400;
           PlayState.instance.add(subBg);
 
           subAccent = new FunkinSprite(sx, sy + 4);
@@ -692,7 +741,7 @@ class {cls_name} extends Song
           subAccent.alpha = 0.0;
           subAccent.scrollFactor.set(0, 0);
           subAccent.cameras = [PlayState.instance.camHUD];
-          subAccent.zIndex = 946;
+          subAccent.zIndex = 2401;
           PlayState.instance.add(subAccent);
 
           subText = new FlxText(sx + 14, sy + 7, sw - 28, '', 18);
@@ -700,11 +749,11 @@ class {cls_name} extends Song
           subText.autoSize = false;
           subText.fieldWidth = sw - 28;
           subText.wordWrap = true;
-          subText.borderSize = 1.8;
+          subText.borderSize = 1.9;
           subText.alpha = 0.0;
           subText.scrollFactor.set(0, 0);
           subText.cameras = [PlayState.instance.camHUD];
-          subText.zIndex = 947;
+          subText.zIndex = 2402;
           PlayState.instance.add(subText);
         }}
       }}
@@ -1032,6 +1081,18 @@ class {cls_name} extends Song
 
   function updateBattleHud(ms:Float):Void
   {{
+    // Re-check Mobile touch-strum / healthBar layout once strumlines settle (fixes Android where downscroll pref is false!)
+    if (!hudLayoutSynced && ms > 80)
+    {{
+      var nowDown:Bool = detectBottomStrums();
+      if (nowDown != hudIsDown)
+      {{
+        hudIsDown = nowDown;
+        lastLyricIdx = -2;
+      }}
+      hudLayoutSynced = true;
+    }}
+
     if (timerEnabled && timerFill != null && timerText != null)
     {{
       var totalMs:Float = fallbackDurMs;
@@ -1045,15 +1106,23 @@ class {cls_name} extends Song
       catch (e:Dynamic) {{}}
 
       var clamped:Float = Math.max(0.0, Math.min(totalMs, ms));
-      var frac:Float = totalMs > 0 ? (clamped / totalMs) : 0.0;
-      timerFill.scale.x = Math.max(0.001, Math.min(1.0, frac));
+      var frac:Float = totalMs > 0 ? Math.max(0.0, Math.min(1.0, clamped / totalMs)) : 0.0;
+      timerFill.origin.set(0, 0);
+      timerFill.offset.set(0, 0);
+      timerFill.scale.x = Math.max(0.002, frac);
+      if (timerKnob != null)
+      {{
+        timerKnob.x = timerBarX + (timerBarW * frac) - 3.0;
+      }}
 
       var curSec:Int = Math.floor(clamped / 1000.0);
-      if (curSec != lastTimerSec)
+      var pctInt:Int = Std.int(Math.round(frac * 100.0));
+      if (curSec != lastTimerSec || pctInt != lastTimerPct)
       {{
         lastTimerSec = curSec;
+        lastTimerPct = pctInt;
         var remMs:Float = Math.max(0.0, totalMs - clamped);
-        timerText.text = formatMMSS(clamped) + ' / ' + formatMMSS(totalMs) + '  (-' + formatMMSS(remMs) + ')';
+        timerText.text = formatMMSS(clamped) + ' / ' + formatMMSS(totalMs) + '  ·  ' + pctInt + '%  (-' + formatMMSS(remMs) + ')';
       }}
     }}
 
@@ -1084,7 +1153,8 @@ class {cls_name} extends Song
           subText.text = txt;
           var bgH:Int = twoLines ? 56 : 40;
           var sx:Float = (hudSafeW - subBoxW) * 0.5;
-          var sy:Float = hudIsDown ? 148 : (hudSafeH - 138 - bgH);
+          // Mobile/Downscroll: cleanly below Score (y=136), NEVER behind bottom touch arrows!
+          var sy:Float = hudIsDown ? 136 : (hudSafeH - 138 - bgH);
           var lineCol:Int = accentColor;
           if (cur.who == 'opp') lineCol = 0xFFFF2E93;
           else if (cur.who == 'bf') lineCol = 0xFF00E5FF;
@@ -1094,7 +1164,7 @@ class {cls_name} extends Song
             subBg.setPosition(sx, sy);
             subBg.setGraphicSize(subBoxW, bgH);
             subBg.updateHitbox();
-            subBg.alpha = 0.64;
+            subBg.alpha = 0.74;
           }}
           if (subAccent != null)
           {{
@@ -1102,7 +1172,7 @@ class {cls_name} extends Song
             subAccent.setGraphicSize(4, bgH - 8);
             subAccent.updateHitbox();
             subAccent.color = lineCol;
-            subAccent.alpha = 0.95;
+            subAccent.alpha = 0.96;
           }}
           subText.setPosition(sx + 14, sy + (twoLines ? 7 : 9));
           subText.alpha = 1.0;
@@ -1336,6 +1406,7 @@ class {cls_name} extends Song
     pActive = [];
     stageLightsTinted = false;
     hudCreated = false;
+    hudLayoutSynced = false;
     groundedApplied = false;
     discoWash = null;
     rimTop = null;
@@ -1343,10 +1414,14 @@ class {cls_name} extends Song
     fgBeamL = null;
     fgBeamR = null;
     beams = [];
+    timerBorder = null;
     timerBg = null;
     timerTrack = null;
     timerFill = null;
+    timerKnob = null;
     timerText = null;
+    lastTimerSec = -1;
+    lastTimerPct = -1;
     subBg = null;
     subAccent = null;
     subText = null;
