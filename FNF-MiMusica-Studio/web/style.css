@@ -1050,7 +1050,7 @@ html, body {
 
 .toggles-stack { display: flex; flex-direction: column; gap: 6px; }
 .toggle-item {
-  display: flex !important;
+  display: flex;
   align-items: flex-start;
   gap: 9px;
   padding: 7px 9px;
@@ -2514,7 +2514,7 @@ kbd {
   flex-shrink: 0;
 }
 .toggle-row {
-  display: flex !important;
+  display: flex;
   align-items: flex-start;
   gap: 10px;
   padding: 8px 10px;
@@ -3561,6 +3561,18 @@ kbd {
   max-height: 92vh;
   overflow-y: auto;
 }
+.mod-file-block {
+  margin-bottom: 10px;
+}
+.mod-file-slot {
+  border-color: rgba(56, 189, 248, 0.5);
+  background: rgba(56, 189, 248, 0.06);
+  padding: 11px 12px;
+}
+.mod-file-slot:hover {
+  border-color: rgba(56, 189, 248, 0.9);
+  background: rgba(56, 189, 248, 0.14);
+}
 .mod-stems-block {
   padding: 10px;
   border-radius: 10px;
@@ -4047,4 +4059,11 @@ kbd {
   .ai-chat-log {
     max-height: 230px;
   }
+}
+
+/* Guarantee .hidden always wins over flex/grid helper classes */
+.hidden,
+.toggle-item.hidden,
+.toggle-row.hidden {
+  display: none !important;
 }

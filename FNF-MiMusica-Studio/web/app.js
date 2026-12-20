@@ -2638,6 +2638,76 @@
     }
   }
 
+  function syncModFileSlotUI() {
+    const slot = $("slotModFile");
+    const titleEl = $("lblModFileTitle");
+    const subEl = $("lblModFileSub");
+    if (!slot || !titleEl || !subEl) return;
+    const batch = (state.pendingBatchFiles || []).filter(Boolean);
+    if (batch.length > 1) {
+      slot.classList.remove("uploading");
+      slot.classList.add("loaded");
+      titleEl.textContent = `✓ ${batch.length} canciones listas para procesar`;
+      subEl.textContent = "Toca aquí si quieres cambiar o elegir otros archivos";
+    } else if (state.pendingImportFile) {
+      slot.classList.remove("uploading");
+      slot.classList.add("loaded");
+      titleEl.textContent = `✓ ${state.pendingImportFile}`;
+      subEl.textContent = "Toca aquí para cambiar el archivo de audio";
+    } else {
+      slot.classList.remove("loaded", "uploading");
+      titleEl.textContent = "Elegir 1 o varios audios (MP3, WAV, OGG, FLAC)";
+      subEl.textContent = "Toca aquí o arrastra tu canción — también puedes elegir varios a la vez";
+    }
+  }
+
+  async function uploadFilesInsideModal(fileList) {
+    const files = Array.from(fileList || []).filter(Boolean);
+    if (!files.length) return;
+    const slot = $("slotModFile");
+    const titleEl = $("lblModFileTitle");
+    const subEl = $("lblModFileSub");
+    if (slot) { slot.classList.remove("loaded"); slot.classList.add("uploading"); }
+    const uploaded = [];
+    try {
+      for (let i = 0; i < files.length; i++) {
+        const f = files[i];
+        if (titleEl) titleEl.textContent = files.length > 1 ? `Subiendo (${i + 1}/${files.length}): ${f.name}` : `Subiendo ${f.name}...`;
+        if (subEl) subEl.textContent = "Enviando 0%...";
+        const d = await xhrUploadBinary(
+          "/api/upload",
+          f,
+          { "X-Filename": encodeURIComponent(f.name) },
+          (pct) => { if (subEl) subEl.textContent = `Subiendo ${pct}%...`; }
+        );
+        uploaded.push(d.filename);
+      }
+      await refreshStatus();
+      state.pendingBatchFiles = uploaded;
+      state.pendingImportFile = uploaded[0] || null;
+      if (uploaded.length === 1) {
+        $("modInpTitle").value = uploaded[0].replace(/\.[^.]+$/, "");
+        if (!$("modInpArtist").value.trim() || $("modInpArtist").value.trim() === "FNF Modder") {
+          $("modInpArtist").value = "Mi Música";
+        }
+      } else if (uploaded.length > 1) {
+        $("modInpTitle").value = `(Automático — ${uploaded.length} archivos)`;
+        if ($("modBatchNote")) {
+          const previewNames = uploaded.slice(0, 4).map((f) => f.replace(/\.[^.]+$/, "")).join(", ");
+          const more = uploaded.length > 4 ? ` y ${uploaded.length - 4} más` : "";
+          $("modBatchNote").textContent = `📦 Lote de ${uploaded.length} canciones listas: ${previewNames}${more}.`;
+        }
+      }
+      setImportModalMode("file");
+      showToast(uploaded.length > 1 ? `✓ ${uploaded.length} audios cargados.` : `✓ Audio cargado: ${uploaded[0]}`);
+    } catch (err) {
+      if (slot) slot.classList.remove("uploading", "loaded");
+      if (titleEl) titleEl.textContent = "⚠ Error al subir — toca para reintentar";
+      if (subEl) subEl.textContent = err.message || "Inténtalo de nuevo";
+      showToast(err.message || "Error al subir el archivo", true);
+    }
+  }
+
   function setImportModalMode(mode) {
     if (!["file", "url", "modder"].includes(mode)) mode = "file";
     state.pendingImportMode = mode;
@@ -2648,6 +2718,7 @@
     const isUrl = mode === "url";
     const isModder = mode === "modder";
 
+    if ($("modFileBlock")) $("modFileBlock").classList.toggle("hidden", !isFile);
     if ($("modUrlBlock")) $("modUrlBlock").classList.toggle("hidden", !isUrl);
     if ($("modStemsBlock")) $("modStemsBlock").classList.toggle("hidden", !isModder);
     if ($("modStandardAudioOpts")) $("modStandardAudioOpts").classList.toggle("hidden", isModder);
@@ -2656,20 +2727,24 @@
     if (isFile) {
       const batchLen = (state.pendingBatchFiles && state.pendingBatchFiles.length) || 0;
       $("modalImportTitle").textContent = batchLen > 1 ? `Importar lote (${batchLen} canciones)` : "Importar canción local";
-      if ($("modalFileLabel")) {
-        $("modalFileLabel").classList.toggle("hidden", !state.pendingImportFile || batchLen > 1);
-      }
+      if ($("modalFileLabel")) $("modalFileLabel").classList.add("hidden");
       if ($("modBatchNote")) $("modBatchNote").classList.toggle("hidden", batchLen <= 1);
+      if ($("modInpArtist") && $("modInpArtist").value.trim() === "FNF Modder") $("modInpArtist").value = "Mi Música";
+      syncModFileSlotUI();
       $("btnConfirmImport").textContent = batchLen > 1 ? `Procesar ${batchLen} canciones en fila` : "Procesar con IA v8.8";
     } else if (isUrl) {
       $("modalImportTitle").textContent = "Importar desde YouTube / URL";
       if ($("modalFileLabel")) $("modalFileLabel").classList.add("hidden");
       if ($("modBatchNote")) $("modBatchNote").classList.add("hidden");
+      if ($("modInpArtist") && $("modInpArtist").value.trim() === "FNF Modder") $("modInpArtist").value = "";
       $("btnConfirmImport").textContent = "Descargar e integrar con IA v8.8";
     } else {
       $("modalImportTitle").textContent = "Modo Modder — Pistas separadas (BF / Rival / Inst)";
       if ($("modalFileLabel")) $("modalFileLabel").classList.add("hidden");
       if ($("modBatchNote")) $("modBatchNote").classList.add("hidden");
+      if ($("modInpArtist") && (!$("modInpArtist").value.trim() || $("modInpArtist").value.trim() === "Mi Música")) {
+        $("modInpArtist").value = "FNF Modder";
+      }
       $("btnConfirmImport").textContent = "Generar chart Modder al 100%";
     }
     syncModalCharPreviews();
@@ -3942,6 +4017,24 @@
         const btn = e.target.closest("button");
         if (!btn) return;
         setImportModalMode(btn.dataset.impmode);
+      };
+    }
+    if ($("modFileInput")) {
+      $("modFileInput").onchange = (e) => {
+        if (e.target.files && e.target.files.length) uploadFilesInsideModal(e.target.files);
+        e.target.value = "";
+      };
+    }
+    const slotMF = $("slotModFile");
+    if (slotMF) {
+      slotMF.ondragover = (e) => { e.preventDefault(); slotMF.classList.add("uploading"); };
+      slotMF.ondragleave = () => slotMF.classList.remove("uploading");
+      slotMF.ondrop = (e) => {
+        e.preventDefault();
+        slotMF.classList.remove("uploading");
+        if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length) {
+          uploadFilesInsideModal(e.dataTransfer.files);
+        }
       };
     }
     if ($("modStemInstInput")) $("modStemInstInput").onchange = (e) => { if (e.target.files && e.target.files[0]) uploadModderStem("inst", e.target.files[0]); e.target.value = ""; };
