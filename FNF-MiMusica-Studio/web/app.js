@@ -4048,6 +4048,14 @@
         sendAiChatMessage(btn.dataset.aichip);
       };
     }
+    const aiDrawer = document.querySelector(".ai-style-drawer");
+    if (aiDrawer) {
+      aiDrawer.addEventListener("toggle", () => {
+        if (aiDrawer.open) {
+          setTimeout(() => aiDrawer.scrollIntoView({ behavior: "smooth", block: "end" }), 30);
+        }
+      });
+    }
 
     $("btnCancelImport").onclick = () => $("importModal").classList.add("hidden");
     $("btnConfirmImport").onclick = confirmImport;

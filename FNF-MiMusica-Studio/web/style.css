@@ -857,6 +857,9 @@ html, body {
   flex-direction: column;
   gap: 10px;
 }
+.settings-form > * {
+  flex-shrink: 0;
+}
 
 .field-row { display: flex; flex-direction: column; gap: 4px; }
 .field-2col { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
@@ -4007,7 +4010,8 @@ kbd {
   border-radius: 9px;
   background: rgba(15, 23, 42, 0.45);
   border: 1px solid var(--border);
-  overflow: hidden;
+  overflow: visible;
+  flex-shrink: 0;
 }
 .ai-style-drawer summary {
   padding: 8px 11px;
