@@ -2,6 +2,11 @@
 
 All notable changes to **FNF MiMusica Studio** are documented here.
 
+## [v8.5.1] — Real In-Game FNF Character Previews (37/37) & Custom Skin Auto-Discovery
+### Added
+- **100% Real In-Game Character Sprites for All 37 Skins (`engine/char_previews.py` + `web/char_previews/*.png`):** Replaced placeholder SVG avatars with authentic `160×160` transparent PNG idle portraits extracted directly from official Friday Night Funkin' **Sparrow** (`.png + .xml`), **Packer** (`.png + .txt`), and **Adobe Animate Texture Atlas** (`Animation.json + spritemap*.json/png`) character assets — including *Girlfriend Pixel*, *Nene Navidad*, *Tankman Bloody*, *Parents Christmas*, *Pico Holding Nene*, *Boyfriend Navidad*, and all Dark/Limo/Pixel variants (works on both PC and Mobile Colab!).
+- **Automatic Custom Skin Support & Mod Auto-Discovery (`get_characters_with_custom_mods`):** Scans `mods/*/data/characters/*.json` (V-Slice) and `mods/*/characters/*.json` (Psych Engine) automatically so whenever a player drops a custom skin mod into `mods/`, it immediately appears in the character selectors AND renders its real character idle sprite on the fly.
+
 ## [v8.5.0] — Modder Multi-Stem Mode, Themed Falling Confetti, Visual Skins, Auto-Adapting TV-Head, Mobile Lite Mode & Critical Vocal Fixes
 ### Added
 - **Modder Multi-Stem Mode (`Modo Modder — Pistas BF / Rival / Inst`):** Upload separated `Inst`, `Voices-BF`, and `Voices-Rival` stems directly in the Import Modal (`POST /api/modder/upload-stem` + `POST /api/jobs/process-modder`). Skips Demucs completely, charts Boyfriend (`d=0..3`) strictly from `Voices-BF` and Rival (`d=4..7`) strictly from `Voices-Rival` with zero cross-bleed, supports simultaneous counterpoint duets, and exports untouched character vocals ready to play at 100%.

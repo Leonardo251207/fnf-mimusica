@@ -1,213 +1,677 @@
 """
-Visual Character Skin Preview Service for FNF MiMusica Studio v8.5.
+Real In-Game FNF Character Skin Preview Extractor & Custom Skin Auto-Discovery (v8.5.1).
 
-- On PC where local `funkin-windows-64bit/assets/images/icons/icon-*.png` exists, dynamically
-  crops the neutral portrait frame from the player's own FNF game folder (0 copyrighted sprites
-  stored in Git!) and adds a clean theme badge for variants (Dark, Navidad, Pixel, Limo, etc.).
-- On Google Colab Mobile or when local FNF assets aren't present, generates crisp, unmistakable
-  custom SVG portraits for all 37 selectable characters (11 players, 13 opponents, 13 GFs).
+Extracts the ACTUAL in-game idle character artwork directly from Friday Night Funkin'
+character assets — zero fake/drawn placeholder avatars!
+
+Supports ALL official & custom-mod FNF character formats automatically:
+  1. Custom Mods FIRST (`mods/*/data/characters/<id>.json` or Psych `mods/*/characters/<id>.json`)
+     -> Any custom skin dropped by a player into `mods/` is automatically rendered & previewed!
+  2. Official Local FNF Game (`funkin-windows-64bit/assets/data/characters/<id>.json`)
+     -> Supports `sparrow`, `multisparrow`, `packer`, `animateatlas`, and `multianimateatlas`!
+  3. Pre-extracted Real FNF Previews (`FNF-MiMusica-Studio/web/char_previews/<id>.png`)
+     -> Ensures 100% real in-game character artwork on Google Colab Mobile & fresh installs.
 """
 
+import glob
 import io
+import json
+import math
 import os
+import re
+import xml.etree.ElementTree as ET
 from functools import lru_cache
+
+import numpy as np
 from PIL import Image
 
-from .config import WORKSPACE_DIR
+from .config import WORKSPACE_DIR, MOD_DIR, WEB_DIR, CHARACTERS
 
 
-_LOCAL_ICONS_DIR = os.path.join(WORKSPACE_DIR, "funkin-windows-64bit", "assets", "images", "icons")
-
-# Map character IDs to official icon filename stem (used ONLY if installed locally on user's PC)
-_CHAR_TO_ICON = {
-    "bf": "bf", "bf-dark": "bf", "bf-christmas": "bf", "bf-car": "bf", "bf-holding-gf": "bf",
-    "bf-pixel": "bf-pixel",
-    "pico-playable": "pico", "pico-dark": "pico", "pico-christmas": "pico",
-    "pico-holding-nene": "pico", "pico-pixel": "pico-pixel", "pico": "pico", "pico-speaker": "pico",
-    "dad": "dad",
-    "darnell": "darnell",
-    "spooky": "spooky", "spooky-dark": "spooky",
-    "mom-car": "mom",
-    "parents-christmas": "parents",
-    "monster": "monster",
-    "senpai": "senpai", "senpai-angry": "senpai-angry",
-    "spirit": "spirit",
-    "tankman": "tankman", "tankman-bloody": "tankman-bloody",
-    "gf": "gf", "gf-dark": "gf", "gf-christmas": "gf", "gf-car": "gf",
-    "gf-pixel": "gf", "gf-tankmen": "gf",
-    "nene": "gf", "nene-dark": "gf", "nene-christmas": "gf", "nene-pixel": "gf", "nene-tankmen": "gf",
-    "otis-speaker": "pico",
-}
-
-# Stylized SVG avatar visual traits for ALL 37 characters (works 100% offline & on Mobile Colab!)
-_CHAR_VISUALS = {
-    # Players
-    "bf":                dict(bg="#0c2646", accent="#00e5ff", hair="#00b4ff", skin="#ffe0c2", hat="#ef4444", shirt="#f8fafc", badge=""),
-    "pico-playable":     dict(bg="#2b1e0a", accent="#4ade80", hair="#f97316", skin="#f8d8b8", hat="",        shirt="#22c55e", badge="UZI"),
-    "bf-dark":           dict(bg="#090c1c", accent="#818cf8", hair="#1d4ed8", skin="#cbd5e1", hat="#991b1b", shirt="#334155", badge="DARK"),
-    "pico-dark":         dict(bg="#11101d", accent="#22c55e", hair="#c2410c", skin="#cbd5e1", hat="",        shirt="#15803d", badge="DARK"),
-    "bf-christmas":      dict(bg="#2d0f18", accent="#4ade80", hair="#00b4ff", skin="#ffe0c2", hat="#dc2626", shirt="#16a34a", badge="XMAS"),
-    "pico-christmas":    dict(bg="#2d130e", accent="#fbbf24", hair="#f97316", skin="#f8d8b8", hat="#dc2626", shirt="#15803d", badge="XMAS"),
-    "bf-pixel":          dict(bg="#18223d", accent="#38bdf8", hair="#38bdf8", skin="#fde68a", hat="#ef4444", shirt="#e2e8f0", badge="8-BIT", pixel=True),
-    "pico-pixel":        dict(bg="#231c10", accent="#4ade80", hair="#fb923c", skin="#fde68a", hat="",        shirt="#22c55e", badge="8-BIT", pixel=True),
-    "bf-car":            dict(bg="#2b0f35", accent="#f472b6", hair="#00b4ff", skin="#ffe0c2", hat="#ef4444", shirt="#f8fafc", badge="LIMO"),
-    "bf-holding-gf":     dict(bg="#2e1026", accent="#fb7185", hair="#00b4ff", skin="#ffe0c2", hat="#ef4444", shirt="#f8fafc", badge="+GF"),
-    "pico-holding-nene": dict(bg="#2b1724", accent="#f472b6", hair="#f97316", skin="#f8d8b8", hat="",        shirt="#22c55e", badge="+NENE"),
-    # Opponents
-    "dad":               dict(bg="#231033", accent="#c084fc", hair="#3b0764", skin="#c4b5fd", hat="",        shirt="#1e1b4b", badge="W1", eyes="#ef4444"),
-    "pico":              dict(bg="#2a1d0c", accent="#fb923c", hair="#f97316", skin="#f8d8b8", hat="",        shirt="#22c55e", badge="W3"),
-    "darnell":           dict(bg="#251038", accent="#a855f7", hair="#18181b", skin="#8d5524", hat="",        shirt="#7c3aed", badge="WK1"),
-    "spooky":            dict(bg="#1f1530", accent="#f97316", hair="#f97316", skin="#f8fafc", hat="",        shirt="#111827", badge="DUO", kind="spooky"),
-    "spooky-dark":       dict(bg="#0c0a18", accent="#fb923c", hair="#ea580c", skin="#cbd5e1", hat="",        shirt="#0f172a", badge="DARK", kind="spooky"),
-    "mom-car":           dict(bg="#380d2c", accent="#f472b6", hair="#701a75", skin="#d8b4fe", hat="",        shirt="#dc2626", badge="W4", eyes="#ef4444"),
-    "parents-christmas": dict(bg="#2d0f22", accent="#f43f5e", hair="#581c87", skin="#d8b4fe", hat="#dc2626", shirt="#991b1b", badge="DUO"),
-    "monster":           dict(bg="#292407", accent="#facc15", hair="#facc15", skin="#fde047", hat="",        shirt="#18181b", badge="LEMON", kind="monster"),
-    "senpai":            dict(bg="#2a192e", accent="#f472b6", hair="#f59e0b", skin="#fde68a", hat="",        shirt="#60a5fa", badge="8-BIT", pixel=True),
-    "senpai-angry":      dict(bg="#360e19", accent="#f43f5e", hair="#d97706", skin="#fca5a5", hat="",        shirt="#3b82f6", badge="MAD", pixel=True),
-    "spirit":            dict(bg="#38071f", accent="#fb7185", hair="#ff2e93", skin="#fda4af", hat="",        shirt="#be123c", badge="GHOST", pixel=True, kind="spirit"),
-    "tankman":           dict(bg="#1a1d24", accent="#e2e8f0", hair="#0f172a", skin="#f8fafc", hat="#111827", shirt="#18181b", badge="W7", kind="tankman"),
-    "tankman-bloody":    dict(bg="#2b0c12", accent="#ef4444", hair="#0f172a", skin="#fecaca", hat="#111827", shirt="#450a0a", badge="BLOOD", kind="tankman"),
-    # Girlfriends / Speakers
-    "gf":                dict(bg="#360c18", accent="#fb7185", hair="#7c2d12", skin="#ffe0c2", hat="",        shirt="#dc2626", badge="GF"),
-    "nene":              dict(bg="#300f28", accent="#ec4899", hair="#18181b", skin="#f5d0b5", hat="",        shirt="#db2777", badge="NENE"),
-    "gf-dark":           dict(bg="#140914", accent="#f43f5e", hair="#431407", skin="#cbd5e1", hat="",        shirt="#991b1b", badge="DARK"),
-    "nene-dark":         dict(bg="#140a1a", accent="#d946ef", hair="#09090b", skin="#cbd5e1", hat="",        shirt="#86198f", badge="DARK"),
-    "gf-christmas":      dict(bg="#2e0f14", accent="#4ade80", hair="#7c2d12", skin="#ffe0c2", hat="#dc2626", shirt="#dc2626", badge="XMAS"),
-    "nene-christmas":    dict(bg="#2c0f1d", accent="#4ade80", hair="#18181b", skin="#f5d0b5", hat="#dc2626", shirt="#db2777", badge="XMAS"),
-    "gf-pixel":          dict(bg="#2b1224", accent="#fb7185", hair="#9a3412", skin="#fde68a", hat="",        shirt="#ef4444", badge="8-BIT", pixel=True),
-    "nene-pixel":        dict(bg="#261229", accent="#f472b6", hair="#18181b", skin="#fde68a", hat="",        shirt="#ec4899", badge="8-BIT", pixel=True),
-    "gf-car":            dict(bg="#330e2b", accent="#f472b6", hair="#7c2d12", skin="#ffe0c2", hat="",        shirt="#dc2626", badge="LIMO"),
-    "gf-tankmen":        dict(bg="#22191c", accent="#f87171", hair="#7c2d12", skin="#ffe0c2", hat="",        shirt="#b91c1c", badge="W7"),
-    "nene-tankmen":      dict(bg="#221726", accent="#e879f9", hair="#18181b", skin="#f5d0b5", hat="",        shirt="#a21caf", badge="W7"),
-    "pico-speaker":      dict(bg="#241c0d", accent="#4ade80", hair="#f97316", skin="#f8d8b8", hat="",        shirt="#22c55e", badge="SPK"),
-    "otis-speaker":      dict(bg="#172419", accent="#84cc16", hair="#18181b", skin="#8d5524", hat="",        shirt="#4d7c0f", badge="OTIS"),
-}
+_FNF_ASSETS_DIR = os.path.join(WORKSPACE_DIR, "funkin-windows-64bit", "assets")
+_FNF_MODS_DIR = os.path.join(WORKSPACE_DIR, "funkin-windows-64bit", "mods")
+_BUNDLED_PREVIEWS_DIR = os.path.join(WEB_DIR, "char_previews")
 
 
-def _build_svg_portrait(char_id: str) -> bytes:
-    v = _CHAR_VISUALS.get(char_id, dict(bg="#141b2d", accent="#38bdf8", hair="#3b82f6", skin="#fde0c2", hat="", shirt="#334155", badge="FNF"))
-    bg = v["bg"]
-    acc = v["accent"]
-    hair = v["hair"]
-    skin = v["skin"]
-    hat = v.get("hat", "")
-    shirt = v["shirt"]
-    badge = v.get("badge", "")
-    kind = v.get("kind", "human")
-    eyes = v.get("eyes", "#0f172a")
-    is_px = bool(v.get("pixel", False))
-
-    parts = [
-        f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96" width="96" height="96">',
-        f'<defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1">'
-        f'<stop offset="0%" stop-color="{bg}"/><stop offset="100%" stop-color="#070a12"/></linearGradient></defs>',
-        '<rect width="96" height="96" rx="14" fill="url(#g)"/>',
-        f'<circle cx="48" cy="48" r="38" fill="{acc}" opacity="0.14"/>',
-    ]
-
-    if kind == "spooky":
-        # Skid (skeleton) + Pump (pumpkin) side-by-side!
-        parts.append('<ellipse cx="32" cy="54" rx="16" ry="17" fill="#f8fafc" stroke="#0f172a" stroke-width="2.5"/>')
-        parts.append('<circle cx="26" cy="52" r="4" fill="#0f172a"/><circle cx="38" cy="52" r="4" fill="#0f172a"/>')
-        parts.append('<path d="M25 63 Q32 68 39 63" stroke="#0f172a" stroke-width="2.5" fill="none"/>')
-        parts.append('<ellipse cx="64" cy="46" rx="17" ry="16" fill="#f97316" stroke="#7c2d12" stroke-width="2.5"/>')
-        parts.append('<rect x="61" y="25" width="6" height="8" rx="2" fill="#15803d"/>')
-        parts.append('<polygon points="55,44 60,39 63,46" fill="#0f172a"/><polygon points="73,44 68,39 65,46" fill="#0f172a"/>')
-        parts.append('<path d="M55 54 L60 51 L64 55 L68 51 L73 54" stroke="#0f172a" stroke-width="2.5" fill="none"/>')
-    elif kind == "monster":
-        # Lemon Demon head!
-        parts.append('<path d="M48 16 C64 20 72 34 70 54 C68 72 58 80 48 80 C38 80 28 72 26 54 C24 34 32 20 48 16 Z" fill="#fde047" stroke="#854d0e" stroke-width="2.5"/>')
-        parts.append('<circle cx="38" cy="42" r="6" fill="#0f172a"/><circle cx="58" cy="42" r="6" fill="#0f172a"/>')
-        parts.append('<circle cx="38" cy="42" r="2.2" fill="#ef4444"/><circle cx="58" cy="42" r="2.2" fill="#ef4444"/>')
-        parts.append('<path d="M31 58 Q48 73 65 58 Z" fill="#991b1b" stroke="#0f172a" stroke-width="2"/>')
-    elif kind == "tankman":
-        # Black tactical helmet + glowing white visor + bold grin
-        parts.append(f'<rect x="24" y="66" width="48" height="28" rx="10" fill="{shirt}"/>')
-        parts.append(f'<circle cx="48" cy="46" r="24" fill="{hat}" stroke="#475569" stroke-width="2.5"/>')
-        parts.append(f'<rect x="30" y="34" width="36" height="14" rx="5" fill="{skin}" stroke="#0f172a" stroke-width="2"/>')
-        parts.append('<line x1="48" y1="34" x2="48" y2="48" stroke="#0f172a" stroke-width="2.5"/>')
-        parts.append(f'<path d="M36 56 Q48 65 60 56" stroke="{skin}" stroke-width="3" fill="none" stroke-linecap="round"/>')
-    elif kind == "spirit":
-        # Pixel ghostly crimson face
-        parts.append('<rect x="26" y="18" width="44" height="54" fill="#ff2e93" opacity="0.9"/>')
-        parts.append('<rect x="32" y="24" width="32" height="42" fill="#fda4af"/>')
-        parts.append('<rect x="36" y="34" width="8" height="10" fill="#4c0519"/><rect x="52" y="34" width="8" height="10" fill="#4c0519"/>')
-        parts.append('<rect x="38" y="50" width="20" height="10" fill="#4c0519"/>')
-    else:
-        # Crisp FNF-style character portrait (supports Pixel mode cleanly!)
-        r_head = "4" if is_px else "21"
-        parts.append(f'<rect x="22" y="66" width="52" height="30" rx="{"4" if is_px else "14"}" fill="{shirt}"/>')
-        # Hair back
-        parts.append(f'<rect x="22" y="20" width="52" height="34" rx="{"3" if is_px else "16"}" fill="{hair}"/>')
-        # Face
-        parts.append(f'<rect x="27" y="30" width="42" height="38" rx="{r_head}" fill="{skin}" stroke="#0f172a" stroke-width="2"/>')
-        # Spiky hair fringe
-        if is_px:
-            parts.append(f'<rect x="24" y="20" width="48" height="14" fill="{hair}"/>')
-            parts.append(f'<rect x="20" y="26" width="12" height="12" fill="{hair}"/>')
-        else:
-            parts.append(f'<path d="M22 38 Q26 16 48 16 Q72 16 74 36 L66 32 L58 37 L48 30 L38 37 L30 32 Z" fill="{hair}"/>')
-        # Hat (BF cap or Santa hat!)
-        if hat:
-            parts.append(f'<path d="M24 30 Q48 12 72 28 L78 33 L24 33 Z" fill="{hat}" stroke="#0f172a" stroke-width="2"/>')
-            if badge == "XMAS":
-                parts.append('<rect x="23" y="28" width="50" height="6" rx="3" fill="#ffffff"/>')
-                parts.append('<circle cx="74" cy="24" r="5" fill="#ffffff"/>')
-        # Eyes + Smile
-        parts.append(f'<ellipse cx="40" cy="48" rx="3.8" ry="5.2" fill="{eyes}"/>')
-        parts.append(f'<ellipse cx="56" cy="48" rx="3.8" ry="5.2" fill="{eyes}"/>')
-        parts.append('<path d="M40 59 Q48 64 56 59" stroke="#0f172a" stroke-width="2.4" fill="none" stroke-linecap="round"/>')
-
-    if badge:
-        parts.append(
-            f'<rect x="50" y="72" width="40" height="17" rx="5" fill="#090d18" stroke="{acc}" stroke-width="1.5"/>'
-            f'<text x="70" y="84" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" '
-            f'font-size="9.5" font-weight="800" fill="{acc}">{badge}</text>'
-        )
-
-    parts.append(f'<rect x="1.5" y="1.5" width="93" height="93" rx="13" fill="none" stroke="{acc}" stroke-width="2" opacity="0.55"/>')
-    parts.append('</svg>')
-    return "".join(parts).encode("utf-8")
+def _search_roots() -> list[str]:
+    """Return ordered asset roots: custom mods first (for user custom skins!), then official FNF assets."""
+    roots = []
+    if os.path.isdir(MOD_DIR):
+        roots.append(MOD_DIR)
+    if os.path.isdir(_FNF_MODS_DIR):
+        try:
+            for entry in sorted(os.listdir(_FNF_MODS_DIR)):
+                p = os.path.join(_FNF_MODS_DIR, entry)
+                if os.path.isdir(p) and os.path.normcase(p) != os.path.normcase(MOD_DIR):
+                    roots.append(p)
+        except OSError:
+            pass
+    if os.path.isdir(_FNF_ASSETS_DIR):
+        roots.append(_FNF_ASSETS_DIR)
+    return roots
 
 
-@lru_cache(maxsize=64)
-def get_character_preview_bytes(char_id: str) -> tuple[bytes, str]:
-    """
-    Return `(image_bytes, content_type)` for a character ID.
-    Uses local FNF icon PNG (left neutral face) on PC when installed for base characters,
-    and rich custom SVG portraits everywhere else (including Mobile Colab!).
-    """
-    cid = str(char_id or "bf").strip().lower()
-    # Use real FNF icon PNG on PC for base characters whose exact icon exists on disk
-    exact_local_only = {
-        "bf", "bf-pixel", "pico", "pico-playable", "pico-pixel", "dad", "darnell",
-        "spooky", "mom-car", "parents-christmas", "monster", "senpai",
-        "senpai-angry", "spirit", "tankman", "tankman-bloody", "gf",
-    }
-    if cid in exact_local_only and os.path.isdir(_LOCAL_ICONS_DIR):
-        stem = _CHAR_TO_ICON.get(cid, cid)
-        ico_path = os.path.join(_LOCAL_ICONS_DIR, f"icon-{stem}.png")
-        if os.path.isfile(ico_path):
+def _resolve_asset_candidates(asset_path: str, base_root: str) -> list[str]:
+    """Resolve V-Slice/Psych `assetPath` like `shared:characters/bf` or `characters/gfPixel`."""
+    if not asset_path:
+        return []
+    raw = str(asset_path).strip().replace("\\", "/")
+    lib = ""
+    rel = raw
+    if ":" in raw:
+        lib, rel = raw.split(":", 1)
+    rel = rel.lstrip("/")
+
+    cands = []
+    search_bases = [base_root]
+    if os.path.isdir(_FNF_ASSETS_DIR) and os.path.normcase(base_root) != os.path.normcase(_FNF_ASSETS_DIR):
+        search_bases.append(_FNF_ASSETS_DIR)
+
+    for sb in search_bases:
+        if lib:
+            cands.append(os.path.join(sb, lib, "images", rel))
+            cands.append(os.path.join(sb, lib, rel))
+        cands.append(os.path.join(sb, "images", rel))
+        cands.append(os.path.join(sb, "shared", "images", rel))
+        for sub in ("week1", "week2", "week3", "week4", "week5", "week6", "week7", "weekend1"):
+            cands.append(os.path.join(sb, sub, "images", rel))
+    # Deduplicate preserving order
+    seen = set()
+    out = []
+    for c in cands:
+        nc = os.path.normcase(c)
+        if nc not in seen:
+            seen.add(nc)
+            out.append(c)
+    return out
+
+
+def _pick_idle_animation(char_data: dict, char_id: str) -> tuple[str, str | None, list[int]]:
+    """Choose the most iconic idle/dance animation `(prefix, override_assetPath, frameIndices)`."""
+    anims = char_data.get("animations") or []
+    if not anims:
+        return ("idle", None, [])
+
+    cid_low = char_id.lower()
+    want_order = []
+    if "bloody" in cid_low:
+        want_order.append("idle-bloody")
+    want_order.extend(["idle", "danceleft", "danceright", "idle-alt", "idle-loop"])
+
+    by_name = {str(a.get("name") or "").strip().lower(): a for a in anims}
+    chosen = None
+    for wn in want_order:
+        if wn in by_name:
+            chosen = by_name[wn]
+            break
+    if chosen is None:
+        chosen = anims[0]
+
+    prefix = str(chosen.get("prefix") or chosen.get("name") or "idle").strip()
+    anim_asset = chosen.get("assetPath")
+    f_idx = chosen.get("frameIndices") or []
+    return (prefix, anim_asset, f_idx)
+
+
+# =============================================================================
+# 1) SPARROW (.png + .xml) EXTRACTOR
+# =============================================================================
+def _extract_sparrow_frame(base_path: str, prefix: str, frame_indices: list[int]) -> Image.Image | None:
+    png_p = base_path if base_path.lower().endswith(".png") else base_path + ".png"
+    xml_p = os.path.splitext(png_p)[0] + ".xml"
+    if not (os.path.isfile(png_p) and os.path.isfile(xml_p)):
+        return None
+    try:
+        tree = ET.parse(xml_p)
+        root = tree.getroot()
+        subs = list(root.findall("SubTexture"))
+        if not subs:
+            return None
+        pref_low = (prefix or "").lower()
+        matches = [el for el in subs if (el.attrib.get("name") or "").lower().startswith(pref_low)]
+        if not matches and pref_low:
+            matches = [el for el in subs if pref_low in (el.attrib.get("name") or "").lower()]
+        if not matches:
+            matches = [el for el in subs if "idle" in (el.attrib.get("name") or "").lower()] or subs
+
+        pick_idx = 0
+        if frame_indices:
             try:
-                im = Image.open(ico_path).convert("RGBA")
-                w, h = im.size
-                # Standard FNF icon sheet is 2 frames side-by-side (neutral | losing) -> crop left half!
-                if w >= h * 1.6:
-                    im = im.crop((0, 0, w // 2, h))
-                # Trim transparent margin and center nicely onto a clean dark-accented 96x96 badge
-                bbox = im.getbbox()
-                if bbox:
-                    im = im.crop(bbox)
-                v = _CHAR_VISUALS.get(cid, {"bg": "#111827", "accent": "#38bdf8"})
-                canvas = Image.new("RGBA", (96, 96), v["bg"])
-                im.thumbnail((80, 80), Image.Resampling.NEAREST if v.get("pixel") else Image.Resampling.LANCZOS)
-                ox = (96 - im.width) // 2
-                oy = (96 - im.height) // 2
-                canvas.alpha_composite(im, (ox, oy))
-                buf = io.BytesIO()
-                canvas.save(buf, format="PNG", optimize=True)
-                return buf.getvalue(), "image/png"
+                fi = int(frame_indices[0])
+                if 0 <= fi < len(matches):
+                    pick_idx = fi
             except Exception:
                 pass
+        el = matches[pick_idx]
+        x = int(float(el.attrib.get("x", 0)))
+        y = int(float(el.attrib.get("y", 0)))
+        w = int(float(el.attrib.get("width", 0)))
+        h = int(float(el.attrib.get("height", 0)))
+        if w <= 0 or h <= 0:
+            return None
 
-    return _build_svg_portrait(cid), "image/svg+xml"
+        sheet = Image.open(png_p).convert("RGBA")
+        crop = sheet.crop((x, y, x + w, y + h))
+        if str(el.attrib.get("rotated", "")).lower() == "true":
+            crop = crop.transpose(Image.Transpose.ROTATE_90)
+        return crop
+    except Exception:
+        return None
+
+
+# =============================================================================
+# 2) PACKER (.png + .txt, e.g. Spirit) EXTRACTOR
+# =============================================================================
+def _extract_packer_frame(base_path: str, prefix: str) -> Image.Image | None:
+    png_p = base_path if base_path.lower().endswith(".png") else base_path + ".png"
+    txt_p = os.path.splitext(png_p)[0] + ".txt"
+    if not (os.path.isfile(png_p) and os.path.isfile(txt_p)):
+        return None
+    try:
+        entries = []
+        with open(txt_p, "r", encoding="utf-8-sig", errors="ignore") as f:
+            for line in f:
+                if "=" not in line:
+                    continue
+                name, coords = line.split("=", 1)
+                parts = [int(float(v)) for v in coords.strip().split()[:4]]
+                if len(parts) == 4:
+                    entries.append((name.strip(), parts))
+        if not entries:
+            return None
+        pref_low = (prefix or "").lower()
+        chosen = next((e for e in entries if e[0].lower().startswith(pref_low)), None)
+        if chosen is None:
+            chosen = next((e for e in entries if "idle" in e[0].lower()), entries[0])
+        x, y, w, h = chosen[1]
+        sheet = Image.open(png_p).convert("RGBA")
+        return sheet.crop((x, y, x + w, y + h))
+    except Exception:
+        return None
+
+
+# =============================================================================
+# 3) ADOBE ANIMATE TEXTURE ATLAS (Animation.json + spritemap*.json/png) COMPOSITOR
+# =============================================================================
+def _parse_matrix(elem: dict) -> np.ndarray:
+    """Convert Adobe Animate MX (6-float) or M3D (16-float) into a 3x3 affine matrix."""
+    mx = elem.get("MX")
+    if isinstance(mx, list) and len(mx) >= 6:
+        a, b, c, d, tx, ty = [float(v) for v in mx[:6]]
+        return np.array([[a, c, tx], [b, d, ty], [0.0, 0.0, 1.0]], dtype=np.float64)
+    m3d = elem.get("M3D")
+    if isinstance(m3d, list) and len(m3d) >= 16:
+        a, b = float(m3d[0]), float(m3d[1])
+        c, d = float(m3d[4]), float(m3d[5])
+        tx, ty = float(m3d[12]), float(m3d[13])
+        return np.array([[a, c, tx], [b, d, ty], [0.0, 0.0, 1.0]], dtype=np.float64)
+    return np.eye(3, dtype=np.float64)
+
+
+def _timeline_duration(tl: dict) -> int:
+    max_end = 1
+    for layer in (tl.get("L") or []):
+        for fr in (layer.get("FR") or []):
+            end = int(fr.get("I", 0)) + max(1, int(fr.get("DU", 1)))
+            if end > max_end:
+                max_end = end
+    return max_end
+
+
+def _find_frame_at(layer: dict, f_idx: int) -> dict | None:
+    for fr in (layer.get("FR") or []):
+        i0 = int(fr.get("I", 0))
+        du = max(1, int(fr.get("DU", 1)))
+        if i0 <= f_idx < i0 + du:
+            return fr
+    return None
+
+
+def _parse_color_alpha(elem: dict, parent_alpha: float = 1.0) -> float:
+    c = elem.get("C")
+    if not isinstance(c, dict):
+        return parent_alpha
+    mode = str(c.get("M") or "")
+    if mode == "CA":
+        return parent_alpha * float(c.get("AM", 1.0))
+    if mode == "AD":
+        return parent_alpha * float(c.get("AM", 1.0))
+    return parent_alpha
+
+
+def _extract_animate_atlas_frame(atlas_dir: str, prefix: str, frame_indices: list[int]) -> Image.Image | None:
+    anim_p = os.path.join(atlas_dir, "Animation.json")
+    if not os.path.isfile(anim_p):
+        return None
+    try:
+        anim = json.load(open(anim_p, "r", encoding="utf-8-sig"))
+    except Exception:
+        return None
+
+    # Load all spritemap*.json + matching spritemap*.png
+    sprites = {}  # name -> (PIL Image, w, h)
+    sm_jsons = sorted(glob.glob(os.path.join(atlas_dir, "spritemap*.json")))
+    if not sm_jsons:
+        return None
+
+    loaded_sheets = {}
+    for sm_j in sm_jsons:
+        sm_png = os.path.splitext(sm_j)[0] + ".png"
+        if not os.path.isfile(sm_png):
+            continue
+        try:
+            sm_data = json.load(open(sm_j, "r", encoding="utf-8-sig"))
+            sheet = Image.open(sm_png).convert("RGBA")
+            loaded_sheets[sm_png] = sheet
+            for entry in (sm_data.get("ATLAS", {}).get("SPRITES") or []):
+                sp = entry.get("SPRITE") or {}
+                sname = str(sp.get("name", ""))
+                x, y, w, h = int(sp.get("x", 0)), int(sp.get("y", 0)), int(sp.get("w", 0)), int(sp.get("h", 0))
+                if not sname or w <= 0 or h <= 0:
+                    continue
+                crop = sheet.crop((x, y, x + w, y + h))
+                if sp.get("rotated"):
+                    crop = crop.transpose(Image.Transpose.ROTATE_90)
+                sprites[sname] = crop
+        except Exception:
+            continue
+
+    if not sprites:
+        return None
+
+    # Build Symbol Dictionary
+    sym_map = {}
+    for s in (anim.get("SD", {}).get("S") or []):
+        sn = s.get("SN")
+        if sn:
+            sym_map[sn] = s
+
+    main_tl = (anim.get("AN") or {}).get("TL") or {}
+    main_layers = main_tl.get("L") or []
+
+    # Locate target frame index by matching Frame Label `N` in main timeline
+    pref_low = (prefix or "idle").strip().lower()
+    target_frame = None
+    for layer in main_layers:
+        for fr in (layer.get("FR") or []):
+            fn = str(fr.get("N") or "").strip().lower()
+            if fn and fn == pref_low:
+                target_frame = int(fr.get("I", 0))
+                break
+        if target_frame is not None:
+            break
+    if target_frame is None:
+        for layer in main_layers:
+            for fr in (layer.get("FR") or []):
+                fn = str(fr.get("N") or "").strip().lower()
+                if fn and (fn.startswith(pref_low) or pref_low in fn or "idle" in fn):
+                    target_frame = int(fr.get("I", 0))
+                    break
+            if target_frame is not None:
+                break
+
+    if target_frame is None:
+        target_frame = 0
+    if frame_indices:
+        try:
+            target_frame += int(frame_indices[0])
+        except Exception:
+            pass
+
+    # Collect draw calls (sprite_img, 3x3 world_matrix, alpha) in bottom-to-top painter's order
+    draw_calls = []
+
+    def walk_timeline(tl: dict, f_idx: int, parent_m: np.ndarray, parent_alpha: float, depth: int = 0):
+        if depth > 14 or parent_alpha <= 0.01:
+            return
+        layers = tl.get("L") or []
+        for layer in reversed(layers):
+            if layer.get("LT") == "Clipper":
+                continue
+            fr = _find_frame_at(layer, f_idx)
+            if not fr:
+                continue
+            rel = max(0, f_idx - int(fr.get("I", 0)))
+            for elem in (fr.get("E") or []):
+                if "ASI" in elem:
+                    asi = elem["ASI"]
+                    sname = str(asi.get("N", ""))
+                    sp_img = sprites.get(sname)
+                    if sp_img is None:
+                        continue
+                    em = _parse_matrix(asi)
+                    wm = parent_m @ em
+                    al = _parse_color_alpha(asi, parent_alpha)
+                    if al > 0.01:
+                        draw_calls.append((sp_img, wm, al))
+                elif "SI" in elem:
+                    si = elem["SI"]
+                    sn = si.get("SN")
+                    sym = sym_map.get(sn)
+                    if not sym:
+                        continue
+                    em = _parse_matrix(si)
+                    wm = parent_m @ em
+                    al = _parse_color_alpha(si, parent_alpha)
+                    sym_tl = sym.get("TL") or {}
+                    sym_dur = _timeline_duration(sym_tl)
+                    ff = int(si.get("FF", 0))
+                    lp = str(si.get("LP") or "LP")
+                    if lp == "SF":
+                        child_f = ff
+                    elif lp == "PO":
+                        child_f = min(ff + rel, max(0, sym_dur - 1))
+                    else:
+                        child_f = (ff + rel) % max(1, sym_dur)
+                    walk_timeline(sym_tl, child_f, wm, al, depth + 1)
+
+    walk_timeline(main_tl, target_frame, np.eye(3, dtype=np.float64), 1.0, 0)
+
+    # Fallback: if main timeline had no elements at frame, try direct symbol matching prefix
+    if not draw_calls:
+        for sn, sym in sym_map.items():
+            if pref_low in sn.lower() or "idle" in sn.lower():
+                walk_timeline(sym.get("TL") or {}, 0, np.eye(3, dtype=np.float64), 1.0, 0)
+                if draw_calls:
+                    break
+    if not draw_calls:
+        return None
+
+    # Compute tight world bounding box across all transformed sprite corners
+    min_x, min_y = float("inf"), float("inf")
+    max_x, max_y = float("-inf"), float("-inf")
+    for sp_img, wm, _ in draw_calls:
+        w, h = sp_img.size
+        corners = np.array([[0, w, w, 0], [0, 0, h, h], [1, 1, 1, 1]], dtype=np.float64)
+        tc = wm @ corners
+        min_x = min(min_x, float(tc[0].min()))
+        max_x = max(max_x, float(tc[0].max()))
+        min_y = min(min_y, float(tc[1].min()))
+        max_y = max(max_y, float(tc[1].max()))
+
+    if not (math.isfinite(min_x) and math.isfinite(max_x)):
+        return None
+    bw = int(math.ceil(max_x - min_x)) + 4
+    bh = int(math.ceil(max_y - min_y)) + 4
+    if bw <= 0 or bh <= 0 or bw > 4096 or bh > 4096:
+        return None
+
+    # Downscale oversized canvases slightly before compositing for speed & RAM
+    scale = 1.0
+    if max(bw, bh) > 1400:
+        scale = 1400.0 / max(bw, bh)
+    out_w = max(4, int(math.ceil(bw * scale)))
+    out_h = max(4, int(math.ceil(bh * scale)))
+
+    shift_m = np.array([
+        [scale, 0.0, (-min_x + 2.0) * scale],
+        [0.0, scale, (-min_y + 2.0) * scale],
+        [0.0, 0.0, 1.0],
+    ], dtype=np.float64)
+
+    canvas = Image.new("RGBA", (out_w, out_h), (0, 0, 0, 0))
+    for sp_img, wm, al in draw_calls:
+        full_m = shift_m @ wm
+        try:
+            inv_m = np.linalg.inv(full_m)
+        except np.linalg.LinAlgError:
+            continue
+        # Only rasterize within this sprite's local bounding box on the canvas (10x faster!)
+        sw, sh = sp_img.size
+        corners = np.array([[0, sw, sw, 0], [0, 0, sh, sh], [1, 1, 1, 1]], dtype=np.float64)
+        tc = full_m @ corners
+        x0 = max(0, int(math.floor(tc[0].min())) - 1)
+        y0 = max(0, int(math.floor(tc[1].min())) - 1)
+        x1 = min(out_w, int(math.ceil(tc[0].max())) + 2)
+        y1 = min(out_h, int(math.ceil(tc[1].max())) + 2)
+        pw, ph = x1 - x0, y1 - y0
+        if pw <= 0 or ph <= 0:
+            continue
+
+        # Map patch coords (px, py) -> canvas (px + x0, py + y0) -> source sprite via inv_m
+        patch_to_canvas = np.array([[1.0, 0.0, float(x0)], [0.0, 1.0, float(y0)], [0.0, 0.0, 1.0]], dtype=np.float64)
+        patch_to_src = inv_m @ patch_to_canvas
+        coeffs = (
+            patch_to_src[0, 0], patch_to_src[0, 1], patch_to_src[0, 2],
+            patch_to_src[1, 0], patch_to_src[1, 1], patch_to_src[1, 2],
+        )
+        warped = sp_img.transform((pw, ph), Image.Transform.AFFINE, coeffs, resample=Image.Resampling.BICUBIC)
+        if al < 0.995:
+            r, g, b, a_ch = warped.split()
+            a_ch = a_ch.point(lambda v: int(v * al))
+            warped = Image.merge("RGBA", (r, g, b, a_ch))
+        canvas.alpha_composite(warped, (x0, y0))
+
+    return canvas
+
+
+# =============================================================================
+# UNIFIED CHARACTER EXTRACTION & PORTRAIT FRAMING
+# =============================================================================
+def _find_character_json(char_id: str, mods_only: bool = False) -> tuple[str | None, str | None]:
+    """Return `(json_path, root_dir)` for a character ID across mods and/or official assets."""
+    roots = _search_roots()
+    if mods_only:
+        roots = [r for r in roots if os.path.normcase(r) != os.path.normcase(_FNF_ASSETS_DIR)]
+    for root in roots:
+        for rel in (
+            os.path.join("data", "characters", f"{char_id}.json"),
+            os.path.join("characters", f"{char_id}.json"),
+        ):
+            p = os.path.join(root, rel)
+            if os.path.isfile(p):
+                return p, root
+    return None, None
+
+
+def _frame_portrait(im: Image.Image, is_pixel: bool = False, flip_x: bool = False, size: int = 160) -> bytes:
+    """Trim transparent margins and fit the REAL character sprite cleanly into a crisp square PNG."""
+    im = im.convert("RGBA")
+    bbox = im.getbbox()
+    if bbox:
+        im = im.crop(bbox)
+    if flip_x:
+        im = im.transpose(Image.Transpose.FLIP_LEFT_RIGHT)
+
+    pad = 8
+    max_side = size - pad * 2
+    resample = Image.Resampling.NEAREST if is_pixel else Image.Resampling.LANCZOS
+
+    w, h = im.size
+    if w <= 0 or h <= 0:
+        return b""
+    # If pixel art is tiny (e.g. 40x50), scale up cleanly by integer or nearest-neighbor!
+    scale = min(max_side / float(w), max_side / float(h))
+    nw = max(1, int(round(w * scale)))
+    nh = max(1, int(round(h * scale)))
+    im_resized = im.resize((nw, nh), resample)
+
+    canvas = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    ox = (size - nw) // 2
+    oy = (size - nh) // 2
+    canvas.alpha_composite(im_resized, (ox, oy))
+
+    buf = io.BytesIO()
+    canvas.save(buf, format="PNG", optimize=True)
+    return buf.getvalue()
+
+
+def extract_real_character_png(char_id: str, mods_only: bool = False, size: int = 160) -> bytes | None:
+    """
+    Extract a REAL in-game character idle portrait PNG from `mods/` or `funkin-windows-64bit/assets/`.
+    Supports V-Slice (`sparrow`, `multisparrow`, `packer`, `animateatlas`, `multianimateatlas`)
+    and Psych Engine character JSONs (`image` field + Sparrow XML).
+    """
+    cid = str(char_id or "bf").strip()
+    json_path, root = _find_character_json(cid, mods_only=mods_only)
+    if not json_path or not root:
+        return None
+    try:
+        data = json.load(open(json_path, "r", encoding="utf-8-sig"))
+    except Exception:
+        return None
+
+    is_pixel = bool(data.get("isPixel")) or bool(data.get("no_antialiasing")) or ("pixel" in cid.lower()) or (cid.lower() in ("senpai", "senpai-angry", "spirit"))
+    render_type = str(data.get("renderType") or "").strip().lower()
+    base_asset = str(data.get("assetPath") or data.get("image") or "").strip()
+    prefix, anim_asset, f_idx = _pick_idle_animation(data, cid)
+
+    # Prefer animation-specific assetPath (e.g. tankman-bloody -> shared:characters/tankman/bloody!)
+    asset_order = []
+    if anim_asset:
+        asset_order.append(anim_asset)
+    if base_asset and base_asset not in asset_order:
+        asset_order.append(base_asset)
+
+    raw_im = None
+    for ap in asset_order:
+        for cand in _resolve_asset_candidates(ap, root):
+            if render_type in ("animateatlas", "multianimateatlas") or os.path.isfile(os.path.join(cand, "Animation.json")):
+                raw_im = _extract_animate_atlas_frame(cand, prefix, f_idx)
+            if raw_im is None and (render_type == "packer" or os.path.isfile(cand + ".txt")):
+                raw_im = _extract_packer_frame(cand, prefix)
+            if raw_im is None and os.path.isfile(cand + ".xml"):
+                raw_im = _extract_sparrow_frame(cand, prefix, f_idx)
+            if raw_im is None and os.path.isfile(cand + ".png"):
+                try:
+                    raw_im = Image.open(cand + ".png").convert("RGBA")
+                except Exception:
+                    raw_im = None
+            if raw_im is not None:
+                break
+        if raw_im is not None:
+            break
+
+    if raw_im is None:
+        # Fallback for custom mods that only provide a health icon `icon-<id>.png`
+        icon_id = str((data.get("healthIcon") or {}).get("id") or data.get("healthicon") or cid).strip()
+        for ico_cand in _resolve_asset_candidates(f"icons/icon-{icon_id}", root):
+            png_p = ico_cand + ".png"
+            if os.path.isfile(png_p):
+                try:
+                    im = Image.open(png_p).convert("RGBA")
+                    w, h = im.size
+                    if w >= h * 1.6:
+                        im = im.crop((0, 0, w // 2, h))
+                    raw_im = im
+                    break
+                except Exception:
+                    pass
+
+    if raw_im is None:
+        return None
+    png_bytes = _frame_portrait(raw_im, is_pixel=is_pixel, flip_x=False, size=size)
+    return png_bytes if len(png_bytes) > 100 else None
+
+
+def _build_minimal_fallback_svg(char_id: str) -> bytes:
+    """Ultra-minimal fallback ONLY when an unknown custom ID has zero image/sprite files anywhere."""
+    safe = re.sub(r"[^a-zA-Z0-9 _-]", "", str(char_id or "FNF"))[:14]
+    initials = "".join(w[0].upper() for w in re.split(r"[-_ ]+", safe) if w)[:3] or "FNF"
+    svg = (
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96" width="96" height="96">'
+        '<rect width="96" height="96" rx="14" fill="#0f172a" stroke="#38bdf8" stroke-width="2" stroke-opacity="0.5"/>'
+        f'<text x="48" y="54" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" '
+        f'font-size="24" font-weight="800" fill="#e2e8f0">{initials}</text>'
+        f'<text x="48" y="78" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" '
+        f'font-size="9" font-weight="600" fill="#94a3b8">{safe}</text>'
+        '</svg>'
+    )
+    return svg.encode("utf-8")
+
+
+@lru_cache(maxsize=128)
+def get_character_preview_bytes(char_id: str) -> tuple[bytes, str]:
+    """
+    Return `(image_bytes, content_type)` for ANY character ID (official OR custom mod skin!):
+      1. Custom mod override / custom skin in `mods/*/` (live extracted from its real sprite/XML/Atlas!)
+      2. Pre-extracted real FNF portrait PNG in `web/char_previews/<id>.png` (instant & works on Mobile Colab!)
+      3. Live extraction from local `funkin-windows-64bit/assets/` (official FNF game files)
+      4. Minimal fallback badge only if an unknown ID has no files anywhere.
+    """
+    cid = re.sub(r"[^a-zA-Z0-9_-]", "", str(char_id or "bf").strip())
+    if not cid:
+        cid = "bf"
+
+    # 1. Custom mod character override or brand-new custom skin in `mods/*/`
+    for root in _search_roots():
+        if os.path.normcase(root) == os.path.normcase(_FNF_ASSETS_DIR):
+            continue
+        custom_png = os.path.join(root, "images", "char_previews", f"{cid}.png")
+        if os.path.isfile(custom_png):
+            try:
+                return open(custom_png, "rb").read(), "image/png"
+            except OSError:
+                pass
+    mod_live = extract_real_character_png(cid, mods_only=True)
+    if mod_live:
+        return mod_live, "image/png"
+
+    # 2. Pre-extracted REAL official FNF portrait PNG (`web/char_previews/<id>.png`) — works on PC & Mobile Colab!
+    bundled = os.path.join(_BUNDLED_PREVIEWS_DIR, f"{cid}.png")
+    if os.path.isfile(bundled) and os.path.getsize(bundled) > 200:
+        try:
+            return open(bundled, "rb").read(), "image/png"
+        except OSError:
+            pass
+
+    # 3. Live extraction from local official FNF game files (`funkin-windows-64bit/assets/`)
+    official_live = extract_real_character_png(cid, mods_only=False)
+    if official_live:
+        return official_live, "image/png"
+
+    return _build_minimal_fallback_svg(cid), "image/svg+xml"
+
+
+def get_characters_with_custom_mods() -> dict:
+    """
+    Return the standard `CHARACTERS` catalog enriched with any custom skins
+    installed by the player in `funkin-windows-64bit/mods/*/data/characters/*.json`
+    (or Psych `mods/*/characters/*.json`) so custom skins are immediately selectable
+    AND automatically previewed with their real sprite!
+    """
+    out = {
+        "players": [dict(c) for c in CHARACTERS.get("players", [])],
+        "opponents": [dict(c) for c in CHARACTERS.get("opponents", [])],
+        "girlfriends": [dict(c) for c in CHARACTERS.get("girlfriends", [])],
+    }
+    known_ids = {c["id"] for g in out.values() for c in g}
+
+    custom_found = []
+    for root in _search_roots():
+        if os.path.normcase(root) == os.path.normcase(_FNF_ASSETS_DIR):
+            continue
+        mod_name = os.path.basename(root)
+        for sub in (os.path.join("data", "characters"), "characters"):
+            cdir = os.path.join(root, sub)
+            if not os.path.isdir(cdir):
+                continue
+            for fn in sorted(os.listdir(cdir)):
+                if not fn.endswith(".json"):
+                    continue
+                cid = fn[:-5]
+                if not cid or cid in known_ids:
+                    continue
+                known_ids.add(cid)
+                label = cid
+                try:
+                    d = json.load(open(os.path.join(cdir, fn), "r", encoding="utf-8-sig"))
+                    if d.get("name"):
+                        label = str(d["name"]).strip()
+                except Exception:
+                    pass
+                custom_found.append({"id": cid, "label": f"★ {label} ({mod_name})", "custom": True})
+
+    if custom_found:
+        # Custom skins can be played as Player OR Opponent (and GF if name hints speaker/gf)
+        for item in custom_found:
+            out["players"].append(dict(item))
+            out["opponents"].append(dict(item))
+            low = item["id"].lower()
+            if any(k in low for k in ("gf", "girlfriend", "nene", "speaker", "abot")):
+                out["girlfriends"].append(dict(item))
+    return out
+
+
+def clear_preview_cache():
+    get_character_preview_bytes.cache_clear()

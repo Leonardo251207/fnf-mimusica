@@ -36,7 +36,7 @@ from engine.mod_manager import (
 )
 from engine.pipeline import process_new_song, rebuild_project, process_modder_stems
 from engine.particles import PARTICLE_THEMES
-from engine.char_previews import get_character_preview_bytes
+from engine.char_previews import get_character_preview_bytes, get_characters_with_custom_mods
 from engine.url_importer import (
     probe_media_url,
     download_audio_from_url,
@@ -540,7 +540,7 @@ class StudioHandler(BaseHTTPRequestHandler):
                     "modDir": MOD_DIR,
                     "runtime": get_runtime_info(),
                     "stages": STAGES,
-                    "characters": CHARACTERS,
+                    "characters": get_characters_with_custom_mods(),
                     "particleThemes": PARTICLE_THEMES,
                     "miMusica": list_mi_musica_files(),
                     "modSongs": list_mod_songs(),

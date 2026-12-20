@@ -1682,7 +1682,7 @@
     const img = $(imgId);
     if (!img) return;
     const cid = charId || "bf";
-    img.src = `/api/characters/${encodeURIComponent(cid)}/preview`;
+    img.src = `/api/characters/${encodeURIComponent(cid)}/preview?v=8.5.1`;
     img.alt = cid;
   }
 
@@ -1714,7 +1714,7 @@
       btn.type = "button";
       btn.className = "skin-card" + (ch.id === curVal ? " active" : "");
       btn.title = `${ch.label} (${ch.id})`;
-      btn.innerHTML = `<img src="/api/characters/${encodeURIComponent(ch.id)}/preview" alt="${escapeHtml(ch.label)}" loading="lazy" /><span>${escapeHtml(ch.label)}</span>`;
+      btn.innerHTML = `<img src="/api/characters/${encodeURIComponent(ch.id)}/preview?v=8.5.1" alt="${escapeHtml(ch.label)}" loading="lazy" /><span>${escapeHtml(ch.label)}</span>`;
       btn.onclick = () => {
         if ($(selId)) $(selId).value = ch.id;
         syncStudioCharPreviews();

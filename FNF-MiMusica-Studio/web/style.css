@@ -3443,14 +3443,15 @@ kbd {
   border-color: rgba(96, 165, 250, 0.45);
 }
 .char-thumb {
-  width: 44px;
-  height: 44px;
-  border-radius: 8px;
+  width: 54px;
+  height: 54px;
+  border-radius: 9px;
   object-fit: contain;
-  background: radial-gradient(circle at 50% 45%, rgba(56, 189, 248, 0.14), rgba(15, 23, 42, 0.92));
-  border: 1px solid rgba(148, 163, 184, 0.28);
+  background: radial-gradient(circle at 50% 50%, rgba(148, 163, 184, 0.24), rgba(15, 23, 42, 0.92));
+  border: 1px solid rgba(148, 163, 184, 0.34);
   padding: 2px;
   flex-shrink: 0;
+  filter: drop-shadow(0 2px 5px rgba(0, 0, 0, 0.55));
 }
 .char-slot-info {
   flex: 1;
@@ -3485,7 +3486,7 @@ kbd {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 6px;
-  max-height: 215px;
+  max-height: 270px;
   overflow-y: auto;
   padding-right: 2px;
 }
@@ -3496,7 +3497,7 @@ kbd {
   gap: 4px;
   padding: 6px 4px;
   border-radius: 8px;
-  background: var(--surface);
+  background: radial-gradient(circle at 50% 42%, rgba(148, 163, 184, 0.16), var(--surface) 78%);
   border: 1px solid var(--border);
   cursor: pointer;
   color: var(--text);
@@ -3506,7 +3507,7 @@ kbd {
 .skin-card:hover {
   transform: translateY(-1px);
   border-color: rgba(96, 165, 250, 0.65);
-  background: var(--surface-2);
+  background: radial-gradient(circle at 50% 42%, rgba(96, 165, 250, 0.22), var(--surface-2) 80%);
 }
 .skin-card.active {
   border-color: #38bdf8;
@@ -3514,10 +3515,11 @@ kbd {
   box-shadow: 0 0 12px rgba(56, 189, 248, 0.25);
 }
 .skin-card img {
-  width: 48px;
-  height: 48px;
+  width: 66px;
+  height: 66px;
   object-fit: contain;
   border-radius: 6px;
+  filter: drop-shadow(0 2px 4px rgba(0, 0, 0, 0.5));
 }
 .skin-card span {
   font-size: 10.5px;
