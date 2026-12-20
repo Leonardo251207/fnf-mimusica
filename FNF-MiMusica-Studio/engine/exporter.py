@@ -8,6 +8,7 @@ from .config import SR, MOD_DIR, DEFAULT_SETTINGS, to_haxe_class_name, clean_fnf
 from .banner_gen import generate_song_album_assets, ensure_tv_bezel_asset
 from .lyrics_fetcher import wrap_subtitle_line
 from .particles import detect_particle_theme, ensure_particle_assets
+from .char_previews import get_character_geometry
 
 
 def resolve_vocal_char_ids(player_char: str = "bf", opp_char: str = "dad") -> tuple[str, str]:
@@ -288,7 +289,7 @@ def export_synced_lyrics_json(song_id: str, synced_lines: list, sections: list):
             continue
         t0 = float(ln.get("t0", 0.0))
         t1 = max(t0 + 0.45, float(ln.get("t1", t0 + 2.2)))
-        wrapped = ln.get("wrapped") or wrap_subtitle_line(txt_raw, max_chars=44)
+        wrapped = wrap_subtitle_line(txt_raw, max_chars=36)
         items.append({
             "t0": int(round(t0 * 1000.0)),
             "t1": int(round(t1 * 1000.0)),
@@ -312,6 +313,8 @@ def generate_song_hxc(
     has_lyrics: bool = False,
     dur_ms: int = 180000,
     opp_char: str = "dad",
+    player_char: str = "bf",
+    gf_char: str = "gf",
     particle_theme: str = "roses",
 ) -> str:
     cfg = dict(DEFAULT_SETTINGS)
@@ -333,7 +336,18 @@ def generate_song_hxc(
         eff_particle_theme = "roses"
     particle_pool_sz = 10 if perf_mode == "balanced" else 16
 
-    tv_base_scale, tv_cx_frac, tv_cy_frac = _TV_HEAD_PROFILES.get(str(opp_char or "dad").strip().lower(), (0.94, 0.50, 0.25))
+    opp_geo = get_character_geometry(opp_char)
+    bf_geo = get_character_geometry(player_char)
+    gf_geo = get_character_geometry(gf_char)
+    tv_base_scale = round(float(opp_geo.get("tvScale", 0.90)), 3)
+    tv_cx_frac = round(float(opp_geo.get("tvCx", 0.48)), 3)
+    tv_cy_frac = round(float(opp_geo.get("tvCy", 0.27)), 3)
+    tv_off_x = round(max(-240.0, min(240.0, float(cfg.get("tvOffsetX", 0) or 0))), 1)
+    tv_off_y = round(max(-240.0, min(240.0, float(cfg.get("tvOffsetY", 0) or 0))), 1)
+    tv_scale_mult = round(max(0.50, min(1.55, float(cfg.get("tvScaleMult", 1.0) or 1.0))), 3)
+    opp_drop_y = round(float(opp_geo.get("groundDropY", 0)), 1)
+    bf_drop_y = round(float(bf_geo.get("groundDropY", 0)), 1)
+    gf_drop_y = round(float(gf_geo.get("groundDropY", 0)), 1)
     accent_hx = _hex_to_haxe_int(accent_hex, "0xFF3B82F6")
     safe_dur_ms = max(10000, int(dur_ms or 180000))
     beat_ms = round(60000.0 / max(40.0, float(bpm)), 4)
@@ -421,7 +435,18 @@ class {cls_name} extends Song
   var tvBaseScale:Float = {tv_base_scale};
   var tvHeadCxFrac:Float = {tv_cx_frac};
   var tvHeadCyFrac:Float = {tv_cy_frac};
-  var tvCurScale:Float = {tv_base_scale};
+  var tvManualOffX:Float = {tv_off_x};
+  var tvManualOffY:Float = {tv_off_y};
+  var tvManualScale:Float = {tv_scale_mult};
+  var tvCurScale:Float = {round(tv_base_scale * tv_scale_mult, 3)};
+  var oppGroundDropY:Float = {opp_drop_y};
+  var bfGroundDropY:Float = {bf_drop_y};
+  var gfGroundDropY:Float = {gf_drop_y};
+  var groundedApplied:Bool = false;
+  var hudSafeW:Float = 1280.0;
+  var hudSafeH:Float = 720.0;
+  var hudIsDown:Bool = false;
+  var subBoxW:Int = 680;
   var accentColor:Int = {accent_hx};
   var fallbackDurMs:Float = {safe_dur_ms};
 
@@ -576,12 +601,25 @@ class {cls_name} extends Song
     {{
       var isDown:Bool = false;
       try {{ isDown = Preferences.downscroll; }} catch (e:Dynamic) {{ isDown = false; }}
+      hudIsDown = isDown;
+
+      hudSafeW = FlxG.width;
+      hudSafeH = FlxG.height;
+      try
+      {{
+        if (PlayState.instance.camHUD != null)
+        {{
+          if (PlayState.instance.camHUD.width > 200) hudSafeW = PlayState.instance.camHUD.width;
+          if (PlayState.instance.camHUD.height > 200) hudSafeH = PlayState.instance.camHUD.height;
+        }}
+      }}
+      catch (e:Dynamic) {{}}
 
       if (timerEnabled)
       {{
-        var bw:Int = 310;
-        var bx:Float = (FlxG.width - bw) * 0.5;
-        var by:Float = isDown ? (FlxG.height - 46) : 12;
+        var bw:Int = Std.int(Math.min(300, Math.max(220, hudSafeW * 0.28)));
+        var bx:Float = (hudSafeW - bw) * 0.5;
+        var by:Float = isDown ? (hudSafeH - 44) : 12;
 
         timerBg = new FunkinSprite(bx, by);
         timerBg.makeSolidColor(bw, 30, 0xFF0A0D14);
@@ -610,6 +648,8 @@ class {cls_name} extends Song
 
         timerText = new FlxText(bx, by + 3, bw, '0:00 / ' + formatMMSS(fallbackDurMs), 14);
         timerText.setFormat(Paths.font('vcr.ttf'), 14, 0xFFF4F6FF, 'center', FlxTextBorderStyle.OUTLINE, 0xFF000000);
+        timerText.autoSize = false;
+        timerText.fieldWidth = bw;
         timerText.borderSize = 1.5;
         timerText.scrollFactor.set(0, 0);
         timerText.cameras = [PlayState.instance.camHUD];
@@ -633,12 +673,14 @@ class {cls_name} extends Song
 
         if (lyricLines != null && lyricLines.length > 0)
         {{
-          var sw:Int = 840;
-          var sx:Float = (FlxG.width - sw) * 0.5;
-          var sy:Float = isDown ? 142 : 536;
+          // Mobile-safe centered pill: max 680px & never wider than 68% of camHUD width (zero cutoff!)
+          var sw:Int = Std.int(Math.min(680, Math.max(360, hudSafeW * 0.68)));
+          subBoxW = sw;
+          var sx:Float = (hudSafeW - sw) * 0.5;
+          var sy:Float = isDown ? 148 : (hudSafeH - 196);
 
           subBg = new FunkinSprite(sx, sy);
-          subBg.makeSolidColor(sw, 62, 0xFF090C14);
+          subBg.makeSolidColor(sw, 54, 0xFF080B12);
           subBg.alpha = 0.0;
           subBg.scrollFactor.set(0, 0);
           subBg.cameras = [PlayState.instance.camHUD];
@@ -646,17 +688,19 @@ class {cls_name} extends Song
           PlayState.instance.add(subBg);
 
           subAccent = new FunkinSprite(sx, sy + 4);
-          subAccent.makeSolidColor(5, 54, accentColor);
+          subAccent.makeSolidColor(4, 46, accentColor);
           subAccent.alpha = 0.0;
           subAccent.scrollFactor.set(0, 0);
           subAccent.cameras = [PlayState.instance.camHUD];
           subAccent.zIndex = 946;
           PlayState.instance.add(subAccent);
 
-          subText = new FlxText(sx + 16, sy + 6, sw - 32, '', 20);
-          subText.setFormat(Paths.font('vcr.ttf'), 20, 0xFFFFFFFF, 'center', FlxTextBorderStyle.OUTLINE, 0xFF000000);
-          subText.borderSize = 2.0;
+          subText = new FlxText(sx + 14, sy + 7, sw - 28, '', 18);
+          subText.setFormat(Paths.font('vcr.ttf'), 18, 0xFFFFFFFF, 'center', FlxTextBorderStyle.OUTLINE, 0xFF000000);
+          subText.autoSize = false;
+          subText.fieldWidth = sw - 28;
           subText.wordWrap = true;
+          subText.borderSize = 1.8;
           subText.alpha = 0.0;
           subText.scrollFactor.set(0, 0);
           subText.cameras = [PlayState.instance.camHUD];
@@ -670,25 +714,53 @@ class {cls_name} extends Song
     catch (e:Dynamic) {{}}
   }}
 
+  function ensureCharacterGrounding():Void
+  {{
+    if (groundedApplied) return;
+    if (PlayState.instance == null || PlayState.instance.currentStage == null) return;
+    var st = PlayState.instance.currentStage;
+    var dad = st.getDad();
+    var bf = st.getBoyfriend();
+    var gf = st.getGirlfriend();
+    if (dad == null && bf == null) return;
+    groundedApplied = true;
+    try
+    {{
+      if (dad != null && oppGroundDropY > 0.5)
+      {{
+        if (dad.originalPosition != null) dad.originalPosition.y += oppGroundDropY;
+        dad.y += oppGroundDropY;
+      }}
+      if (bf != null && bfGroundDropY > 0.5)
+      {{
+        if (bf.originalPosition != null) bf.originalPosition.y += bfGroundDropY;
+        bf.y += bfGroundDropY;
+      }}
+      if (gf != null && gfGroundDropY > 0.5)
+      {{
+        if (gf.originalPosition != null) gf.originalPosition.y += gfGroundDropY;
+        gf.y += gfGroundDropY;
+      }}
+    }}
+    catch (e:Dynamic) {{}}
+  }}
+
   function computeTVScale(dad:Dynamic):Float
   {{
-    if (dad == null) return tvBaseScale;
-    var refH:Float = dad.height > 120 ? dad.height : 740.0;
-    var ratio:Float = refH / 740.0;
-    // Smooth sqrt damping so short characters (Pico/Spooky) get a crisp smaller TV and tall ones (Senpai/Mom) never explode
-    var blended:Float = tvBaseScale * (0.55 + 0.45 * ratio);
-    if (blended < 0.66) blended = 0.66;
-    if (blended > 1.14) blended = 1.14;
-    return blended;
+    var s:Float = tvBaseScale * tvManualScale;
+    if (s < 0.45) s = 0.45;
+    if (s > 1.65) s = 1.65;
+    return s;
   }}
 
   function applyTVSizes(s:Float):Void
   {{
     tvCurScale = s;
-    var vw:Int = Std.int(Math.round(266.0 * s));
-    var vh:Int = Std.int(Math.round(160.0 * s));
+    // Exact 340:232 proportions matching tv_bezel.png (inner screen window x=24..284, y=50..206)
     var bw:Int = Std.int(Math.round(310.0 * s));
-    var bh:Int = Std.int(Math.round(256.0 * s));
+    var bh:Int = Std.int(Math.round(212.0 * s));
+    var vw:Int = Std.int(Math.round(238.0 * s));
+    var vh:Int = Std.int(Math.round(143.0 * s));
     if (tvBack != null)
     {{
       tvBack.setGraphicSize(vw + 6, vh + 6);
@@ -804,25 +876,26 @@ class {cls_name} extends Song
     var s:Float = computeTVScale(dad);
     if (Math.abs(s - tvCurScale) > 0.04) applyTVSizes(s);
 
-    var bobY:Float = -tvPulse * (7.5 * s);
-    var headCx:Float = dad.x + (dad.width * tvHeadCxFrac);
-    var headCy:Float = dad.y + (dad.height * tvHeadCyFrac);
-    var bx:Float = headCx - (155.0 * s) + tvTiltX;
-    var by:Float = headCy - (128.0 * s) + tvTiltY + bobY;
+    var bobY:Float = -tvPulse * (7.0 * s);
+    var headCx:Float = dad.x + (dad.width * tvHeadCxFrac) + tvManualOffX;
+    var headCy:Float = dad.y + (dad.height * tvHeadCyFrac) + tvManualOffY;
+    // Center the 310x212 TV screen (inner screen center at x=141*s, y=117*s) right on the head!
+    var bx:Float = headCx - (141.0 * s) + tvTiltX;
+    var by:Float = headCy - (117.0 * s) + tvTiltY + bobY;
 
     if (tvBack != null)
     {{
-      tvBack.setPosition(bx + 20.0 * s, by + 45.0 * s);
+      tvBack.setPosition(bx + 19.0 * s, by + 43.0 * s);
       tvBack.angle = tvAngle;
     }}
     if (tvVideo != null)
     {{
-      tvVideo.setPosition(bx + 22.0 * s, by + 48.0 * s);
+      tvVideo.setPosition(bx + 22.0 * s, by + 46.0 * s);
       tvVideo.angle = tvAngle;
     }}
     if (tvGlow != null)
     {{
-      tvGlow.setPosition(bx + 22.0 * s, by + 47.0 * s);
+      tvGlow.setPosition(bx + 21.0 * s, by + 45.0 * s);
       tvGlow.angle = tvAngle;
     }}
     tvBezel.setPosition(bx, by);
@@ -1004,14 +1077,34 @@ class {cls_name} extends Song
         if (foundIdx >= 0)
         {{
           var cur:Dynamic = lyricLines[foundIdx];
-          subText.text = cur.txt;
+          var txt:String = Std.string(cur.txt != null ? cur.txt : '');
+          var twoLines:Bool = (txt.indexOf('\\n') >= 0) || (txt.length > 34);
+          var fsz:Int = twoLines ? 15 : 18;
+          if (subText.size != fsz) subText.size = fsz;
+          subText.text = txt;
+          var bgH:Int = twoLines ? 56 : 40;
+          var sx:Float = (hudSafeW - subBoxW) * 0.5;
+          var sy:Float = hudIsDown ? 148 : (hudSafeH - 138 - bgH);
           var lineCol:Int = accentColor;
           if (cur.who == 'opp') lineCol = 0xFFFF2E93;
           else if (cur.who == 'bf') lineCol = 0xFF00E5FF;
           else if (cur.who == 'duet') lineCol = 0xFFFACC15;
-          if (subAccent != null) subAccent.color = lineCol;
-          if (subBg != null) subBg.alpha = 0.70;
-          if (subAccent != null) subAccent.alpha = 0.95;
+          if (subBg != null)
+          {{
+            subBg.setPosition(sx, sy);
+            subBg.setGraphicSize(subBoxW, bgH);
+            subBg.updateHitbox();
+            subBg.alpha = 0.64;
+          }}
+          if (subAccent != null)
+          {{
+            subAccent.setPosition(sx, sy + 4);
+            subAccent.setGraphicSize(4, bgH - 8);
+            subAccent.updateHitbox();
+            subAccent.color = lineCol;
+            subAccent.alpha = 0.95;
+          }}
+          subText.setPosition(sx + 14, sy + (twoLines ? 7 : 9));
           subText.alpha = 1.0;
         }}
         else
@@ -1243,6 +1336,7 @@ class {cls_name} extends Song
     pActive = [];
     stageLightsTinted = false;
     hudCreated = false;
+    groundedApplied = false;
     discoWash = null;
     rimTop = null;
     rimBottom = null;
@@ -1308,6 +1402,7 @@ class {cls_name} extends Song
     pActive = [];
     stageLightsTinted = false;
     hudCreated = false;
+    groundedApplied = false;
     discoWash = null;
     rimTop = null;
     rimBottom = null;
@@ -1375,6 +1470,7 @@ class {cls_name} extends Song
     super.onUpdate(event);
     if (PlayState.instance == null || PlayState.instance.cameraFollowPoint == null) return;
 
+    ensureCharacterGrounding();
     ensureDiscoLights();
     ensureParticles();
     ensureBattleHud();
@@ -1885,6 +1981,8 @@ def export_mod_package(
         has_lyrics=(lyrics_count > 0),
         dur_ms=int(round(dur_s * 1000.0)),
         opp_char=opp_char,
+        player_char=player_char,
+        gf_char=gf_char,
         particle_theme=resolved_ptheme if resolved_ptheme != "off" else "roses",
     )
     if hxc_code.count("{") != hxc_code.count("}"):

@@ -401,19 +401,27 @@ def _render_album_cover_262(src_img_path: str, title: str, artist: str, pal: dic
         f_t = _load_font(f_sz, bold=True)
         while f_sz > 12:
             f_t = _load_font(f_sz, bold=True)
-            if draw.textbbox((0, 0), t_txt, font=f_t)[2] <= size - 24:
+            bb_t = draw.textbbox((0, 0), t_txt, font=f_t)
+            if (bb_t[2] - bb_t[0]) <= size - 26:
                 break
             f_sz -= 1
-        draw.text((12, size - 58), t_txt, font=f_t, fill=(255, 255, 255, 255), stroke_width=3, stroke_fill=(0, 0, 0, 255))
+        bb_t = draw.textbbox((0, 0), t_txt, font=f_t)
+        th_t = bb_t[3] - bb_t[1]
+        ty_t = size - 44 - th_t - bb_t[1]
+        draw.text((12 - bb_t[0], ty_t), t_txt, font=f_t, fill=(255, 255, 255, 255), stroke_width=3, stroke_fill=(0, 0, 0, 255))
 
-    # Clean artist tag pill at bottom-left inside cover
+    # Clean artist tag pill at bottom-left inside cover (exact glyph-centered bbox!)
     art_txt = str(artist or "MI MÚSICA").strip().upper()[:22]
     f_art = _load_font(12, bold=False)
     bb = draw.textbbox((0, 0), art_txt, font=f_art)
     aw, ah = bb[2] - bb[0], bb[3] - bb[1]
-    px, py = 12, size - ah - 15
-    draw.rounded_rectangle([px - 5, py - 3, px + aw + 7, py + ah + 4], radius=5, fill=(*c1, 230), outline=(0, 0, 0, 255), width=2)
-    draw.text((px + 1, py), art_txt, font=f_art, fill=(255, 255, 255, 255), stroke_width=1, stroke_fill=(0, 0, 0, 255))
+    pad_x, pad_y = 7, 4
+    pill_h = ah + pad_y * 2
+    pill_w = min(size - 24, aw + pad_x * 2)
+    px = 12
+    py = size - pill_h - 11
+    draw.rounded_rectangle([px, py, px + pill_w, py + pill_h], radius=5, fill=(*c1, 235), outline=(0, 0, 0, 255), width=2)
+    draw.text((px + pad_x - bb[0], py + pad_y - bb[1]), art_txt, font=f_art, fill=(255, 255, 255, 255), stroke_width=1, stroke_fill=(0, 0, 0, 255))
 
     return img
 
@@ -450,39 +458,53 @@ def _render_album_title_sparrow(title: str, subtitle: str, pal: dict, out_png: s
         panel = Image.new("RGBA", (w_frame, h_frame), (0, 0, 0, 0))
         d = ImageDraw.Draw(panel, "RGBA")
 
-        # Choose largest bold font that fits comfortably inside 214px width
-        fsize = 34 if len(lines) == 1 else 28
-        f_title = _load_font(fsize, bold=True)
-        while fsize > 16:
-            f_title = _load_font(fsize, bold=True)
-            max_w = max((d.textbbox((0, 0), ln, font=f_title)[2] for ln in lines), default=0)
-            if max_w <= 208:
-                break
-            fsize -= 2
-
-        line_h = fsize + 4
-        total_h = len(lines) * line_h + 22
-        y_cur = max(8, (h_frame - total_h) // 2 + y_shift)
-
-        for idx, ln in enumerate(lines):
-            bb = d.textbbox((0, 0), ln, font=f_title)
-            tw = bb[2] - bb[0]
-            tx = max(6, (w_frame - tw) // 2)
-            # Bold comic hard drop-shadow in accent color
-            d.text((tx + 3, y_cur + 4), ln, font=f_title, fill=(*c1, 255), stroke_width=4, stroke_fill=(0, 0, 0, 255))
-            # Crisp main text with thick FNF black ink outline
-            fill_c = tint_top if idx == 0 else (255, 255, 255, 255)
-            d.text((tx, y_cur), ln, font=f_title, fill=fill_c, stroke_width=4, stroke_fill=(0, 0, 0, 255))
-            y_cur += line_h
-
-        # Subtitle ribbon ("MI MUSICA" or custom album subtitle)
+        # Subtitle pill metrics first so we reserve guaranteed bottom clearance (ZERO clipping!)
         f_sub = _load_font(13, bold=True)
         bb_s = d.textbbox((0, 0), sub, font=f_sub)
         sw, sh = bb_s[2] - bb_s[0], bb_s[3] - bb_s[1]
-        sx = max(8, (w_frame - sw) // 2)
-        sy = min(h_frame - sh - 8, y_cur + 4)
-        d.rounded_rectangle([sx - 8, sy - 2, sx + sw + 8, sy + sh + 4], radius=6, fill=(*c2, 235), outline=(0, 0, 0, 255), width=2)
-        d.text((sx, sy), sub, font=f_sub, fill=(10, 12, 18, 255))
+        sub_pad_x, sub_pad_y = 9, 4
+        pill_w = min(w_frame - 16, sw + sub_pad_x * 2)
+        pill_h = sh + sub_pad_y * 2
+
+        # Choose largest bold font that fits BOTH horizontally (<= 204px) AND vertically above the subtitle pill!
+        avail_title_h = h_frame - pill_h - 24
+        fsize = 32 if len(lines) == 1 else 26
+        f_title = _load_font(fsize, bold=True)
+        line_bboxes = []
+        while fsize >= 14:
+            f_title = _load_font(fsize, bold=True)
+            line_bboxes = [d.textbbox((0, 0), ln, font=f_title) for ln in lines]
+            max_w = max((bb[2] - bb[0] for bb in line_bboxes), default=0)
+            sum_h = sum((bb[3] - bb[1]) for bb in line_bboxes) + max(0, len(lines) - 1) * 7
+            if max_w <= 204 and sum_h <= avail_title_h:
+                break
+            fsize -= 2
+
+        line_gap = 7
+        title_block_h = sum((bb[3] - bb[1]) for bb in line_bboxes) + max(0, len(lines) - 1) * line_gap
+        total_h = title_block_h + 10 + pill_h
+        y_top = max(8, min(h_frame - total_h - 10, (h_frame - total_h) // 2 + y_shift))
+
+        y_cur = y_top
+        for idx, (ln, bb) in enumerate(zip(lines, line_bboxes)):
+            tw = bb[2] - bb[0]
+            th = bb[3] - bb[1]
+            tx = max(8, (w_frame - tw) // 2) - bb[0]
+            ty = y_cur - bb[1]
+            # Bold comic hard drop-shadow in accent color
+            d.text((tx + 3, ty + 3), ln, font=f_title, fill=(*c1, 255), stroke_width=4, stroke_fill=(0, 0, 0, 255))
+            # Crisp main text with thick FNF black ink outline
+            fill_c = tint_top if idx == 0 else (255, 255, 255, 255)
+            d.text((tx, ty), ln, font=f_title, fill=fill_c, stroke_width=4, stroke_fill=(0, 0, 0, 255))
+            y_cur += th + line_gap
+
+        # Subtitle ribbon ("ALHAN" / artist / custom subtitle) — mathematically centered inside pill with >=10px bottom safety!
+        pill_x = max(8, (w_frame - pill_w) // 2)
+        pill_y = min(h_frame - pill_h - 10, y_cur + 3)
+        d.rounded_rectangle([pill_x, pill_y, pill_x + pill_w, pill_y + pill_h], radius=6, fill=(*c2, 240), outline=(0, 0, 0, 255), width=2)
+        txt_x = pill_x + (pill_w - sw) // 2 - bb_s[0]
+        txt_y = pill_y + (pill_h - sh) // 2 - bb_s[1]
+        d.text((txt_x, txt_y), sub, font=f_sub, fill=(10, 12, 18, 255))
 
         sheet.paste(panel, (x_off, 0), panel)
 

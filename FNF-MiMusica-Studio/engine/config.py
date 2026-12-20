@@ -140,6 +140,9 @@ DEFAULT_SETTINGS = {
     "showTimer": True,          # in-battle song timer & progress bar HUD
     "showSubtitles": True,      # exact synced lyrics HUD during battle
     "tvHeadEnabled": True,      # real-time YouTube video on Rival's TV-Head when video exists
+    "tvOffsetX": 0,             # manual fine-tune X offset (px) for TV-Head
+    "tvOffsetY": 0,             # manual fine-tune Y offset (px) for TV-Head
+    "tvScaleMult": 1.0,         # manual scale multiplier (0.50..1.50) for TV-Head
     "scrollSpeed": {
         "easy": 1.9,
         "normal": 2.4,

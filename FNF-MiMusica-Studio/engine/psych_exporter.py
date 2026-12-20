@@ -359,17 +359,20 @@ function onCreatePost()
   addLuaText("mmCredit")
 
   if #mmLyrics > 0 then
-    makeLuaSprite("mmSubBg", "", 160, 540)
-    makeGraphic("mmSubBg", 960, 56, "070A12")
+    local isDown = false
+    if downscroll then isDown = true end
+    local subY = isDown and 148 or 532
+    makeLuaSprite("mmSubBg", "", 280, subY)
+    makeGraphic("mmSubBg", 720, 52, "070A12")
     setProperty("mmSubBg.alpha", 0.0)
     setObjectCamera("mmSubBg", "hud")
     addLuaSprite("mmSubBg", true)
 
-    makeLuaText("mmSubText", "", 920, 180, 554)
-    setTextSize("mmSubText", 22)
+    makeLuaText("mmSubText", "", 688, 296, subY + 10)
+    setTextSize("mmSubText", 18)
     setTextAlignment("mmSubText", "center")
     setTextColor("mmSubText", "FFFFFF")
-    setTextBorder("mmSubText", 2, "000000")
+    setTextBorder("mmSubText", 1.8, "000000")
     setObjectCamera("mmSubText", "hud")
     addLuaText("mmSubText")
   end

@@ -2,6 +2,21 @@
 
 All notable changes to **FNF MiMusica Studio** are documented here.
 
+## [v8.6.0] — Interactive Director IA Co-Pilot, Auto+Manual TV-Head Calibrator, Floor-Grounded Skins, Mobile-Safe Subtitles, Aligned Albums & Clean Modern UI
+### Added
+- **Modern Interactive Director IA Co-Pilot (`engine/ai_assistant.py` + `POST /api/assistant/chat`):** Upgraded `Director IA` into a full interactive assistant (100% local & offline-safe on PC and Mobile Colab) with a clear capability showcase, live chat thread, quick-start chips, and collapsible 4K style drawer:
+  - **Live Q&A & Error Troubleshooter:** Resolves questions and errors on Android, Psych Engine, YouTube anti-bot, silent voices, Modo Modder, TV-Head, custom skins, playlists, and low-end optimization.
+  - **1-Click Song Diagnostics (`🩺 Diagnosticar`):** Audits the active song's BPM, BF vs Rival share, note density, lyrics, TV-Head, and performance mode.
+  - **Time-Based Manual Note Placement & Editing from Chat:** Places exact arrows/holds (`"Pon flecha arriba de BF en 0:30 con hold de 0.8s"`), stamps BPM-aligned 4K patterns (`"Pon una escalera de BF de 0:40 a 0:44"`), erases ranges, creates duets, and adjusts `% Boyfriend` / `Modo Ligero` / confetti directly with full Undo (`Ctrl+Z`) and automatic playhead jump!
+- **Live Visual TV-Head Calibrator (Auto + Manual):** New live preview canvas in **Portada & TV** (`GET /api/tv-bezel`, `GET /api/characters/<id>/geometry`) rendering the selected Rival's real sprite + retro CRT bezel with real-time `Posición X`, `Posición Y`, and `Tamaño TV` sliders plus 1-click `Auto` reset (`tvOffsetX`, `tvOffsetY`, `tvScaleMult`).
+- **Clean, De-Cluttered Modern UI (PC & Mobile):** Organized settings into airy `.cfg-group` cards, removed redundant topbar chips and noisy essays, replaced long paragraphs with `?` hover info tips, eliminated truncated `<select>` labels, and hid cloud-only ZIP restore button from the local PC sidebar (still available in Colab & Android ZIP modal).
+
+### Fixed
+- **TV-Head Alignment on All Opponents & Custom Skins (`engine/char_previews.py` + `engine/exporter.py`):** Computed exact per-character idle head coordinates inside full `FlxAnimate` / Sparrow bounds (fixing right/high drift on `darnell`, `pico`, `tankman`, `monster`, etc.), corrected `tv_bezel` to its true `340:232` ratio, and added live automatic head detection for any custom skin mod.
+- **Floating Characters Grounded Firmly on the Stage Floor (`ensureCharacterGrounding` in `exporter.py`):** Automatically adjusts `originalPosition.y` and `y` using each character's exact bottom foot gap (`darnell +142px`, `senpai +96px`, `tankman +55px`, `pico-christmas +30px`, `pico-pixel +30px`, `gf-pixel +12px`, plus auto-detection for custom skins) while keeping A-Bot speakers (`nene*`, `otis-speaker`) seated cleanly on A-Bot.
+- **Mobile Subtitles Cut-Off Fix (V-Slice & Psych Engine):** Clamped V-Slice subtitle pills to `<= 68%` of `camHUD.width` (max `680px`), enforced `autoSize = false` + `wordWrap = true`, wrapped lyrics to `<= 36` chars/line (max 2 compact lines), auto-sized pill height & font (`18px`/`15px`), and updated Psych Engine Lua subtitles to `720px` centered with downscroll awareness.
+- **Freeplay Album Cover & Title Badge Clipping (`engine/banner_gen.py`):** Fixed Pillow `textbbox` `bb[0]/bb[1]` glyph-centering math and reserved generous bottom clearance so album titles and artist ribbons (e.g., `ALHAN`) are always centered with zero clipped letters.
+
 ## [v8.5.1] — Real In-Game FNF Character Previews (37/37) & Custom Skin Auto-Discovery
 ### Added
 - **100% Real In-Game Character Sprites for All 37 Skins (`engine/char_previews.py` + `web/char_previews/*.png`):** Replaced placeholder SVG avatars with authentic `160×160` transparent PNG idle portraits extracted directly from official Friday Night Funkin' **Sparrow** (`.png + .xml`), **Packer** (`.png + .txt`), and **Adobe Animate Texture Atlas** (`Animation.json + spritemap*.json/png`) character assets — including *Girlfriend Pixel*, *Nene Navidad*, *Tankman Bloody*, *Parents Christmas*, *Pico Holding Nene*, *Boyfriend Navidad*, and all Dark/Limo/Pixel variants (works on both PC and Mobile Colab!).

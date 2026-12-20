@@ -1601,6 +1601,9 @@
       }
     }
     const persistEl = $("cloudPersistBanner");
+    if ($("btnRestoreModZip")) {
+      $("btnRestoreModZip").classList.toggle("hidden", !Boolean(state.runtime && state.runtime.isCloud));
+    }
     if (persistEl) {
       if (state.runtime.isCloud) {
         persistEl.classList.remove("hidden", "ok", "warn");
@@ -1682,8 +1685,217 @@
     const img = $(imgId);
     if (!img) return;
     const cid = charId || "bf";
-    img.src = `/api/characters/${encodeURIComponent(cid)}/preview?v=8.5.1`;
+    img.src = `/api/characters/${encodeURIComponent(cid)}/preview?v=8.6`;
     img.alt = cid;
+  }
+
+  // =========================================================================
+  // LIVE VISUAL TV-HEAD CALIBRATOR (REAL RIVAL SPRITE + REAL CRT BEZEL!)
+  // =========================================================================
+  const tvCalib = {
+    oppCharId: "",
+    oppImg: null,
+    bezelImg: null,
+    geo: { tvScale: 0.90, tvCx: 0.48, tvCy: 0.27 },
+  };
+
+  function ensureTvBezelImg() {
+    if (tvCalib.bezelImg) return;
+    const im = new Image();
+    im.onload = () => { tvCalib.bezelImg = im; renderTvCalibCanvas(); };
+    im.src = "/api/tv-bezel?v=8.6";
+  }
+
+  function loadTvCalibForChar(charId) {
+    const cid = charId || "dad";
+    ensureTvBezelImg();
+    if (tvCalib.oppCharId === cid && tvCalib.oppImg) {
+      renderTvCalibCanvas();
+      return;
+    }
+    tvCalib.oppCharId = cid;
+    const im = new Image();
+    im.onload = () => { tvCalib.oppImg = im; renderTvCalibCanvas(); };
+    im.src = `/api/characters/${encodeURIComponent(cid)}/preview?v=8.6`;
+    fetch(`/api/characters/${encodeURIComponent(cid)}/geometry`)
+      .then((r) => r.json())
+      .then((d) => {
+        if (d && d.ok && d.geometry) {
+          tvCalib.geo = d.geometry;
+          renderTvCalibCanvas();
+        }
+      })
+      .catch(() => {});
+  }
+
+  function renderTvCalibCanvas() {
+    const canvas = $("tvCalibCanvas");
+    if (!canvas) return;
+    const ctx = canvas.getContext("2d");
+    const w = canvas.width;
+    const h = canvas.height;
+    ctx.clearRect(0, 0, w, h);
+
+    // Stage floor reference line
+    const floorY = h - 14;
+    ctx.fillStyle = "rgba(236, 72, 153, 0.22)";
+    ctx.fillRect(0, floorY, w, h - floorY);
+    ctx.strokeStyle = "rgba(244, 114, 182, 0.55)";
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(0, floorY);
+    ctx.lineTo(w, floorY);
+    ctx.stroke();
+
+    // Draw Rival's REAL character sprite standing on the floor
+    const sprSz = 114;
+    const sx = (w - sprSz) * 0.5;
+    const sy = floorY - sprSz + 4;
+    if (tvCalib.oppImg && tvCalib.oppImg.complete && tvCalib.oppImg.naturalWidth > 0) {
+      ctx.drawImage(tvCalib.oppImg, sx, sy, sprSz, sprSz);
+    }
+
+    // Draw retro CRT TV overlay reflecting Auto + Manual sliders!
+    const offX = parseFloat($("rngTvOffX") ? $("rngTvOffX").value : "0") || 0;
+    const offY = parseFloat($("rngTvOffY") ? $("rngTvOffY").value : "0") || 0;
+    const scMult = parseFloat($("rngTvScale") ? $("rngTvScale").value : "1.0") || 1.0;
+    const baseSc = Number((tvCalib.geo && tvCalib.geo.tvScale) || 0.88);
+    const totalSc = Math.max(0.45, Math.min(1.65, baseSc * scMult));
+
+    const tvW = 54 * totalSc;
+    const tvH = 37 * totalSc;
+    // Preview coordinates center TV naturally on top head area of the framed 114px character sprite
+    const headX = w * 0.5 + offX * 0.22;
+    const headY = sy + sprSz * 0.24 + offY * 0.22;
+    const bx = headX - tvW * 0.46;
+    const by = headY - tvH * 0.55;
+
+    // Glowing mini video screen inside CRT
+    ctx.fillStyle = "#1d4ed8";
+    ctx.fillRect(bx + tvW * 0.08, by + tvH * 0.22, tvW * 0.76, tvH * 0.67);
+    ctx.fillStyle = "rgba(56, 189, 248, 0.65)";
+    ctx.font = "700 8px Inter, sans-serif";
+    ctx.textAlign = "center";
+    ctx.fillText("VIDEO", bx + tvW * 0.46, by + tvH * 0.62);
+
+    if (tvCalib.bezelImg && tvCalib.bezelImg.complete && tvCalib.bezelImg.naturalWidth > 0) {
+      ctx.drawImage(tvCalib.bezelImg, bx, by, tvW, tvH);
+    } else {
+      ctx.strokeStyle = "#e2e8f0";
+      ctx.lineWidth = 2;
+      ctx.strokeRect(bx, by, tvW, tvH);
+    }
+  }
+
+  function syncTvCalibLabels() {
+    const ox = parseInt($("rngTvOffX") ? $("rngTvOffX").value : "0", 10) || 0;
+    const oy = parseInt($("rngTvOffY") ? $("rngTvOffY").value : "0", 10) || 0;
+    const sc = parseFloat($("rngTvScale") ? $("rngTvScale").value : "1.0") || 1.0;
+    if ($("lblTvOffX")) $("lblTvOffX").textContent = `${ox >= 0 ? "+" : ""}${ox} px`;
+    if ($("lblTvOffY")) $("lblTvOffY").textContent = `${oy >= 0 ? "+" : ""}${oy} px`;
+    if ($("lblTvScale")) $("lblTvScale").textContent = `${sc.toFixed(2)}x`;
+    renderTvCalibCanvas();
+  }
+
+  // =========================================================================
+  // INTERACTIVE DIRECTOR IA CO-PILOT (CHAT + DIAGNOSTICS + TIME NOTE EDITS)
+  // =========================================================================
+  function formatAiReplyHtml(text) {
+    let h = escapeHtml(String(text || ""));
+    h = h.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
+    h = h.replace(/`([^`]+)`/g, "<code>$1</code>");
+    h = h.replace(/\*([^*]+)\*/g, "<em>$1</em>");
+    h = h.replace(/\n/g, "<br/>");
+    return h;
+  }
+
+  function appendAiChatMessage(role, text, quickReplies = []) {
+    const log = $("aiChatLog");
+    if (!log) return;
+    const wrap = document.createElement("div");
+    wrap.className = `ai-msg ${role === "user" ? "ai-msg-user" : "ai-msg-bot"}`;
+    const bubble = document.createElement("div");
+    bubble.className = "ai-msg-bubble";
+    bubble.innerHTML = role === "user" ? escapeHtml(text) : formatAiReplyHtml(text);
+    wrap.appendChild(bubble);
+
+    if (role !== "user" && Array.isArray(quickReplies) && quickReplies.length) {
+      const qrBox = document.createElement("div");
+      qrBox.className = "ai-msg-replies";
+      for (const qr of quickReplies.slice(0, 4)) {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.textContent = qr;
+        b.onclick = () => sendAiChatMessage(qr);
+        qrBox.appendChild(b);
+      }
+      wrap.appendChild(qrBox);
+    }
+    log.appendChild(wrap);
+    log.scrollTop = log.scrollHeight;
+  }
+
+  async function sendAiChatMessage(rawText) {
+    const msg = String(rawText ?? ($("inpAiChat") ? $("inpAiChat").value : "")).trim();
+    if (!msg) return;
+    if ($("inpAiChat")) $("inpAiChat").value = "";
+    appendAiChatMessage("user", msg);
+    if ($("btnSendAiChat")) $("btnSendAiChat").disabled = true;
+
+    try {
+      const payload = {
+        message: msg,
+        songId: state.project ? state.project.id : "",
+        diff: state.diff || "hard",
+        curSec: getCurrentTime(),
+        project: state.project || null,
+      };
+      const res = await fetch("/api/assistant/chat", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const d = await safeReadJson(res);
+      if (!d.ok) throw new Error(d.error || "No se pudo consultar al Director IA");
+
+      // Apply live note edits directly into the active chart (with full Undo support!)
+      if (d.notesModified && Array.isArray(d.chartNotes) && state.project && state.project.chart) {
+        pushUndo();
+        state.project.chart.notes[state.diff] = d.chartNotes;
+        markCustomDirty(true);
+        updateDifficultyPills();
+        if (window.ChartEditorPro && window.ChartEditorPro.onProjectLoaded) {
+          window.ChartEditorPro.onProjectLoaded(state.project);
+        }
+      }
+
+      // Apply live settings patches (Modo Ligero, Confeti, % Boyfriend, etc.)
+      if (d.settingsPatch && typeof d.settingsPatch === "object") {
+        const sp = d.settingsPatch;
+        if (sp.perfMode) applyPerfPresetUI(sp.perfMode, false);
+        if (sp.particlesTheme && $("selParticlesTheme")) $("selParticlesTheme").value = sp.particlesTheme;
+        if (typeof sp.particlesEnabled === "boolean" && $("chkParticles")) $("chkParticles").checked = sp.particlesEnabled;
+        if (typeof sp.discoLights === "boolean" && $("chkDisco")) $("chkDisco").checked = sp.discoLights;
+        if (typeof sp.cameraDynamics === "boolean" && $("chkCamera")) $("chkCamera").checked = sp.cameraDynamics;
+        if (typeof sp.tvHeadEnabled === "boolean" && $("chkTvHead")) $("chkTvHead").checked = sp.tvHeadEnabled;
+        if (sp.stage && $("selStage")) $("selStage").value = sp.stage;
+        if (sp.bfVocalRatio !== undefined) syncBfRatioUI(sp.bfVocalRatio, false);
+      }
+
+      if (typeof d.seekToSec === "number" && state.project) {
+        seekTo(d.seekToSec);
+      }
+
+      appendAiChatMessage("bot", d.reply || "Listo.", d.quickReplies || []);
+
+      if (d.rebuildSuggested && state.project && state.project.editableStems) {
+        await runRebuild(true);
+      }
+    } catch (err) {
+      appendAiChatMessage("bot", `⚠ ${err.message || "Error conectando con Director IA."}`, ["Diagnosticar esta canción"]);
+    } finally {
+      if ($("btnSendAiChat")) $("btnSendAiChat").disabled = false;
+    }
   }
 
   function syncStudioCharPreviews() {
@@ -1714,7 +1926,7 @@
       btn.type = "button";
       btn.className = "skin-card" + (ch.id === curVal ? " active" : "");
       btn.title = `${ch.label} (${ch.id})`;
-      btn.innerHTML = `<img src="/api/characters/${encodeURIComponent(ch.id)}/preview?v=8.5.1" alt="${escapeHtml(ch.label)}" loading="lazy" /><span>${escapeHtml(ch.label)}</span>`;
+      btn.innerHTML = `<img src="/api/characters/${encodeURIComponent(ch.id)}/preview?v=8.6" alt="${escapeHtml(ch.label)}" loading="lazy" /><span>${escapeHtml(ch.label)}</span>`;
       btn.onclick = () => {
         if ($(selId)) $(selId).value = ch.id;
         syncStudioCharPreviews();
@@ -2144,6 +2356,11 @@
     $("chkShowTimer").checked = cfg.showTimer !== false;
     $("chkShowSubs").checked = cfg.showSubtitles !== false;
     $("chkTvHead").checked = cfg.tvHeadEnabled !== false;
+    if ($("rngTvOffX")) $("rngTvOffX").value = Number(cfg.tvOffsetX || 0);
+    if ($("rngTvOffY")) $("rngTvOffY").value = Number(cfg.tvOffsetY || 0);
+    if ($("rngTvScale")) $("rngTvScale").value = Number(cfg.tvScaleMult || 1.0);
+    loadTvCalibForChar(cfg.opponentChar || "dad");
+    syncTvCalibLabels();
     $("inpTrimStart").value = p.trimStart ?? 0;
     $("inpTrimEnd").value = p.trimEnd ?? p.duration;
 
@@ -2313,6 +2530,9 @@
         showTimer: $("chkShowTimer").checked,
         showSubtitles: $("chkShowSubs").checked,
         tvHeadEnabled: $("chkTvHead").checked,
+        tvOffsetX: $("rngTvOffX") ? (parseInt($("rngTvOffX").value, 10) || 0) : 0,
+        tvOffsetY: $("rngTvOffY") ? (parseInt($("rngTvOffY").value, 10) || 0) : 0,
+        tvScaleMult: $("rngTvScale") ? (parseFloat($("rngTvScale").value) || 1.0) : 1.0,
         scrollSpeed: {
           easy: parseFloat($("inpSpEasy").value) || 1.9,
           normal: parseFloat($("inpSpNormal").value) || 2.4,
@@ -3730,7 +3950,11 @@
 
     // Visual Character Skin Previews + Gallery + Who Sings + Perf Presets
     if ($("selPlayerChar")) $("selPlayerChar").onchange = () => { syncStudioCharPreviews(); if ($("skinGalleryBox") && !$("skinGalleryBox").classList.contains("hidden")) renderSkinGallery(state.skinGalleryRole); };
-    if ($("selOpponentChar")) $("selOpponentChar").onchange = () => { syncStudioCharPreviews(); if ($("skinGalleryBox") && !$("skinGalleryBox").classList.contains("hidden")) renderSkinGallery(state.skinGalleryRole); };
+    if ($("selOpponentChar")) $("selOpponentChar").onchange = () => {
+      syncStudioCharPreviews();
+      loadTvCalibForChar($("selOpponentChar").value || "dad");
+      if ($("skinGalleryBox") && !$("skinGalleryBox").classList.contains("hidden")) renderSkinGallery(state.skinGalleryRole);
+    };
     if ($("selGfChar")) $("selGfChar").onchange = () => { syncStudioCharPreviews(); if ($("skinGalleryBox") && !$("skinGalleryBox").classList.contains("hidden")) renderSkinGallery(state.skinGalleryRole); };
     if ($("modSelPlayerChar")) $("modSelPlayerChar").onchange = syncModalCharPreviews;
     if ($("modSelOpponentChar")) $("modSelOpponentChar").onchange = syncModalCharPreviews;
@@ -3794,6 +4018,34 @@
           if ($("modChkVideo")) $("modChkVideo").checked = true;
           if ($("modSelParticlesTheme") && $("modSelParticlesTheme").value === "off") $("modSelParticlesTheme").value = "auto";
         }
+      };
+    }
+
+    // Live TV-Head Manual Calibrator & Interactive Director IA Chat
+    if ($("rngTvOffX")) $("rngTvOffX").oninput = syncTvCalibLabels;
+    if ($("rngTvOffY")) $("rngTvOffY").oninput = syncTvCalibLabels;
+    if ($("rngTvScale")) $("rngTvScale").oninput = syncTvCalibLabels;
+    if ($("btnResetTvCalib")) {
+      $("btnResetTvCalib").onclick = () => {
+        if ($("rngTvOffX")) $("rngTvOffX").value = 0;
+        if ($("rngTvOffY")) $("rngTvOffY").value = 0;
+        if ($("rngTvScale")) $("rngTvScale").value = 1.0;
+        syncTvCalibLabels();
+        showToast("📺 Calibración TV restaurada a Automático.");
+      };
+    }
+    if ($("btnSendAiChat")) $("btnSendAiChat").onclick = () => sendAiChatMessage();
+    if ($("inpAiChat")) {
+      $("inpAiChat").onkeydown = (e) => {
+        if (e.key === "Enter") { e.preventDefault(); sendAiChatMessage(); }
+      };
+    }
+    if ($("btnAiDiagnose")) $("btnAiDiagnose").onclick = () => sendAiChatMessage("Diagnosticar esta canción");
+    if ($("aiQuickChips")) {
+      $("aiQuickChips").onclick = (e) => {
+        const btn = e.target.closest("button");
+        if (!btn || !btn.dataset.aichip) return;
+        sendAiChatMessage(btn.dataset.aichip);
       };
     }
 

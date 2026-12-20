@@ -3,11 +3,11 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-  <title>FNF MiMusica Studio v8.5 — Auto-Charter IA v8.8, Modo Modder, Confeti, Skins Visuales &amp; Modo Ligero</title>
+  <title>FNF MiMusica Studio v8.6 — Auto-Charter IA, Director IA Interactivo, TV-Head &amp; Skins Reales</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/style.css?v=8.5.1" />
+  <link rel="stylesheet" href="/style.css?v=8.6" />
 </head>
 <body>
   <div class="app-shell">
@@ -22,7 +22,7 @@
         <div class="brand-text">
           <div class="brand-title-row">
             <h1>MiMusica Studio</h1>
-            <span class="ver-badge">v8.5</span>
+            <span class="ver-badge">v8.6</span>
           </div>
           <p>FNF 0.8.6–0.8.9+ · Psych · Android</p>
         </div>
@@ -50,7 +50,7 @@
         </div>
 
         <input id="modZipInput" type="file" accept=".zip,application/zip" hidden />
-        <button id="btnRestoreModZip" type="button" class="btn-restore-zip" title="Carga un MiMusica.zip que ya habías descargado para sumar nuevas canciones y recuperar tus playlists sin volver a procesar nada">
+        <button id="btnRestoreModZip" type="button" class="btn-restore-zip hidden" title="Restaura tu MiMusica.zip anterior en Google Colab para conservar canciones y playlists">
           📥 Cargar MiMusica.zip anterior
         </button>
         <div id="cloudPersistBanner" class="cloud-persist-pill hidden"></div>
@@ -100,15 +100,15 @@
             <div class="title-line">
               <button id="btnMobileDrawer" class="btn-icon mobile-drawer-btn" title="Abrir canciones e importar">☰</button>
               <h2 id="activeSongTitle">Selecciona o importa una canción</h2>
-              <span id="pillEngine" class="badge-subtle">IA v8.5</span>
+              <span id="pillEngine" class="badge-subtle hidden">IA v8.6</span>
               <button id="btnMobileAdd" class="btn btn-primary btn-xs mobile-only mob-add-pill" type="button" title="Subir MP3 o pegar enlace de YouTube">＋ Canción</button>
             </div>
             <div class="meta-pills">
               <span id="pillBpm" class="meta-chip">-- BPM</span>
               <span id="pillDur" class="meta-chip">0:00</span>
               <span id="pillVoices" class="meta-chip">1 voz</span>
-              <span id="pillDrops" class="meta-chip">0 drops</span>
-              <span id="pillBursts" class="meta-chip">0 ráfagas</span>
+              <span id="pillDrops" class="meta-chip hidden">0 drops</span>
+              <span id="pillBursts" class="meta-chip hidden">0 ráfagas</span>
             </div>
           </div>
 
@@ -348,203 +348,228 @@
               </div>
             </div>
 
-            <!-- TAB 1: SONG & CORE ENGINE -->
+            <!-- TAB 1: SONG & CORE ENGINE (CLEAN MODERN GROUPING) -->
             <div id="cfgPaneAi" class="settings-form">
-              <div class="field-row">
-                <div class="label-row">
-                  <label>Título corto en Freeplay</label>
-                  <span id="lblTitleCount" class="char-counter">0/24</span>
-                </div>
-                <input id="inpTitle" type="text" maxlength="40" placeholder="Ej. Afton Family" />
-                <p class="field-help">Máx. 24 caracteres recomendados para que se vea limpio en la cápsula LED de FNF sin cortarse.</p>
-              </div>
-
-              <div class="field-2col">
+              <div class="cfg-group">
                 <div class="field-row">
-                  <label>Artista</label>
-                  <input id="inpArtist" type="text" placeholder="Ej. Coldplay" />
+                  <div class="label-row">
+                    <label>Título en Freeplay <span class="info-tip" title="Máx. 24 caracteres recomendados para que no se corte en Freeplay.">?</span></label>
+                    <span id="lblTitleCount" class="char-counter">0/24</span>
+                  </div>
+                  <input id="inpTitle" type="text" maxlength="40" placeholder="Ej. Afton Family" />
                 </div>
-                <div class="field-row">
-                  <label>BPM <button id="btnTapBpm" class="btn-inline" type="button" title="Pulsa al ritmo para calcular el BPM">Tap</button></label>
-                  <input id="inpBpm" type="number" step="0.5" min="40" max="260" />
-                </div>
-              </div>
 
-              <div class="field-row">
-                <label>Escenario (Stage en el juego)</label>
-                <select id="selStage"></select>
-                <p class="field-help">Define el fondo y la iluminación de la batalla en FNF (Main Stage Erect soporta luces disco completas).</p>
-              </div>
-
-              <div class="char-picker-head">
-                <span class="section-sublabel" style="margin:0">Personajes / Skins en batalla</span>
-                <button id="btnToggleSkinGallery" type="button" class="btn-mini" title="Abre un catálogo visual para elegir skins viendo su retrato">👁️ Catálogo visual</button>
-              </div>
-              <div class="char-preview-grid">
-                <div class="char-slot-card">
-                  <img id="imgPlayerPrev" class="char-thumb" src="/api/characters/bf/preview?v=8.5.1" alt="Jugador" />
-                  <div class="char-slot-info">
-                    <label>Jugador (Tú)</label>
-                    <select id="selPlayerChar"></select>
+                <div class="field-2col">
+                  <div class="field-row">
+                    <label>Artista</label>
+                    <input id="inpArtist" type="text" placeholder="Ej. Coldplay" />
+                  </div>
+                  <div class="field-row">
+                    <label>BPM <button id="btnTapBpm" class="btn-inline" type="button" title="Pulsa al ritmo para calcular el BPM">Tap</button></label>
+                    <input id="inpBpm" type="number" step="0.5" min="40" max="260" />
                   </div>
                 </div>
-                <div class="char-slot-card">
-                  <img id="imgOppPrev" class="char-thumb" src="/api/characters/dad/preview?v=8.5.1" alt="Rival" />
-                  <div class="char-slot-info">
-                    <label>Rival</label>
-                    <select id="selOpponentChar"></select>
-                  </div>
-                </div>
-                <div class="char-slot-card">
-                  <img id="imgGfPrev" class="char-thumb" src="/api/characters/gf/preview?v=8.5.1" alt="GF" />
-                  <div class="char-slot-info">
-                    <label>Bocinas (GF)</label>
-                    <select id="selGfChar"></select>
-                  </div>
-                </div>
-              </div>
-              <div id="skinGalleryBox" class="skin-gallery-box hidden">
-                <div class="seg-group seg-full ce-mini-seg" id="skinGalleryTabs">
-                  <button type="button" data-sgrole="players" class="active">Jugador (BF / Pico)</button>
-                  <button type="button" data-sgrole="opponents">Rival</button>
-                  <button type="button" data-sgrole="girlfriends">Bocinas (GF)</button>
-                </div>
-                <div id="skinGalleryGrid" class="skin-gallery-grid"></div>
-              </div>
-              <p class="field-help" style="margin-top:-4px">La TV del Rival y las voces se adaptan automáticamente a cada skin elegida. Pulsa <em>Guardar en FNF</em> para aplicar.</p>
 
-              <div class="field-row bf-ratio-box">
-                <div class="sync-head">
-                  <label>¿Quién canta? (Porcentaje para Boyfriend)</label>
-                  <strong id="lblBfRatioVal">Auto (IA)</strong>
-                </div>
-                <select id="selBfVocalRatio">
-                  <option value="auto" selected>Auto (La IA reparte según la canción / 1v1)</option>
-                  <option value="100">100% Boyfriend (Tú cantas toda la canción)</option>
-                  <option value="80">80% Boyfriend / 20% Rival</option>
-                  <option value="65">65% Boyfriend / 35% Rival</option>
-                  <option value="50">50% Boyfriend / 50% Rival (Equilibrado)</option>
-                  <option value="duet">Dueto Completo (Ambos cantan juntos)</option>
-                  <option value="custom">Personalizado (Elegir % exacto)...</option>
-                </select>
-                <div id="bfRatioSliderWrap" class="bf-slider-wrap hidden">
-                  <input id="rngBfVocalRatio" type="range" min="0" max="100" step="5" value="80" />
-                  <span class="field-help" style="margin:0">0% = Solo Rival · 100% = Solo Boyfriend</span>
-                </div>
-              </div>
-
-              <div class="field-2col">
                 <div class="field-row">
-                  <label>Fuente de flechas</label>
-                  <select id="selChartSource">
-                    <option value="auto" selected>Auto (Detecta voz o puro ritmo/instrumental)</option>
-                    <option value="vocals">Solo Voz (Canto / Rap)</option>
-                    <option value="melody">Puro Ritmo / Instrumental (Sin voz — notas y beat)</option>
-                    <option value="hybrid">Híbrido (Voz + Drops instrumentales)</option>
+                  <label>Escenario <span class="info-tip" title="Fondo e iluminación de la batalla (Main Stage Erect soporta luces disco completas).">?</span></label>
+                  <select id="selStage"></select>
+                </div>
+              </div>
+
+              <div class="cfg-group">
+                <div class="char-picker-head">
+                  <span class="section-sublabel" style="margin:0">Personajes / Skins <span class="info-tip" title="Sprites reales del juego. Si instalas una skin propia en mods/, aparecerá aquí automáticamente.">?</span></span>
+                  <button id="btnToggleSkinGallery" type="button" class="btn-mini" title="Abrir galería visual con retratos reales">👁️ Catálogo</button>
+                </div>
+                <div class="char-preview-grid">
+                  <div class="char-slot-card">
+                    <img id="imgPlayerPrev" class="char-thumb" src="/api/characters/bf/preview?v=8.6" alt="Jugador" />
+                    <div class="char-slot-info">
+                      <label>Jugador (Tú)</label>
+                      <select id="selPlayerChar"></select>
+                    </div>
+                  </div>
+                  <div class="char-slot-card">
+                    <img id="imgOppPrev" class="char-thumb" src="/api/characters/dad/preview?v=8.6" alt="Rival" />
+                    <div class="char-slot-info">
+                      <label>Rival</label>
+                      <select id="selOpponentChar"></select>
+                    </div>
+                  </div>
+                  <div class="char-slot-card">
+                    <img id="imgGfPrev" class="char-thumb" src="/api/characters/gf/preview?v=8.6" alt="GF" />
+                    <div class="char-slot-info">
+                      <label>Bocinas (GF)</label>
+                      <select id="selGfChar"></select>
+                    </div>
+                  </div>
+                </div>
+                <div id="skinGalleryBox" class="skin-gallery-box hidden">
+                  <div class="seg-group seg-full ce-mini-seg" id="skinGalleryTabs">
+                    <button type="button" data-sgrole="players" class="active">Jugador</button>
+                    <button type="button" data-sgrole="opponents">Rival</button>
+                    <button type="button" data-sgrole="girlfriends">Bocinas (GF)</button>
+                  </div>
+                  <div id="skinGalleryGrid" class="skin-gallery-grid"></div>
+                </div>
+              </div>
+
+              <div class="cfg-group">
+                <div class="field-row bf-ratio-box">
+                  <div class="sync-head">
+                    <label>¿Quién canta? <span class="info-tip" title="Define qué porcentaje de la canción canta Boyfriend (tú) frente al Rival.">?</span></label>
+                    <strong id="lblBfRatioVal">Auto (IA)</strong>
+                  </div>
+                  <select id="selBfVocalRatio">
+                    <option value="auto" selected>Auto (IA reparte turnos)</option>
+                    <option value="100">100% Boyfriend (Solo tú)</option>
+                    <option value="80">80% Boyfriend / 20% Rival</option>
+                    <option value="65">65% Boyfriend / 35% Rival</option>
+                    <option value="50">50% Boyfriend / 50% Rival</option>
+                    <option value="duet">Dueto Completo (Ambos)</option>
+                    <option value="custom">Personalizado (% exacto)...</option>
                   </select>
-                  <p class="field-help">Qué pista escucha la IA para colocar flechas.</p>
-                </div>
-                <div class="field-row">
-                  <label>División de voces</label>
-                  <select id="selVoiceMode">
-                    <option value="auto" selected>Auto (Recomendado — detecta 1 o 2 cantantes)</option>
-                    <option value="rap_battle">Batalla Rap 1v1 (Voz 1 = Rival · Voz 2 = BF)</option>
-                    <option value="solo">Solista (1 cantante alternado entre Rival y BF)</option>
-                    <option value="duet">Dueto / Collab (2+ cantantes + coros juntos)</option>
-                  </select>
-                  <p id="voiceModeHelp" class="field-help"><strong>Auto:</strong> La IA analiza si hay 1 cantante, colaboración o batalla de rap y asigna los turnos automáticamente.</p>
-                </div>
-              </div>
-
-              <div class="field-row">
-                <label>Sensibilidad de detección vocal</label>
-                <select id="selSensitivity">
-                  <option value="soft">Suave (solo acentos principales)</option>
-                  <option value="balanced" selected>Balanceada (cada sílaba clara)</option>
-                  <option value="detailed">Detallada (rap veloz y adornos)</option>
-                </select>
-                <p class="field-help">Controla cuántas flechas se colocan en sílabas rápidas. Si cambia, pulsa <em>Vista previa</em> o <em>Re-analizar IA</em>.</p>
-              </div>
-
-              <div class="sync-box">
-                <div class="sync-head">
-                  <label>Ajuste fino de sincronía</label>
-                  <div class="sync-val-wrap">
-                    <strong id="lblSyncOffset">0 ms</strong>
-                    <button id="btnResetOffset" type="button" class="btn-inline" title="Volver a 0 ms">Reset</button>
+                  <div id="bfRatioSliderWrap" class="bf-slider-wrap hidden">
+                    <input id="rngBfVocalRatio" type="range" min="0" max="100" step="5" value="80" />
+                    <span class="field-help" style="margin:0">0% Rival · 100% Boyfriend</span>
                   </div>
                 </div>
-                <input id="rngSyncOffset" type="range" min="-150" max="150" step="5" value="0" />
-                <p class="field-help">Mueve todas las flechas ligeramente antes (-) o después (+) si notas desfase con tus audífonos.</p>
+
+                <div class="field-2col">
+                  <div class="field-row">
+                    <label>Fuente de flechas <span class="info-tip" title="Qué pista escucha la IA: Voz, Puro Ritmo (sin voz) o Híbrido.">?</span></label>
+                    <select id="selChartSource">
+                      <option value="auto" selected>Auto (Voz o Ritmo)</option>
+                      <option value="vocals">Solo Voz</option>
+                      <option value="melody">Puro Ritmo / Sin voz</option>
+                      <option value="hybrid">Híbrido (Voz + Drops)</option>
+                    </select>
+                  </div>
+                  <div class="field-row">
+                    <label>División de voces <span class="info-tip" title="Auto detecta 1 o 2 cantantes. Usa Rap 1v1 para mantener cada voz separada.">?</span></label>
+                    <select id="selVoiceMode">
+                      <option value="auto" selected>Auto (Recomendado)</option>
+                      <option value="rap_battle">Batalla Rap 1v1</option>
+                      <option value="solo">Solista (Turnos FNF)</option>
+                      <option value="duet">Dueto / Collab</option>
+                    </select>
+                  </div>
+                </div>
+                <p id="voiceModeHelp" class="field-help compact-help"><strong>Auto:</strong> Detecta 1 cantante, collab o batalla 1v1 automáticamente.</p>
+
+                <div class="field-2col">
+                  <div class="field-row">
+                    <label>Sensibilidad <span class="info-tip" title="Cantidad de flechas en sílabas rápidas: Suave, Balanceada o Detallada.">?</span></label>
+                    <select id="selSensitivity">
+                      <option value="soft">Suave</option>
+                      <option value="balanced" selected>Balanceada</option>
+                      <option value="detailed">Detallada (Rap)</option>
+                    </select>
+                  </div>
+                  <div class="field-row">
+                    <div class="sync-head">
+                      <label>Sincronía <span class="info-tip" title="Ajuste fino (-150 a +150 ms) si sientes desfase con audífonos.">?</span></label>
+                      <div class="sync-val-wrap">
+                        <strong id="lblSyncOffset">0 ms</strong>
+                        <button id="btnResetOffset" type="button" class="btn-inline" title="Volver a 0 ms">0</button>
+                      </div>
+                    </div>
+                    <input id="rngSyncOffset" type="range" min="-150" max="150" step="5" value="0" />
+                  </div>
+                </div>
               </div>
             </div>
 
-            <!-- TAB 2: CUSTOM BANNER, FREEPLAY COLORS, TV-HEAD & BATTLE HUD -->
+            <!-- TAB 2: CUSTOM BANNER, TV-HEAD + LIVE VISUAL CALIBRATION & HUD -->
             <div id="cfgPaneMedia" class="settings-form hidden">
-              <div class="banner-editor-card">
-                <div class="banner-thumb-wrap">
-                  <img id="imgBannerPreview" src="" alt="Portada del álbum" />
-                  <input id="bannerFileInput" type="file" accept="image/png,image/jpeg,image/webp" hidden />
-                  <button id="btnUploadBanner" type="button" class="btn btn-secondary btn-xs">Cambiar imagen</button>
-                </div>
-                <div class="banner-fields">
-                  <div class="field-row">
-                    <label>Título en el Álbum</label>
-                    <input id="inpBannerTitle" type="text" placeholder="Título en la portada" />
+              <div class="cfg-group">
+                <div class="banner-editor-card">
+                  <div class="banner-thumb-wrap">
+                    <img id="imgBannerPreview" src="" alt="Portada del álbum" />
+                    <input id="bannerFileInput" type="file" accept="image/png,image/jpeg,image/webp" hidden />
+                    <button id="btnUploadBanner" type="button" class="btn btn-secondary btn-xs">Cambiar foto</button>
                   </div>
-                  <div class="field-row">
-                    <label>Subtítulo / Etiqueta</label>
-                    <input id="inpBannerSub" type="text" placeholder="Ej. KEYBLADE OST" />
+                  <div class="banner-fields">
+                    <div class="field-row">
+                      <label>Título en Álbum</label>
+                      <input id="inpBannerTitle" type="text" placeholder="Título en la portada" />
+                    </div>
+                    <div class="field-row">
+                      <label>Autor / Etiqueta</label>
+                      <input id="inpBannerSub" type="text" placeholder="Ej. KEYBLADE OST" />
+                    </div>
+                    <div class="color-row">
+                      <label class="color-pick">
+                        <span>Primario</span>
+                        <input id="inpColorPrimary" type="color" value="#3b82f6" />
+                      </label>
+                      <label class="color-pick">
+                        <span>Secundario</span>
+                        <input id="inpColorSecondary" type="color" value="#00e5ff" />
+                      </label>
+                    </div>
+                    <button id="btnApplyBanner" type="button" class="btn btn-primary btn-xs btn-full">Aplicar portada y colores</button>
                   </div>
-                  <div class="color-row">
-                    <label class="color-pick">
-                      <span>Primario</span>
-                      <input id="inpColorPrimary" type="color" value="#3b82f6" />
-                    </label>
-                    <label class="color-pick">
-                      <span>Secundario</span>
-                      <input id="inpColorSecondary" type="color" value="#00e5ff" />
-                    </label>
-                  </div>
-                  <button id="btnApplyBanner" type="button" class="btn btn-primary btn-xs btn-full">Aplicar portada y colores</button>
                 </div>
               </div>
-              <p class="field-help">Genera la carátula oficial de Freeplay (adiós a <em>ALBUM PLACEHOLDER</em>) y tiñe el menú con los colores principales de esta canción.</p>
 
-              <div class="section-divider"></div>
-
-              <div class="tv-panel">
+              <div class="cfg-group tv-panel">
                 <div class="tv-head-row">
                   <div>
-                    <strong>TV-Head Rival (Video en tiempo real)</strong>
+                    <strong>TV-Head Rival <span class="info-tip" title="Pantalla retro sincronizada sobre la cabeza del Rival. Se calibra sola y puedes ajustarla abajo.">?</span></strong>
                     <span id="lblTvStatus" class="tv-status-pill">Sin video</span>
                   </div>
                   <label class="switch-inline"><input id="chkTvHead" type="checkbox" checked /> Activar</label>
                 </div>
-                <p class="field-help">Coloca una pantalla retro en la cabeza de Daddy Dearest reproduciendo el video sincronizado al compás de la batalla.</p>
                 <div class="tv-attach-row">
                   <input id="inpTvUrl" type="url" placeholder="URL de YouTube para TV-Head..." />
                   <button id="btnAttachTvUrl" type="button" class="btn btn-secondary btn-xs">Vincular</button>
                 </div>
                 <div class="tv-btn-row">
                   <input id="tvFileInput" type="file" accept="video/mp4,video/webm,video/quicktime" hidden />
-                  <button id="btnUploadTvVideo" type="button" class="btn btn-ghost btn-xs">Subir MP4 local</button>
+                  <button id="btnUploadTvVideo" type="button" class="btn btn-ghost btn-xs">Subir MP4</button>
                   <button id="btnRemoveTvVideo" type="button" class="btn btn-ghost btn-xs text-danger hidden">Quitar video</button>
+                </div>
+
+                <!-- LIVE VISUAL TV-HEAD CALIBRATION OVER REAL RIVAL SPRITE -->
+                <div id="tvCalibBox" class="tv-calib-box">
+                  <div class="tv-calib-head">
+                    <span>📺 Calibración de TV (Auto + Manual)</span>
+                    <button id="btnResetTvCalib" type="button" class="btn-inline" title="Volver al encaje automático por personaje">Auto</button>
+                  </div>
+                  <div class="tv-calib-body">
+                    <canvas id="tvCalibCanvas" width="160" height="156" class="tv-calib-canvas" title="Vista previa en vivo de la TV sobre el Rival elegido"></canvas>
+                    <div class="tv-calib-sliders">
+                      <div class="tv-sl-row">
+                        <div class="sync-head"><label>Posición X</label><strong id="lblTvOffX">0 px</strong></div>
+                        <input id="rngTvOffX" type="range" min="-160" max="160" step="2" value="0" />
+                      </div>
+                      <div class="tv-sl-row">
+                        <div class="sync-head"><label>Posición Y</label><strong id="lblTvOffY">0 px</strong></div>
+                        <input id="rngTvOffY" type="range" min="-160" max="160" step="2" value="0" />
+                      </div>
+                      <div class="tv-sl-row">
+                        <div class="sync-head"><label>Tamaño TV</label><strong id="lblTvScale">1.00x</strong></div>
+                        <input id="rngTvScale" type="range" min="0.55" max="1.45" step="0.05" value="1.0" />
+                      </div>
+                    </div>
+                  </div>
+                  <p class="field-help compact-help">Mueve los deslizadores si usas una skin personalizada y pulsa <em>Guardar en FNF</em>.</p>
                 </div>
               </div>
 
-              <div class="section-divider"></div>
-
-              <div class="section-sublabel">Elementos de HUD en la batalla</div>
-              <div class="toggles-stack">
-                <label class="toggle-item">
-                  <input id="chkShowTimer" type="checkbox" checked />
-                  <div><strong>Cronómetro y barra de progreso</strong><span>Muestra tiempo transcurrido, total y cuánto falta en pantalla.</span></div>
-                </label>
-                <label class="toggle-item">
-                  <input id="chkShowSubs" type="checkbox" checked />
-                  <div><strong>Subtítulos sincronizados en batalla</strong><span>Muestra la letra exacta sin desbordarse, con color según quién canta.</span></div>
-                </label>
+              <div class="cfg-group">
+                <div class="section-sublabel" style="margin:0">HUD en batalla</div>
+                <div class="toggles-stack">
+                  <label class="toggle-item">
+                    <input id="chkShowTimer" type="checkbox" checked />
+                    <div><strong>Cronómetro y progreso</strong><span>Tiempo transcurrido y restante arriba.</span></div>
+                  </label>
+                  <label class="toggle-item">
+                    <input id="chkShowSubs" type="checkbox" checked />
+                    <div><strong>Subtítulos sincronizados</strong><span>Centrados y adaptados a PC y móvil sin cortarse.</span></div>
+                  </label>
+                </div>
               </div>
             </div>
 
@@ -552,160 +577,208 @@
             <div id="cfgPaneLyrics" class="settings-form hidden">
               <div class="lyrics-top-row">
                 <div>
-                  <span class="section-sublabel" style="margin:0">Letra exacta sincronizada</span>
+                  <span class="section-sublabel" style="margin:0">Letra sincronizada</span>
                   <span id="lblLyricsSource" class="badge-subtle">Sin letra</span>
                 </div>
-                <button id="btnFetchLyrics" type="button" class="btn btn-primary btn-xs">Buscar letra exacta</button>
+                <button id="btnFetchLyrics" type="button" class="btn btn-primary btn-xs">Buscar letra</button>
               </div>
               <div class="lyrics-url-row">
-                <input id="inpLyricsUrl" type="url" placeholder="O pega el link de la letra (Letras.com, Genius, Musixmatch...)" />
+                <input id="inpLyricsUrl" type="url" placeholder="O pega link de Letras.com / Genius..." />
                 <button id="btnImportLyricsUrl" type="button" class="btn btn-secondary btn-xs">Traer URL</button>
               </div>
-              <p class="field-help">Pega la letra exacta (sin tiempos) o tráela desde una URL: la IA la <strong>alinea palabra por palabra con la voz real</strong> sin borrar ni modificar tu texto (ignora voces de terceros automáticamente). En batallas 1v1 puedes usar etiquetas como <code>[Goku]</code> / <code>[Shaggy]</code>.</p>
-              <textarea id="txtLyricsLrc" class="lrc-editor" rows="9" placeholder="[Shaggy]&#10;Para el que no me conoce, yo soy Shaggy...&#10;&#10;[Goku]&#10;Escucha Shaggy, tú solo eres un pamplinas...&#10;&#10;Pega tu letra exacta (con o sin marcas [mm:ss.xx]) y pulsa 'Sincronizar y guardar'..."></textarea>
+              <p class="field-help compact-help">Pega la letra (sin tiempos) y la IA la alinea a la voz real. Usa <code>[Rival]</code> / <code>[BF]</code> en batallas 1v1.</p>
+              <textarea id="txtLyricsLrc" class="lrc-editor" rows="10" placeholder="[Rival]&#10;Escribe o pega aquí tu letra exacta...&#10;&#10;[Boyfriend]&#10;La IA la sincronizará automáticamente con la voz."></textarea>
               <div class="lyrics-actions">
-                <label class="rec-chk" title="Si tu letra tiene [Personaje] o cambios de voz en un 1v1, aplica esos turnos automáticamente en el chart"><input id="chkApplyLyricTurns" type="checkbox" checked /> Usar para turnos 1v1</label>
+                <label class="rec-chk" title="Aplica etiquetas [Personaje] como turnos 1v1"><input id="chkApplyLyricTurns" type="checkbox" checked /> Turnos 1v1</label>
                 <div class="lyrics-actions-btns">
-                  <button id="btnForceAlignLyrics" type="button" class="btn btn-ghost btn-xs" title="Re-sincroniza cada renglón con la voz real manteniendo intacto tu texto">Re-alinear con voz</button>
-                  <button id="btnSaveLyrics" type="button" class="btn btn-primary btn-xs">Sincronizar y guardar</button>
+                  <button id="btnForceAlignLyrics" type="button" class="btn btn-ghost btn-xs">Re-alinear</button>
+                  <button id="btnSaveLyrics" type="button" class="btn btn-primary btn-xs">Sincronizar</button>
                 </div>
               </div>
             </div>
 
-            <!-- TAB 4: AI DIRECTOR & 4K PATTERNS -->
+            <!-- TAB 4: MODERN INTERACTIVE DIRECTOR IA CO-PILOT -->
             <div id="cfgPaneDirector" class="settings-form hidden">
-              <div class="field-2col">
-                <div class="field-row">
-                  <label>Patrón FNF 4K</label>
-                  <select id="selDirPattern">
-                    <option value="official" selected>FNF Pro (Escaleras, Olas, Anclas y Acordes)</option>
-                    <option value="technical">Técnico / Desafiante (Jumpstreams + Crossovers)</option>
-                    <option value="stairs">Escaleras y Olas (←↓↑→↑↓←)</option>
-                    <option value="trills">Trinos alternados (2 manos)</option>
-                    <option value="mirror">Simétrico / Espejo</option>
-                    <option value="jacks">Jacks rítmicos (Golpes dobles)</option>
-                  </select>
-                  <p class="field-help">Estilo de movimiento de dedos sobre los 4 carriles.</p>
+              <!-- Clear Capability Showcase so users know EVERYTHING Director IA can do! -->
+              <div class="ai-hero-strip">
+                <div class="ai-hero-title">
+                  <span>🤖 <strong>Director IA</strong> — Tu asistente interactivo</span>
+                  <button id="btnAiDiagnose" type="button" class="btn-mini ai-diag-btn" title="Analiza tu canción actual y sugiere mejoras">🩺 Diagnosticar</button>
                 </div>
-                <div class="field-row">
-                  <label>Control de Duetos</label>
-                  <select id="selDirDuet">
-                    <option value="auto" selected>Auto (Coros reales)</option>
-                    <option value="none">Sin duetos (Turnos)</option>
-                    <option value="more">Más duetos</option>
-                    <option value="all">Dueto casi total</option>
-                  </select>
-                  <p class="field-help">Cuándo cantan Rival y BF al mismo tiempo.</p>
+                <div class="ai-cap-pills">
+                  <span>💬 Resuelve dudas y errores</span>
+                  <span>🎯 Coloca notas por tiempo</span>
+                  <span>⚡ Ajusta turnos y efectos</span>
                 </div>
               </div>
 
-              <div class="field-3col-dir">
-                <div class="field-row">
-                  <label>Quién canta</label>
-                  <select id="selDirLead">
-                    <option value="auto" selected>Auto</option>
-                    <option value="opp_first">Empieza Rival</option>
-                    <option value="bf_first">Empieza BF</option>
-                    <option value="bf_only">Solo BF</option>
-                    <option value="opp_only">Solo Rival</option>
-                  </select>
-                </div>
-                <div class="field-row">
-                  <label>Acordes (2 teclas)</label>
-                  <select id="selDirChords">
-                    <option value="none">0% (Sin)</option>
-                    <option value="normal" selected>Normal</option>
-                    <option value="high">Alto (Pro)</option>
-                    <option value="extreme">Extremo</option>
-                  </select>
-                </div>
-                <div class="field-row">
-                  <label>Notas largas (Holds)</label>
-                  <select id="selDirHolds">
-                    <option value="auto" selected>Auto</option>
-                    <option value="long">Largos</option>
-                    <option value="short">Cortos</option>
-                    <option value="none">Sin holds</option>
-                  </select>
-                </div>
-              </div>
-
-              <div class="sync-box compact-box">
-                <div class="sync-head">
-                  <label>Densidad general de flechas</label>
-                  <div class="sync-val-wrap">
-                    <strong id="lblDirDensity">1.00x</strong>
-                    <button id="btnResetDensity" type="button" class="btn-inline">1x</button>
+              <!-- Live Interactive Chat Log -->
+              <div id="aiChatLog" class="ai-chat-log">
+                <div class="ai-msg ai-msg-bot">
+                  <div class="ai-msg-bubble">
+                    <strong>¡Listo para ayudarte!</strong> Pregúntame cualquier duda o error del mod (Android, Psych, voces, TV, skins), o pídeme editar notas indicando el tiempo:
+                    <br/>• <code>Pon una escalera de BF de 0:30 a 0:35</code>
+                    <br/>• <code>Pon flecha arriba de BF en 1:05</code>
+                    <br/>• <code>Borra notas de 0:50 a 1:00</code>
+                    <br/>• <code>Haz que Boyfriend cante 80%</code>
                   </div>
                 </div>
-                <input id="rngDirDensity" type="range" min="0.65" max="1.50" step="0.05" value="1.0" />
               </div>
 
-              <div class="field-row">
-                <label>Instrucciones por rango de tiempo</label>
-                <textarea id="txtDirPrompt" rows="2" placeholder="Ej: Dueto de 1:10 a 1:45, sin notas en 0:50-1:05 con estrobo, escaleras rápidas..."></textarea>
-                <div class="prompt-chips" id="dirChips">
-                  <button type="button" data-chip="duet_here">+ Dueto aquí</button>
-                  <button type="button" data-chip="disco_here">+ Drop sin notas</button>
-                  <button type="button" data-chip="boost_here">+ Más difícil</button>
-                  <button type="button" data-chip="clear_prompt" class="chip-muted">Limpiar</button>
+              <!-- One-Tap Quick Prompts -->
+              <div id="aiQuickChips" class="prompt-chips ai-quick-chips">
+                <button type="button" data-aichip="Diagnosticar esta canción">🩺 Diagnosticar</button>
+                <button type="button" data-aichip="Pon una escalera de BF aquí">🎯 Escalera aquí</button>
+                <button type="button" data-aichip="Haz dueto aquí">👥 Dueto aquí</button>
+                <button type="button" data-aichip="¿Por qué no se oye la voz?">❓ Error voces</button>
+                <button type="button" data-aichip="¿Cómo instalar en Android?">📱 Android</button>
+              </div>
+
+              <!-- Chat Input Bar -->
+              <div class="ai-chat-input-row">
+                <input id="inpAiChat" type="text" placeholder="Escribe una duda o comando (ej: Pon escalera BF en 0:30 a 0:35)..." autocomplete="off" />
+                <button id="btnSendAiChat" type="button" class="btn btn-primary btn-xs">Enviar</button>
+              </div>
+
+              <!-- Collapsible Clean 4K Style Controls (Zero clutter!) -->
+              <details class="ai-style-drawer">
+                <summary>⚙️ Ajustes de estilo 4K y densidad</summary>
+                <div class="ai-style-body">
+                  <div class="field-2col">
+                    <div class="field-row">
+                      <label>Patrón 4K</label>
+                      <select id="selDirPattern">
+                        <option value="official" selected>FNF Pro (Escaleras y Olas)</option>
+                        <option value="technical">Técnico (Crossovers + Jumps)</option>
+                        <option value="stairs">Escaleras (←↓↑→)</option>
+                        <option value="trills">Trinos (2 manos)</option>
+                        <option value="mirror">Simétrico / Espejo</option>
+                        <option value="jacks">Jacks rítmicos</option>
+                      </select>
+                    </div>
+                    <div class="field-row">
+                      <label>Duetos</label>
+                      <select id="selDirDuet">
+                        <option value="auto" selected>Auto (Coros)</option>
+                        <option value="none">Sin duetos</option>
+                        <option value="more">Más duetos</option>
+                        <option value="all">Dueto total</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  <div class="field-3col-dir">
+                    <div class="field-row">
+                      <label>Inicio</label>
+                      <select id="selDirLead">
+                        <option value="auto" selected>Auto</option>
+                        <option value="opp_first">Rival primero</option>
+                        <option value="bf_first">BF primero</option>
+                        <option value="bf_only">Solo BF</option>
+                        <option value="opp_only">Solo Rival</option>
+                      </select>
+                    </div>
+                    <div class="field-row">
+                      <label>Acordes</label>
+                      <select id="selDirChords">
+                        <option value="none">Sin</option>
+                        <option value="normal" selected>Normal</option>
+                        <option value="high">Alto</option>
+                        <option value="extreme">Extremo</option>
+                      </select>
+                    </div>
+                    <div class="field-row">
+                      <label>Holds</label>
+                      <select id="selDirHolds">
+                        <option value="auto" selected>Auto</option>
+                        <option value="long">Largos</option>
+                        <option value="short">Cortos</option>
+                        <option value="none">Sin</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  <div class="sync-box compact-box">
+                    <div class="sync-head">
+                      <label>Densidad de flechas</label>
+                      <div class="sync-val-wrap">
+                        <strong id="lblDirDensity">1.00x</strong>
+                        <button id="btnResetDensity" type="button" class="btn-inline">1x</button>
+                      </div>
+                    </div>
+                    <input id="rngDirDensity" type="range" min="0.65" max="1.50" step="0.05" value="1.0" />
+                  </div>
+
+                  <div class="field-row">
+                    <label>Órdenes por rango <span class="info-tip" title="Aplica reglas globales al regenerar todas las dificultades.">?</span></label>
+                    <textarea id="txtDirPrompt" rows="2" placeholder="Ej: Dueto de 1:10 a 1:45, drop sin notas en 0:50-1:05..."></textarea>
+                    <div class="prompt-chips" id="dirChips">
+                      <button type="button" data-chip="duet_here">+ Dueto</button>
+                      <button type="button" data-chip="disco_here">+ Drop</button>
+                      <button type="button" data-chip="boost_here">+ Difícil</button>
+                      <button type="button" data-chip="clear_prompt" class="chip-muted">Limpiar</button>
+                    </div>
+                  </div>
+
+                  <div id="appliedDirTags" class="applied-tags hidden"></div>
+                  <button id="btnApplyDirectives" type="button" class="btn btn-primary btn-xs btn-full">Aplicar estilo al chart</button>
+                </div>
+              </details>
+            </div>
+
+            <!-- TAB 5: ADVANCED SPEEDS, PERFORMANCE & FX -->
+            <div id="cfgPaneFx" class="settings-form hidden">
+              <div class="cfg-group">
+                <div class="section-sublabel" style="margin:0">Optimización (PC / Celular) <span class="info-tip" title="Ligero quita luces, confeti, cámara y TV para 60 FPS en gama baja.">?</span></div>
+                <div class="seg-group seg-full" id="perfPresetGroup">
+                  <button type="button" data-perf="lite">⚡ Ligero</button>
+                  <button type="button" data-perf="balanced">⚖️ Balanceado</button>
+                  <button type="button" data-perf="full" class="active">✨ Completo</button>
+                </div>
+
+                <div class="field-row">
+                  <label>Confeti temático en clímax <span class="info-tip" title="Figuras que caen en drops y partes intensas según la canción.">?</span></label>
+                  <select id="selParticlesTheme">
+                    <option value="auto" selected>Auto (Según la canción)</option>
+                    <option value="roses">Rosas y Pétalos</option>
+                    <option value="notes">Notas Musicales</option>
+                    <option value="elements">Elementos Químicos</option>
+                    <option value="fire">Fuego y Rayos</option>
+                    <option value="horror">Terror y Glitch</option>
+                    <option value="neon">Neón y Diamantes</option>
+                    <option value="stars">Estrellas</option>
+                    <option value="off">Desactivado</option>
+                  </select>
+                </div>
+
+                <div class="toggles-stack">
+                  <label class="toggle-item"><input id="chkParticles" type="checkbox" checked /><div><strong>Confeti en clímax</strong><span>Figuras temáticas en drops y ráfagas.</span></div></label>
+                  <label class="toggle-item"><input id="chkDisco" type="checkbox" checked /><div><strong>Luces Disco y Estrobo</strong><span>Haces de luz en drops instrumentales.</span></div></label>
+                  <label class="toggle-item"><input id="chkCamera" type="checkbox" checked /><div><strong>Cámara dinámica</strong><span>Sigue el canto y vibra en clímax.</span></div></label>
+                  <label class="toggle-item"><input id="chkBeatSnap" type="checkbox" checked /><div><strong>Cuantizar al BPM</strong><span>Alinea las flechas a la cuadrícula musical.</span></div></label>
+                  <label class="toggle-item"><input id="chkChords" type="checkbox" checked /><div><strong>Acordes en Hard+</strong><span>Saltos de 2 teclas en golpes fuertes.</span></div></label>
+                  <label class="toggle-item"><input id="chkMirror" type="checkbox" checked /><div><strong>Duetos en espejo</strong><span>Direcciones simétricas en duetos.</span></div></label>
                 </div>
               </div>
 
-              <div id="appliedDirTags" class="applied-tags hidden"></div>
-              <button id="btnApplyDirectives" type="button" class="btn btn-primary btn-full">Aplicar cambios al chart</button>
-            </div>
-
-            <!-- TAB 5: ADVANCED SPEEDS, FX & TRIM -->
-            <div id="cfgPaneFx" class="settings-form hidden">
-              <div class="section-sublabel">Velocidad de flechas por dificultad (Scroll Speed)</div>
-              <div class="speeds-grid">
-                <div class="speed-pill"><label>Easy</label><input id="inpSpEasy" type="number" step="0.05" min="1.0" max="4.5" /></div>
-                <div class="speed-pill"><label>Normal</label><input id="inpSpNormal" type="number" step="0.05" min="1.0" max="4.5" /></div>
-                <div class="speed-pill"><label>Hard</label><input id="inpSpHard" type="number" step="0.05" min="1.0" max="4.5" /></div>
-                <div class="speed-pill"><label>Erect</label><input id="inpSpErect" type="number" step="0.05" min="1.0" max="5.0" /></div>
-                <div class="speed-pill"><label>Night</label><input id="inpSpNightmare" type="number" step="0.05" min="1.0" max="5.0" /></div>
-              </div>
-              <p class="field-help">Valores más altos hacen bajar las flechas más rápido y separadas (útil para canciones rápidas).</p>
-
-              <div class="section-sublabel">Optimización y Rendimiento (PC / Celular gama baja)</div>
-              <div class="seg-group seg-full" id="perfPresetGroup" title="Ajusta automáticamente efectos pesados para equipos modestos o gama alta">
-                <button type="button" data-perf="lite">⚡ Ligero (Gama baja)</button>
-                <button type="button" data-perf="balanced">⚖️ Balanceado</button>
-                <button type="button" data-perf="full" class="active">✨ Completo</button>
-              </div>
-              <p class="field-help"><strong>Ligero</strong> desactiva luces, confeti, cámara y TV-Head para 60 FPS sin trabas ni sobrecalentamiento. También puedes personalizar cada opción abajo:</p>
-
-              <div class="section-sublabel">Confeti y Efectos Visuales en FNF</div>
-              <div class="field-row">
-                <label>Tema de partículas / confeti en momentos intensos</label>
-                <select id="selParticlesTheme">
-                  <option value="auto" selected>Auto (Detecta según la canción: notas, elementos, fuego, rosas...)</option>
-                  <option value="roses">Rosas y Pétalos (Genérico elegante)</option>
-                  <option value="notes">Notas Musicales (Clásica / Melodía)</option>
-                  <option value="elements">Elementos Químicos (Ciencia / Átomos)</option>
-                  <option value="fire">Fuego y Rayos (Rap / Batallas 1v1)</option>
-                  <option value="horror">Terror y Glitch (FNAF / Creepypasta)</option>
-                  <option value="neon">Neón y Diamantes (Electrónica / EDM)</option>
-                  <option value="stars">Estrellas y Destellos (Retro / Espacio)</option>
-                  <option value="off">Desactivado (Máximo rendimiento)</option>
-                </select>
-              </div>
-              <div class="toggles-stack">
-                <label class="toggle-item"><input id="chkParticles" type="checkbox" checked /><div><strong>Confeti / Partículas temáticas en clímax</strong><span>Hace caer figuras relacionadas a la canción en drops y partes rápidas.</span></div></label>
-                <label class="toggle-item"><input id="chkBeatSnap" type="checkbox" checked /><div><strong>Cuantizar a compases</strong><span>Alinea las flechas a la cuadrícula musical del BPM (1/4, 1/8, 1/16).</span></div></label>
-                <label class="toggle-item"><input id="chkDisco" type="checkbox" checked /><div><strong>Luces Disco y Estrobo</strong><span>Enciende haces de luces y flashes en drops instrumentales.</span></div></label>
-                <label class="toggle-item"><input id="chkCamera" type="checkbox" checked /><div><strong>Cámara dinámica</strong><span>La cámara sigue el canto, hace zoom en ráfagas y vibra en clímax.</span></div></label>
-                <label class="toggle-item"><input id="chkChords" type="checkbox" checked /><div><strong>Acordes en Hard+</strong><span>Agrega saltos de 2 teclas en golpes fuertes de batería/coro.</span></div></label>
-                <label class="toggle-item"><input id="chkMirror" type="checkbox" checked /><div><strong>Duetos en espejo</strong><span>Rival y Boyfriend cantan en direcciones simétricas durante duetos.</span></div></label>
+              <div class="cfg-group">
+                <div class="section-sublabel" style="margin:0">Velocidad de flechas (Scroll Speed) <span class="info-tip" title="Mayor número = flechas más rápidas y separadas.">?</span></div>
+                <div class="speeds-grid">
+                  <div class="speed-pill"><label>Easy</label><input id="inpSpEasy" type="number" step="0.05" min="1.0" max="4.5" /></div>
+                  <div class="speed-pill"><label>Normal</label><input id="inpSpNormal" type="number" step="0.05" min="1.0" max="4.5" /></div>
+                  <div class="speed-pill"><label>Hard</label><input id="inpSpHard" type="number" step="0.05" min="1.0" max="4.5" /></div>
+                  <div class="speed-pill"><label>Erect</label><input id="inpSpErect" type="number" step="0.05" min="1.0" max="5.0" /></div>
+                  <div class="speed-pill"><label>Night</label><input id="inpSpNightmare" type="number" step="0.05" min="1.0" max="5.0" /></div>
+                </div>
               </div>
 
-              <div class="section-sublabel">Recorte de audio (segundos)</div>
-              <div class="field-2col">
-                <div class="field-row"><label>Inicio (s)</label><input id="inpTrimStart" type="number" step="0.1" min="0" /></div>
-                <div class="field-row"><label>Fin (s)</label><input id="inpTrimEnd" type="number" step="0.1" min="2" /></div>
+              <div class="cfg-group">
+                <div class="section-sublabel" style="margin:0">Recorte de audio (s) <span class="info-tip" title="Recorta intros o finales largos y re-sincroniza audio, letra y video.">?</span></div>
+                <div class="field-2col">
+                  <div class="field-row"><label>Inicio (s)</label><input id="inpTrimStart" type="number" step="0.1" min="0" /></div>
+                  <div class="field-row"><label>Fin (s)</label><input id="inpTrimEnd" type="number" step="0.1" min="2" /></div>
+                </div>
               </div>
-              <p class="field-help">Recorta intros o finales largos de YouTube. Al guardar se re-sincronizan audio, letras y video TV-Head.</p>
             </div>
           </section>
         </div>
@@ -1811,8 +1884,8 @@
 
   <div id="toast" class="toast hidden"></div>
 
-  <script src="/app.js?v=8.5.1"></script>
-  <script src="/chart_editor_pro.js?v=8.5"></script>
-  <script src="/playlists_ui.js?v=8.5"></script>
+  <script src="/app.js?v=8.6"></script>
+  <script src="/chart_editor_pro.js?v=8.6"></script>
+  <script src="/playlists_ui.js?v=8.6"></script>
 </body>
 </html>

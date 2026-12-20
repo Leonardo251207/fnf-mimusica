@@ -36,14 +36,19 @@ from engine.mod_manager import (
 )
 from engine.pipeline import process_new_song, rebuild_project, process_modder_stems
 from engine.particles import PARTICLE_THEMES
-from engine.char_previews import get_character_preview_bytes, get_characters_with_custom_mods
+from engine.char_previews import (
+    get_character_preview_bytes,
+    get_characters_with_custom_mods,
+    get_character_geometry,
+)
+from engine.ai_assistant import handle_assistant_message
 from engine.url_importer import (
     probe_media_url,
     download_audio_from_url,
     download_video_for_tvhead,
     transcode_video_for_tvhead,
 )
-from engine.banner_gen import generate_song_album_assets
+from engine.banner_gen import generate_song_album_assets, ensure_tv_bezel_asset
 from engine.lyrics_fetcher import (
     fetch_exact_lyrics,
     fetch_lyrics_from_url,
@@ -549,6 +554,19 @@ class StudioHandler(BaseHTTPRequestHandler):
                 })
                 return
 
+            if path.startswith("/api/characters/") and path.endswith("/geometry"):
+                cid = path[len("/api/characters/"):-len("/geometry")].strip("/")
+                if "/" in cid or ".." in cid or not cid:
+                    self.send_error(HTTPStatus.BAD_REQUEST)
+                    return
+                self._send_json({"ok": True, "charId": cid, "geometry": get_character_geometry(cid)})
+                return
+
+            if path == "/api/tv-bezel":
+                bp = ensure_tv_bezel_asset()
+                self._serve_file(bp, content_type="image/png", allow_range=False)
+                return
+
             if path.startswith("/api/characters/") and path.endswith("/preview"):
                 cid = path[len("/api/characters/"):-len("/preview")].strip("/")
                 if "/" in cid or ".." in cid or not cid:
@@ -789,6 +807,22 @@ class StudioHandler(BaseHTTPRequestHandler):
         path = unquote(parsed.path)
 
         try:
+            if path == "/api/assistant/chat":
+                body = self._read_json_body()
+                msg = str(body.get("message") or "").strip()
+                diff = str(body.get("diff") or "hard").strip().lower()
+                cur_sec = float(body.get("curSec") or 0.0)
+                proj_payload = body.get("project") if isinstance(body.get("project"), dict) else None
+                sid = str(body.get("songId") or "").strip()
+                if proj_payload is None and sid and "/" not in sid and ".." not in sid:
+                    try:
+                        proj_payload = load_or_import_project(sid)
+                    except Exception:
+                        proj_payload = None
+                res = handle_assistant_message(msg, project=proj_payload, diff=diff, cur_sec=cur_sec)
+                self._send_json({"ok": True, **res})
+                return
+
             if path == "/api/upload":
                 fname = unquote(self.headers.get("X-Filename", "cancion.mp3"))
                 fname = os.path.basename(fname)
