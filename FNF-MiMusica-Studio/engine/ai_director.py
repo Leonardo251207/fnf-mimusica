@@ -89,6 +89,7 @@ def resolve_ai_directives(cfg: dict):
     d["timeRules"] = []
     d["overrideDiscoLights"] = None
     d["overrideDuetMirror"] = None
+    d["bfVocalRatio"] = str((cfg or {}).get("bfVocalRatio", "auto") if isinstance(cfg, dict) else "auto").strip().lower()
     summary = []
 
     # Record non-default structured settings first
@@ -222,6 +223,17 @@ def resolve_ai_directives(cfg: dict):
         summary.append("Luces disco: OFF")
     elif d["overrideDiscoLights"] is True:
         summary.append("Luces disco: ON")
+    bvr = str(d.get("bfVocalRatio") or "auto")
+    if bvr == "100":
+        summary.append("Turno: 100% Boyfriend")
+    elif bvr == "duet":
+        summary.append("Turno: Dueto total")
+    elif bvr not in ("", "auto"):
+        try:
+            pct_v = int(float(bvr))
+            summary.append(f"Turno: {pct_v}% BF / {100 - pct_v}% Rival")
+        except Exception:
+            pass
 
     return d, summary
 
@@ -303,6 +315,52 @@ def apply_section_directives(sections: list, dur_s: float, directives: dict) -> 
                     s["type"] = "opp"
                 elif s["type"] == "opp":
                     s["type"] = "bf"
+
+    # 2.5. Explicit "Who Sings" BF Vocal Ratio (Auto | 100% BF | 80% BF | 50/50 | Duet | Custom 0..100%)
+    bf_ratio_raw = str(directives.get("bfVocalRatio") or "auto").strip().lower()
+    if bf_ratio_raw and bf_ratio_raw != "auto":
+        sing_indices = [i for i, s in enumerate(secs) if s["type"] in ("bf", "opp", "duet", "melody")]
+        if sing_indices:
+            if bf_ratio_raw == "duet":
+                for i in sing_indices:
+                    secs[i]["type"] = "duet"
+                    secs[i]["intensity"] = max(2, int(secs[i].get("intensity", 2)))
+            else:
+                try:
+                    target_pct = max(0.0, min(100.0, float(bf_ratio_raw)))
+                except ValueError:
+                    target_pct = -1.0
+                if target_pct >= 0.0:
+                    if target_pct >= 98.0:
+                        for i in sing_indices:
+                            secs[i]["type"] = "bf"
+                    elif target_pct <= 2.0:
+                        for i in sing_indices:
+                            secs[i]["type"] = "opp"
+                    else:
+                        # Distribute singing blocks cleanly by duration: Rival opens short/calm verses,
+                        # Boyfriend takes the target percentage (prioritizing climaxes, choruses & later turns!)
+                        total_sing_dur = sum(max(0.1, float(secs[i]["t1"]) - float(secs[i]["t0"])) for i in sing_indices)
+                        want_bf_dur = total_sing_dur * (target_pct / 100.0)
+                        # Score each block for BF priority: higher intensity + mid/late song + longer sections
+                        scored = []
+                        n_s = max(1, len(sing_indices))
+                        for rank, i in enumerate(sing_indices):
+                            sdur = max(0.1, float(secs[i]["t1"]) - float(secs[i]["t0"]))
+                            inten = int(secs[i].get("intensity", 1))
+                            # Slightly prefer Rival on the very first verse (classic FNF call-and-response!)
+                            intro_pen = -1.2 if (rank == 0 and n_s >= 3 and target_pct < 90.0) else 0.0
+                            score = inten * 1.4 + (rank / float(n_s)) * 0.9 + min(sdur, 20.0) * 0.05 + intro_pen
+                            scored.append((score, i, sdur))
+                        scored.sort(key=lambda x: x[0], reverse=True)
+                        acc = 0.0
+                        bf_chosen = set()
+                        for _, i, sdur in scored:
+                            if acc < want_bf_dur or not bf_chosen:
+                                bf_chosen.add(i)
+                                acc += sdur
+                        for i in sing_indices:
+                            secs[i]["type"] = "bf" if i in bf_chosen else "opp"
 
     # 3. Exact Time-Range Section Directives (highest priority!)
     for rule in (directives.get("timeRules") or []):

@@ -3,11 +3,11 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-  <title>FNF MiMusica Studio v8.4 — Editor Pro, Auto-Charter IA v8.8, Personajes, Psych Engine & Android</title>
+  <title>FNF MiMusica Studio v8.5 — Auto-Charter IA v8.8, Modo Modder, Confeti, Skins Visuales &amp; Modo Ligero</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/style.css?v=8.4.1" />
+  <link rel="stylesheet" href="/style.css?v=8.5" />
 </head>
 <body>
   <div class="app-shell">
@@ -22,7 +22,7 @@
         <div class="brand-text">
           <div class="brand-title-row">
             <h1>MiMusica Studio</h1>
-            <span class="ver-badge">v8.4</span>
+            <span class="ver-badge">v8.5</span>
           </div>
           <p>FNF 0.8.6–0.8.9+ · Psych · Android</p>
         </div>
@@ -31,14 +31,18 @@
 
       <!-- COMPACT IMPORT CONTROLS -->
       <div class="import-box">
-        <div id="dropZone" class="dropzone" title="Arrastra un MP3, WAV, OGG, FLAC o M4A o haz clic para subir">
-          <input id="fileInput" type="file" accept="audio/*,.mp3,.wav,.ogg,.flac,.m4a,.aac,.opus" hidden />
+        <div id="dropZone" class="dropzone" title="Arrastra uno o varios archivos MP3, WAV, OGG, FLAC o M4A o haz clic para subir">
+          <input id="fileInput" type="file" multiple accept="audio/*,.mp3,.wav,.ogg,.flac,.m4a,.aac,.opus" hidden />
           <span class="drop-plus">＋</span>
           <div class="drop-copy">
-            <strong>Subir audio local</strong>
+            <strong>Subir 1 o varios audios</strong>
             <span>MP3, WAV, OGG, FLAC</span>
           </div>
         </div>
+
+        <button id="btnOpenModderMode" type="button" class="btn-modder-quick" title="Para modders: sube por separado Inst + Voz de Boyfriend + Voz del Rival y genera el chart al 100%">
+          🎛️ Modo Modder (Pistas BF / Rival / Inst)
+        </button>
 
         <div class="url-bar" title="Pega un enlace de YouTube para descargar audio, portada y video TV-Head">
           <input id="inpUrlQuick" type="url" placeholder="Pegar URL de YouTube..." autocomplete="off" />
@@ -161,21 +165,39 @@
         <strong>Aviso móvil:</strong> Estás en el navegador interno de TikTok/Instagram y las descargas <code>.zip</code> pueden bloquearse. Toca el menú <strong>(⋮)</strong> arriba a la derecha y elige <strong>"Abrir en Chrome"</strong>.
       </div>
 
-      <!-- LIVE JOB PROGRESS BANNER -->
-      <div id="jobBanner" class="job-banner hidden">
-        <div class="job-info">
-          <strong id="jobStage">Procesando con IA v8...</strong>
-          <span id="jobPct">0%</span>
+      <!-- TERRARIA-STYLE MULTI-STAGE LIVE JOB PROGRESS BANNER (PINNED ON PC & MOBILE!) -->
+      <div id="jobBanner" class="job-banner terraria-job hidden">
+        <div class="tj-top">
+          <div class="tj-title-wrap">
+            <span class="tj-spark" aria-hidden="true">⚡</span>
+            <div>
+              <strong id="jobTitle" class="tj-title">Procesando canción...</strong>
+              <span id="jobStage" class="tj-stage">Preparando motor IA...</span>
+            </div>
+          </div>
+          <div class="tj-meta">
+            <span id="jobElapsed" class="tj-elapsed">0:00</span>
+            <strong id="jobPct" class="tj-pct">0%</strong>
+          </div>
         </div>
-        <div class="progress-track">
-          <div id="jobBar" class="progress-fill" style="width:0%"></div>
+        <div class="progress-track tj-track">
+          <div id="jobBar" class="progress-fill tj-fill" style="width:0%"></div>
+        </div>
+        <div id="jobSteps" class="tj-steps">
+          <span data-tstep="1">1. Subir</span>
+          <span data-tstep="2">2. Pistas</span>
+          <span data-tstep="3">3. Ritmo</span>
+          <span data-tstep="4">4. Letra</span>
+          <span data-tstep="5">5. Turnos</span>
+          <span data-tstep="6">6. Flechas</span>
+          <span data-tstep="7">7. FNF</span>
         </div>
       </div>
 
       <!-- EMPTY WELCOME STATE (0 SONGS QUICK-START ONBOARDING) -->
       <div id="emptyState" class="empty-state">
         <div class="empty-card">
-          <span class="welcome-kicker">FNF MIMUSICA STUDIO v8.2 · V-SLICE (0.8.6–0.8.9+) &amp; PSYCH ENGINE</span>
+          <span class="welcome-kicker">FNF MIMUSICA STUDIO v8.5 · V-SLICE (0.8.6–0.8.9+) &amp; PSYCH ENGINE</span>
           <h3>Empieza en 3 pasos — mete cualquier canción a Friday Night Funkin'</h3>
           <p class="welcome-sub">Este repositorio viene limpio (0 canciones con copyright) para que agregues únicamente tu propia música. Compatible con <strong>PC Windows</strong>, <strong>FNF Mobile Android</strong> y <strong>Psych Engine</strong>.</p>
 
@@ -354,21 +376,62 @@
                 <p class="field-help">Define el fondo y la iluminación de la batalla en FNF (Main Stage Erect soporta luces disco completas).</p>
               </div>
 
-              <div class="field-3col-dir">
-                <div class="field-row">
-                  <label>Jugador (Tú)</label>
-                  <select id="selPlayerChar"></select>
+              <div class="char-picker-head">
+                <span class="section-sublabel" style="margin:0">Personajes / Skins en batalla</span>
+                <button id="btnToggleSkinGallery" type="button" class="btn-mini" title="Abre un catálogo visual para elegir skins viendo su retrato">👁️ Catálogo visual</button>
+              </div>
+              <div class="char-preview-grid">
+                <div class="char-slot-card">
+                  <img id="imgPlayerPrev" class="char-thumb" src="/api/characters/bf/preview" alt="Jugador" />
+                  <div class="char-slot-info">
+                    <label>Jugador (Tú)</label>
+                    <select id="selPlayerChar"></select>
+                  </div>
                 </div>
-                <div class="field-row">
-                  <label>Rival</label>
-                  <select id="selOpponentChar"></select>
+                <div class="char-slot-card">
+                  <img id="imgOppPrev" class="char-thumb" src="/api/characters/dad/preview" alt="Rival" />
+                  <div class="char-slot-info">
+                    <label>Rival</label>
+                    <select id="selOpponentChar"></select>
+                  </div>
                 </div>
-                <div class="field-row">
-                  <label>Bocinas (GF)</label>
-                  <select id="selGfChar"></select>
+                <div class="char-slot-card">
+                  <img id="imgGfPrev" class="char-thumb" src="/api/characters/gf/preview" alt="GF" />
+                  <div class="char-slot-info">
+                    <label>Bocinas (GF)</label>
+                    <select id="selGfChar"></select>
+                  </div>
                 </div>
               </div>
-              <p class="field-help" style="margin-top:-6px">Elige cualquier personaje oficial de FNF (BF, Pico, Darnell, Tankman, Skid &amp; Pump, Mommy Mearest, Senpai, Nene, etc.). Pulsa <em>Guardar en FNF</em> para aplicar.</p>
+              <div id="skinGalleryBox" class="skin-gallery-box hidden">
+                <div class="seg-group seg-full ce-mini-seg" id="skinGalleryTabs">
+                  <button type="button" data-sgrole="players" class="active">Jugador (BF / Pico)</button>
+                  <button type="button" data-sgrole="opponents">Rival</button>
+                  <button type="button" data-sgrole="girlfriends">Bocinas (GF)</button>
+                </div>
+                <div id="skinGalleryGrid" class="skin-gallery-grid"></div>
+              </div>
+              <p class="field-help" style="margin-top:-4px">La TV del Rival y las voces se adaptan automáticamente a cada skin elegida. Pulsa <em>Guardar en FNF</em> para aplicar.</p>
+
+              <div class="field-row bf-ratio-box">
+                <div class="sync-head">
+                  <label>¿Quién canta? (Porcentaje para Boyfriend)</label>
+                  <strong id="lblBfRatioVal">Auto (IA)</strong>
+                </div>
+                <select id="selBfVocalRatio">
+                  <option value="auto" selected>Auto (La IA reparte según la canción / 1v1)</option>
+                  <option value="100">100% Boyfriend (Tú cantas toda la canción)</option>
+                  <option value="80">80% Boyfriend / 20% Rival</option>
+                  <option value="65">65% Boyfriend / 35% Rival</option>
+                  <option value="50">50% Boyfriend / 50% Rival (Equilibrado)</option>
+                  <option value="duet">Dueto Completo (Ambos cantan juntos)</option>
+                  <option value="custom">Personalizado (Elegir % exacto)...</option>
+                </select>
+                <div id="bfRatioSliderWrap" class="bf-slider-wrap hidden">
+                  <input id="rngBfVocalRatio" type="range" min="0" max="100" step="5" value="80" />
+                  <span class="field-help" style="margin:0">0% = Solo Rival · 100% = Solo Boyfriend</span>
+                </div>
+              </div>
 
               <div class="field-2col">
                 <div class="field-row">
@@ -605,8 +668,31 @@
               </div>
               <p class="field-help">Valores más altos hacen bajar las flechas más rápido y separadas (útil para canciones rápidas).</p>
 
-              <div class="section-sublabel">Efectos visuales y rítmicos en FNF</div>
+              <div class="section-sublabel">Optimización y Rendimiento (PC / Celular gama baja)</div>
+              <div class="seg-group seg-full" id="perfPresetGroup" title="Ajusta automáticamente efectos pesados para equipos modestos o gama alta">
+                <button type="button" data-perf="lite">⚡ Ligero (Gama baja)</button>
+                <button type="button" data-perf="balanced">⚖️ Balanceado</button>
+                <button type="button" data-perf="full" class="active">✨ Completo</button>
+              </div>
+              <p class="field-help"><strong>Ligero</strong> desactiva luces, confeti, cámara y TV-Head para 60 FPS sin trabas ni sobrecalentamiento. También puedes personalizar cada opción abajo:</p>
+
+              <div class="section-sublabel">Confeti y Efectos Visuales en FNF</div>
+              <div class="field-row">
+                <label>Tema de partículas / confeti en momentos intensos</label>
+                <select id="selParticlesTheme">
+                  <option value="auto" selected>Auto (Detecta según la canción: notas, elementos, fuego, rosas...)</option>
+                  <option value="roses">Rosas y Pétalos (Genérico elegante)</option>
+                  <option value="notes">Notas Musicales (Clásica / Melodía)</option>
+                  <option value="elements">Elementos Químicos (Ciencia / Átomos)</option>
+                  <option value="fire">Fuego y Rayos (Rap / Batallas 1v1)</option>
+                  <option value="horror">Terror y Glitch (FNAF / Creepypasta)</option>
+                  <option value="neon">Neón y Diamantes (Electrónica / EDM)</option>
+                  <option value="stars">Estrellas y Destellos (Retro / Espacio)</option>
+                  <option value="off">Desactivado (Máximo rendimiento)</option>
+                </select>
+              </div>
               <div class="toggles-stack">
+                <label class="toggle-item"><input id="chkParticles" type="checkbox" checked /><div><strong>Confeti / Partículas temáticas en clímax</strong><span>Hace caer figuras relacionadas a la canción en drops y partes rápidas.</span></div></label>
                 <label class="toggle-item"><input id="chkBeatSnap" type="checkbox" checked /><div><strong>Cuantizar a compases</strong><span>Alinea las flechas a la cuadrícula musical del BPM (1/4, 1/8, 1/16).</span></div></label>
                 <label class="toggle-item"><input id="chkDisco" type="checkbox" checked /><div><strong>Luces Disco y Estrobo</strong><span>Enciende haces de luces y flashes en drops instrumentales.</span></div></label>
                 <label class="toggle-item"><input id="chkCamera" type="checkbox" checked /><div><strong>Cámara dinámica</strong><span>La cámara sigue el canto, hace zoom en ráfagas y vibra en clímax.</span></div></label>
@@ -1265,12 +1351,21 @@
 
   <!-- ==================== IMPORT MODAL ==================== -->
   <div id="importModal" class="modal hidden">
-    <div class="modal-card">
+    <div class="modal-card modal-import-v85">
       <div class="modal-head">
         <h3 id="modalImportTitle">Importar nueva canción</h3>
-        <span class="badge-subtle">IA v8.5 · Easy → Nightmare</span>
+        <span class="badge-subtle">IA v8.8 · Easy → Nightmare</span>
       </div>
+
+      <!-- 3-MODE SWITCHER: AUDIO | YOUTUBE | MODDER MULTI-STEM -->
+      <div class="seg-group seg-full" id="modImportTabs" style="margin-bottom:8px;">
+        <button type="button" data-impmode="file" class="active">🎵 Audio / MP3</button>
+        <button type="button" data-impmode="url">▶️ YouTube / URL</button>
+        <button type="button" data-impmode="modder">🎛️ Modo Modder (Pistas)</button>
+      </div>
+
       <p id="modalFileLabel" class="modal-sub"></p>
+      <div id="modBatchNote" class="cloud-persist-pill ok hidden" style="margin-bottom:8px;"></div>
 
       <div id="modUrlBlock" class="mod-url-block hidden">
         <div class="url-probe-row">
@@ -1285,7 +1380,38 @@
           </div>
         </div>
         <div id="urlProbeStatus" class="url-probe-status hidden"></div>
-        <p class="field-help" style="margin:4px 0 0">💡 <strong>Consejo YouTube:</strong> Si YouTube bloquea el enlace por filtro anti-bot, asegúrate de tener tu <strong>cuenta de YouTube iniciada en tu navegador</strong> (o sube el MP3 directo con <em>Subir audio local</em>).</p>
+        <p class="field-help" style="margin:4px 0 0">💡 <strong>Consejo YouTube:</strong> Si YouTube bloquea el enlace por filtro anti-bot, ten tu <strong>cuenta de YouTube iniciada en el navegador</strong> o sube el MP3 directo.</p>
+      </div>
+
+      <!-- MODDER MULTI-STEM UPLOAD SLOTS (Inst + Voices-BF + Voices-Rival) -->
+      <div id="modStemsBlock" class="mod-stems-block hidden">
+        <p class="field-help" style="margin:0 0 8px;">¿Eres modder y ya tienes las pistas separadas? Sube la voz de <strong>Boyfriend</strong>, la del <strong>Rival</strong> y el <strong>Instrumental</strong>: la IA crea las flechas exactas para cada personaje <strong>sin mezclar voces y 5x más rápido</strong>.</p>
+        <div class="mod-stem-grid">
+          <label class="mod-stem-slot" id="slotStemInst">
+            <input id="modStemInstInput" type="file" accept="audio/*,.mp3,.wav,.ogg,.flac,.m4a" hidden />
+            <span class="ms-ico">🎸</span>
+            <div class="ms-copy">
+              <strong>Instrumental (Inst)</strong>
+              <span id="lblStemInst">Opcional · Toca para elegir</span>
+            </div>
+          </label>
+          <label class="mod-stem-slot" id="slotStemBf">
+            <input id="modStemBfInput" type="file" accept="audio/*,.mp3,.wav,.ogg,.flac,.m4a" hidden />
+            <span class="ms-ico">🎤</span>
+            <div class="ms-copy">
+              <strong>Voz Boyfriend (Tú)</strong>
+              <span id="lblStemBf">Recomendado · Toca para elegir</span>
+            </div>
+          </label>
+          <label class="mod-stem-slot" id="slotStemOpp">
+            <input id="modStemOppInput" type="file" accept="audio/*,.mp3,.wav,.ogg,.flac,.m4a" hidden />
+            <span class="ms-ico">🎙️</span>
+            <div class="ms-copy">
+              <strong>Voz Rival (Oponente)</strong>
+              <span id="lblStemOpp">Recomendado · Toca para elegir</span>
+            </div>
+          </label>
+        </div>
       </div>
 
       <div class="field-2col">
@@ -1298,53 +1424,113 @@
           <input id="modInpArtist" type="text" value="Mi Música" />
         </div>
       </div>
+
+      <div id="modStandardAudioOpts">
+        <div class="field-2col">
+          <div class="field-row">
+            <label>Fuente de flechas</label>
+            <select id="modSelSource">
+              <option value="auto" selected>Auto (Voz o Puro Ritmo / Instrumental)</option>
+              <option value="vocals">Solo Voz (Canto / Rap)</option>
+              <option value="melody">Puro Ritmo / Instrumental (Sin voz)</option>
+              <option value="hybrid">Híbrido (Voz + Drops instrumentales)</option>
+            </select>
+          </div>
+          <div class="field-row">
+            <label>División de voces</label>
+            <select id="modSelVoice">
+              <option value="auto" selected>Auto (Recomendado — detecta 1 o 2 cantantes)</option>
+              <option value="rap_battle">Batalla Rap 1v1 (Voz 1 = Rival · Voz 2 = BF)</option>
+              <option value="solo">Solista (1 cantante alternado entre Rival y BF)</option>
+              <option value="duet">Dueto / Collab (2+ cantantes + coros juntos)</option>
+            </select>
+            <p id="modVoiceModeHelp" class="field-help"><strong>Auto:</strong> La IA analiza si hay 1 cantante, colaboración o batalla de rap y reparte los turnos automáticamente.</p>
+          </div>
+        </div>
+        <div class="field-row">
+          <label>¿Quién canta? (Porcentaje de Boyfriend)</label>
+          <select id="modSelBfRatio">
+            <option value="auto" selected>Auto (IA decide turnos según la canción)</option>
+            <option value="100">100% Boyfriend (Tú cantas toda la canción)</option>
+            <option value="80">80% Boyfriend / 20% Rival</option>
+            <option value="65">65% Boyfriend / 35% Rival</option>
+            <option value="50">50% Boyfriend / 50% Rival</option>
+            <option value="duet">Dueto Completo (Ambos cantan juntos)</option>
+          </select>
+        </div>
+      </div>
+
       <div class="field-2col">
         <div class="field-row">
-          <label>Fuente de flechas</label>
-          <select id="modSelSource">
-            <option value="auto" selected>Auto (Voz o Puro Ritmo / Instrumental)</option>
-            <option value="vocals">Solo Voz (Canto / Rap)</option>
-            <option value="melody">Puro Ritmo / Instrumental (Sin voz)</option>
-            <option value="hybrid">Híbrido (Voz + Drops instrumentales)</option>
+          <label>Velocidad de IA (Para PC modestas)</label>
+          <select id="modSelProcMode">
+            <option value="balanced" selected>🧠 Estándar IA (Alta precisión · optimizado CPU)</option>
+            <option value="fast">⚡ Rápido CPU (PC bajos recursos · ~15 segundos)</option>
           </select>
         </div>
         <div class="field-row">
-          <label>División de voces</label>
-          <select id="modSelVoice">
-            <option value="auto" selected>Auto (Recomendado — detecta 1 o 2 cantantes)</option>
-            <option value="rap_battle">Batalla Rap 1v1 (Voz 1 = Rival · Voz 2 = BF)</option>
-            <option value="solo">Solista (1 cantante alternado entre Rival y BF)</option>
-            <option value="duet">Dueto / Collab (2+ cantantes + coros juntos)</option>
+          <label>Rendimiento / Efectos en juego</label>
+          <select id="modSelPerfMode">
+            <option value="full" selected>✨ Completo (Luces, confeti, cámara, TV)</option>
+            <option value="balanced">⚖️ Balanceado (Efectos moderados)</option>
+            <option value="lite">⚡ Modo Ligero (Gama baja · 60 FPS sin luces)</option>
           </select>
-          <p id="modVoiceModeHelp" class="field-help"><strong>Auto:</strong> La IA analiza si hay 1 cantante, colaboración o batalla de rap y reparte los turnos automáticamente.</p>
         </div>
       </div>
-      <div class="field-row">
-        <label>Escenario inicial</label>
-        <select id="modSelStage"></select>
+
+      <div class="field-2col">
+        <div class="field-row">
+          <label>Escenario inicial</label>
+          <select id="modSelStage"></select>
+        </div>
+        <div class="field-row">
+          <label>Confeti / Partículas en clímax</label>
+          <select id="modSelParticlesTheme">
+            <option value="auto" selected>Auto (Detecta tema: rosas, notas, elementos...)</option>
+            <option value="roses">Rosas y Pétalos</option>
+            <option value="notes">Notas Musicales</option>
+            <option value="elements">Elementos Químicos</option>
+            <option value="fire">Fuego y Rayos</option>
+            <option value="horror">Terror y Glitch</option>
+            <option value="neon">Neón y Diamantes</option>
+            <option value="stars">Estrellas y Destellos</option>
+            <option value="off">Desactivado</option>
+          </select>
+        </div>
       </div>
-      <div class="field-3col-dir">
-        <div class="field-row">
-          <label>Jugador (Tú)</label>
-          <select id="modSelPlayerChar"></select>
+
+      <div class="char-preview-grid">
+        <div class="char-slot-card">
+          <img id="imgModPlayerPrev" class="char-thumb" src="/api/characters/bf/preview" alt="Jugador" />
+          <div class="char-slot-info">
+            <label>Jugador (Tú)</label>
+            <select id="modSelPlayerChar"></select>
+          </div>
         </div>
-        <div class="field-row">
-          <label>Rival</label>
-          <select id="modSelOpponentChar"></select>
+        <div class="char-slot-card">
+          <img id="imgModOppPrev" class="char-thumb" src="/api/characters/dad/preview" alt="Rival" />
+          <div class="char-slot-info">
+            <label>Rival</label>
+            <select id="modSelOpponentChar"></select>
+          </div>
         </div>
-        <div class="field-row">
-          <label>Bocinas (GF)</label>
-          <select id="modSelGfChar"></select>
+        <div class="char-slot-card">
+          <img id="imgModGfPrev" class="char-thumb" src="/api/characters/gf/preview" alt="GF" />
+          <div class="char-slot-info">
+            <label>Bocinas (GF)</label>
+            <select id="modSelGfChar"></select>
+          </div>
         </div>
       </div>
+
       <div class="modal-toggles">
         <label class="toggle-item"><input id="modChkDisco" type="checkbox" checked /><div><strong>Luces disco y estrobo en drops</strong><span>Anima el escenario en partes sin voz.</span></div></label>
-        <label id="modTvRow" class="toggle-item hidden"><input id="modChkVideo" type="checkbox" checked /><div><strong>TV-Head Rival con video de YouTube</strong><span>Descarga el video en 480p silencioso para proyectarlo en la pantalla del rival en vivo.</span></div></label>
+        <label id="modTvRow" class="toggle-item hidden"><input id="modChkVideo" type="checkbox" checked /><div><strong>TV-Head Rival con video de YouTube</strong><span>Descarga el video en 480p silencioso y lo adapta automáticamente a la cabeza del Rival elegido.</span></div></label>
       </div>
-      <div class="modal-note">Se generarán automáticamente las <strong>5 dificultades</strong>, tu <strong>portada de álbum</strong> con colores extraídos y se buscará la <strong>letra exacta</strong>.</div>
+      <div class="modal-note">Se generarán automáticamente las <strong>5 dificultades</strong>, tu <strong>portada de álbum</strong>, confeti temático y <strong>letra exacta</strong>.</div>
       <div class="modal-actions">
         <button id="btnCancelImport" class="btn btn-ghost">Cancelar</button>
-        <button id="btnConfirmImport" class="btn btn-primary">Procesar con IA v8.5</button>
+        <button id="btnConfirmImport" class="btn btn-primary">Procesar con IA v8.8</button>
       </div>
     </div>
   </div>
@@ -1354,7 +1540,7 @@
     <div class="modal-card modal-lg">
       <div class="modal-head">
         <div>
-          <h3>Guía rápida — FNF MiMusica Studio v8.2</h3>
+          <h3>Guía rápida — FNF MiMusica Studio v8.5</h3>
           <p class="modal-sub" style="margin:2px 0 0">Qué hace cada herramienta y cómo impacta directamente tu experiencia en Friday Night Funkin'</p>
         </div>
         <button id="btnCloseGuide" class="btn-icon" title="Cerrar">✕</button>
@@ -1428,6 +1614,13 @@
 
       <div class="android-export-body">
         <div class="android-opts-box">
+          <label class="toggle-row toggle-lite-highlight">
+            <input id="chkAndroidMobileLite" type="checkbox" />
+            <div>
+              <strong>⚡ Modo Ligero para Celulares Gama Baja (60 FPS sin trabas)</strong>
+              <span>Quita luces disco, partículas, cámara agitada y videos TV-Head para que no se caliente ni trabe tu teléfono.</span>
+            </div>
+          </label>
           <div class="android-ver-row">
             <div>
               <strong style="font-size:12.5px; display:block;">Versión de tu FNF Mobile (Polymod API)</strong>
@@ -1443,7 +1636,7 @@
             <input id="chkAndroidIncludeVid" type="checkbox" checked />
             <div>
               <strong>Incluir videos TV-Head del rival</strong>
-              <span>Empaqueta los videos sincronizados en la cabeza de Daddy Dearest.</span>
+              <span>Empaqueta los videos sincronizados en la cabeza del rival.</span>
             </div>
           </label>
           <label class="toggle-row">
@@ -1460,6 +1653,19 @@
               <span>Comprime el TV-Head a ~1.5 MB por canción para evitar descargas lentas y tirones de RAM.</span>
             </div>
           </label>
+        </div>
+
+        <!-- MULTI-SONG SELECTIVE EXPORT CHECKLIST -->
+        <div class="export-song-picker">
+          <div class="esp-head">
+            <strong>Canciones a incluir en el ZIP (<span id="androidSelCount">0</span>)</strong>
+            <div class="esp-actions">
+              <button id="btnAndroidPickAll" type="button" class="btn-mini">Todas</button>
+              <button id="btnAndroidPickCur" type="button" class="btn-mini">Solo actual</button>
+              <button id="btnAndroidPickNone" type="button" class="btn-mini">Ninguna</button>
+            </div>
+          </div>
+          <div id="androidSongList" class="esp-list"></div>
         </div>
 
         <div class="android-dl-actions">
@@ -1521,8 +1727,21 @@
       <div class="android-export-body">
         <div class="android-opts-box">
           <div style="font-size:12.5px; color:var(--text-2); line-height:1.5;">
-            Empaqueta tu carpeta lista <code>MiMusica-Psych/</code> con <code>pack.json</code>, <code>weeks/mimusica.json</code>, los 5 charts convertidos al formato nativo de Psych Engine (<code>sectionNotes</code> con enfoque de cámara exacto), <code>Inst.ogg</code> + <code>Voices.ogg</code> y el script <code>mimusica_hud.lua</code> con subtítulos sincronizados.
+            Empaqueta tu carpeta lista <code>MiMusica-Psych/</code> con <code>pack.json</code>, <code>weeks/mimusica.json</code>, los 5 charts nativos de Psych Engine, <code>Inst.ogg</code> + <code>Voices.ogg</code> (<strong>voz de BF + Rival mezcladas sin cortes</strong>) y subtítulos en Lua.
           </div>
+        </div>
+
+        <!-- MULTI-SONG SELECTIVE EXPORT CHECKLIST (PSYCH ENGINE) -->
+        <div class="export-song-picker">
+          <div class="esp-head">
+            <strong>Canciones a incluir en Psych ZIP (<span id="psychSelCount">0</span>)</strong>
+            <div class="esp-actions">
+              <button id="btnPsychPickAll" type="button" class="btn-mini">Todas</button>
+              <button id="btnPsychPickCur" type="button" class="btn-mini">Solo actual</button>
+              <button id="btnPsychPickNone" type="button" class="btn-mini">Ninguna</button>
+            </div>
+          </div>
+          <div id="psychSongList" class="esp-list"></div>
         </div>
 
         <div class="android-dl-actions">
@@ -1592,8 +1811,8 @@
 
   <div id="toast" class="toast hidden"></div>
 
-  <script src="/app.js?v=8.4.1"></script>
-  <script src="/chart_editor_pro.js?v=8.4.1"></script>
-  <script src="/playlists_ui.js?v=8.4.1"></script>
+  <script src="/app.js?v=8.5"></script>
+  <script src="/chart_editor_pro.js?v=8.5"></script>
+  <script src="/playlists_ui.js?v=8.5"></script>
 </body>
 </html>

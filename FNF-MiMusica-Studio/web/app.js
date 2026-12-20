@@ -36,6 +36,7 @@
   const state = {
     stages: [],
     characters: { players: [], opponents: [], girlfriends: [] },
+    particleThemes: [],
     miMusica: [],
     modSongs: [],
     playlists: [],
@@ -54,8 +55,23 @@
     hitsoundMode: "all",
     playbackRate: 1.0,
     pendingImportFile: null,
-    pendingImportMode: "file", // file | url
+    pendingBatchFiles: [],
+    pendingImportMode: "file", // file | url | modder
+    batchQueue: [],
+    batchSettings: null,
+    batchTotal: 0,
+    batchIndex: 0,
+    modderToken: "",
+    modderStems: { inst: null, bf: null, opp: null },
+    skinGalleryRole: "players",
+    perfMode: "full",
+    androidSelectedIds: null,
+    psychSelectedIds: null,
     activeJobId: null,
+    jobStartMs: 0,
+    jobTimer: null,
+    jobHideTimer: null,
+    jobTitleText: "",
     // Web Audio engine (sample-exact sync)
     audioCtx: null,
     vocBuf: null,
@@ -1569,6 +1585,7 @@
     if (!data.ok) return;
     state.stages = data.stages || [];
     state.characters = data.characters || { players: [], opponents: [], girlfriends: [] };
+    state.particleThemes = data.particleThemes || [];
     state.miMusica = data.miMusica || [];
     state.modSongs = data.modSongs || [];
     state.playlists = data.playlists || [];
@@ -1611,6 +1628,11 @@
     populateCharSelect($("modSelOpponentChar"), state.characters.opponents, "dad");
     populateCharSelect($("selGfChar"), state.characters.girlfriends, "gf");
     populateCharSelect($("modSelGfChar"), state.characters.girlfriends, "gf");
+    syncStudioCharPreviews();
+    syncModalCharPreviews();
+    if ($("skinGalleryBox") && !$("skinGalleryBox").classList.contains("hidden")) {
+      renderSkinGallery(state.skinGalleryRole);
+    }
     renderMiMusica();
     renderModSongs();
     if (window.PlaylistsUI && window.PlaylistsUI.onDataUpdated) {
@@ -1651,6 +1673,234 @@
     } else if (fallbackId) {
       sel.value = fallbackId;
     }
+  }
+
+  // =========================================================================
+  // VISUAL CHARACTER PREVIEWS, SKIN GALLERY, WHO SINGS & OPTIMIZATION (v8.5)
+  // =========================================================================
+  function setCharPreviewImg(imgId, charId) {
+    const img = $(imgId);
+    if (!img) return;
+    const cid = charId || "bf";
+    img.src = `/api/characters/${encodeURIComponent(cid)}/preview`;
+    img.alt = cid;
+  }
+
+  function syncStudioCharPreviews() {
+    if ($("selPlayerChar")) setCharPreviewImg("imgPlayerPrev", $("selPlayerChar").value || "bf");
+    if ($("selOpponentChar")) setCharPreviewImg("imgOppPrev", $("selOpponentChar").value || "dad");
+    if ($("selGfChar")) setCharPreviewImg("imgGfPrev", $("selGfChar").value || "gf");
+  }
+
+  function syncModalCharPreviews() {
+    if ($("modSelPlayerChar")) setCharPreviewImg("imgModPlayerPrev", $("modSelPlayerChar").value || "bf");
+    if ($("modSelOpponentChar")) setCharPreviewImg("imgModOppPrev", $("modSelOpponentChar").value || "dad");
+    if ($("modSelGfChar")) setCharPreviewImg("imgModGfPrev", $("modSelGfChar").value || "gf");
+  }
+
+  function renderSkinGallery(role = state.skinGalleryRole) {
+    const grid = $("skinGalleryGrid");
+    if (!grid) return;
+    state.skinGalleryRole = role;
+    document.querySelectorAll("#skinGalleryTabs button").forEach((b) => {
+      b.classList.toggle("active", b.dataset.sgrole === role);
+    });
+    const list = (state.characters && state.characters[role]) || [];
+    const selId = role === "players" ? "selPlayerChar" : (role === "opponents" ? "selOpponentChar" : "selGfChar");
+    const curVal = $(selId) ? $(selId).value : "";
+    grid.innerHTML = "";
+    for (const ch of list) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "skin-card" + (ch.id === curVal ? " active" : "");
+      btn.title = `${ch.label} (${ch.id})`;
+      btn.innerHTML = `<img src="/api/characters/${encodeURIComponent(ch.id)}/preview" alt="${escapeHtml(ch.label)}" loading="lazy" /><span>${escapeHtml(ch.label)}</span>`;
+      btn.onclick = () => {
+        if ($(selId)) $(selId).value = ch.id;
+        syncStudioCharPreviews();
+        renderSkinGallery(role);
+        showToast(`Skin seleccionada: ${ch.label}. Pulsa "Guardar en FNF" para aplicarla.`);
+      };
+      grid.appendChild(btn);
+    }
+  }
+
+  function syncBfRatioUI(rawVal, forceCustom = false) {
+    const sel = $("selBfVocalRatio");
+    const wrap = $("bfRatioSliderWrap");
+    const rng = $("rngBfVocalRatio");
+    const lbl = $("lblBfRatioVal");
+    if (!sel || !lbl) return;
+    const s = String(rawVal == null ? "auto" : rawVal).trim().toLowerCase();
+    const presets = {
+      auto: "Auto (IA)",
+      "100": "100% Boyfriend",
+      "80": "80% BF / 20% Rival",
+      "65": "65% BF / 35% Rival",
+      "50": "50% BF / 50% Rival",
+      duet: "Dueto Completo",
+    };
+    if (!forceCustom && (s in presets)) {
+      sel.value = s;
+      if (wrap) wrap.classList.add("hidden");
+      lbl.textContent = presets[s];
+      return;
+    }
+    const parsed = parseInt(s, 10);
+    const num = Number.isFinite(parsed) ? Math.max(0, Math.min(100, parsed)) : 80;
+    sel.value = "custom";
+    if (rng) rng.value = num;
+    if (wrap) wrap.classList.remove("hidden");
+    lbl.textContent = `${num}% BF / ${100 - num}% Rival`;
+  }
+
+  function readBfRatioValue() {
+    const sel = $("selBfVocalRatio");
+    if (!sel) return "auto";
+    if (sel.value === "custom") {
+      const rng = $("rngBfVocalRatio");
+      const parsed = parseInt(rng ? rng.value : "80", 10);
+      const val = Number.isFinite(parsed) ? Math.max(0, Math.min(100, parsed)) : 80;
+      return String(val);
+    }
+    return sel.value || "auto";
+  }
+
+  function applyPerfPresetUI(mode, mutateToggles = true) {
+    const clean = ["lite", "balanced", "full"].includes(mode) ? mode : "full";
+    state.perfMode = clean;
+    document.querySelectorAll("#perfPresetGroup button").forEach((b) => {
+      b.classList.toggle("active", b.dataset.perf === clean);
+    });
+    if (!mutateToggles) return;
+    if (clean === "lite") {
+      if ($("chkParticles")) $("chkParticles").checked = false;
+      if ($("chkDisco")) $("chkDisco").checked = false;
+      if ($("chkCamera")) $("chkCamera").checked = false;
+      if ($("chkTvHead")) $("chkTvHead").checked = false;
+      if ($("selParticlesTheme")) $("selParticlesTheme").value = "off";
+      if ($("selStage")) $("selStage").value = "mainStage";
+    } else if (clean === "balanced") {
+      if ($("chkParticles")) $("chkParticles").checked = true;
+      if ($("chkDisco")) $("chkDisco").checked = false;
+      if ($("chkCamera")) $("chkCamera").checked = true;
+      if ($("selParticlesTheme") && $("selParticlesTheme").value === "off") $("selParticlesTheme").value = "auto";
+    } else {
+      if ($("chkParticles")) $("chkParticles").checked = true;
+      if ($("chkDisco")) $("chkDisco").checked = true;
+      if ($("chkCamera")) $("chkCamera").checked = true;
+      if ($("chkTvHead")) $("chkTvHead").checked = true;
+      if ($("selParticlesTheme") && $("selParticlesTheme").value === "off") $("selParticlesTheme").value = "auto";
+    }
+  }
+
+  // =========================================================================
+  // TERRARIA-STYLE MULTI-STAGE LIVE PROGRESS BANNER (PINNED ON PC & MOBILE)
+  // =========================================================================
+  function computeTerrariaStep(pct, stageText = "") {
+    const low = String(stageText || "").toLowerCase();
+    if (low.includes("subiendo") || low.includes("descargando") || pct < 8) return 1;
+    if (low.includes("pista") || low.includes("demucs") || low.includes("separ") || pct < 46) return 2;
+    if (low.includes("ritmo") || low.includes("bpm") || low.includes("neural") || pct < 56) return 3;
+    if (low.includes("letra") || low.includes("lrclib") || low.includes("whisper") || pct < 70) return 4;
+    if (low.includes("turno") || low.includes("duet") || low.includes("voz") || pct < 80) return 5;
+    if (low.includes("flecha") || low.includes("chart") || low.includes("patrón") || pct < 93) return 6;
+    return 7;
+  }
+
+  function updateTerrariaElapsed() {
+    const el = $("jobElapsed");
+    if (!el || !state.jobStartMs) return;
+    const sec = Math.max(0, Math.floor((Date.now() - state.jobStartMs) / 1000));
+    el.textContent = fmtShort(sec);
+  }
+
+  function showTerrariaJob(title, stage, pct = 0, stepOverride = null) {
+    const banner = $("jobBanner");
+    if (!banner) return;
+    if (state.jobHideTimer) { clearTimeout(state.jobHideTimer); state.jobHideTimer = null; }
+    banner.classList.remove("hidden", "tj-error", "tj-done");
+    if (!state.jobStartMs) state.jobStartMs = Date.now();
+    if (!state.jobTimer) {
+      updateTerrariaElapsed();
+      state.jobTimer = setInterval(updateTerrariaElapsed, 1000);
+    }
+    if (title) state.jobTitleText = title;
+    if ($("jobTitle")) $("jobTitle").textContent = state.jobTitleText || "Procesando canción...";
+    if ($("jobStage")) $("jobStage").textContent = stage || "Preparando motor IA...";
+    const cleanPct = Math.max(0, Math.min(100, Math.round(Number(pct) || 0)));
+    if ($("jobPct")) $("jobPct").textContent = `${cleanPct}%`;
+    if ($("jobBar")) $("jobBar").style.width = `${Math.max(2, cleanPct)}%`;
+
+    const step = stepOverride || computeTerrariaStep(cleanPct, stage);
+    document.querySelectorAll("#jobSteps span[data-tstep]").forEach((sp) => {
+      const n = parseInt(sp.dataset.tstep, 10) || 1;
+      sp.classList.toggle("done", n < step);
+      sp.classList.toggle("active", n === step);
+    });
+  }
+
+  function finishTerrariaJob(isError, title, stage, hideDelayMs = 3000) {
+    const banner = $("jobBanner");
+    if (state.jobTimer) { clearInterval(state.jobTimer); state.jobTimer = null; }
+    state.jobStartMs = 0;
+    if (!banner) return;
+    banner.classList.remove("hidden", "tj-error", "tj-done");
+    banner.classList.add(isError ? "tj-error" : "tj-done");
+    if (title && $("jobTitle")) $("jobTitle").textContent = title;
+    if (stage && $("jobStage")) $("jobStage").textContent = stage;
+    if ($("jobPct")) $("jobPct").textContent = isError ? "Aviso" : "100%";
+    if ($("jobBar")) $("jobBar").style.width = "100%";
+    document.querySelectorAll("#jobSteps span[data-tstep]").forEach((sp) => {
+      sp.classList.toggle("done", !isError);
+      sp.classList.remove("active");
+    });
+    if (hideDelayMs > 0) {
+      state.jobHideTimer = setTimeout(() => {
+        if (!state.activeJobId) banner.classList.add("hidden");
+      }, hideDelayMs);
+    }
+  }
+
+  function xhrUploadBinary(url, file, headers = {}, onProgress = null) {
+    return new Promise((resolve, reject) => {
+      const xhr = new XMLHttpRequest();
+      xhr.open("POST", url, true);
+      for (const [k, v] of Object.entries(headers || {})) {
+        xhr.setRequestHeader(k, v);
+      }
+      if (xhr.upload && typeof onProgress === "function") {
+        xhr.upload.onprogress = (ev) => {
+          if (ev.lengthComputable && ev.total > 0) {
+            onProgress(Math.round((ev.loaded / ev.total) * 100), ev.loaded, ev.total);
+          }
+        };
+      }
+      xhr.onerror = () => reject(new Error("Error de red al subir el archivo. Verifica tu conexión o que el servidor siga abierto."));
+      xhr.ontimeout = () => reject(new Error("Tiempo de espera agotado al subir el archivo."));
+      xhr.onload = () => {
+        const raw = (xhr.responseText || "").trim();
+        if (!raw || raw.startsWith("<")) {
+          if (state.runtime && state.runtime.isCloud) {
+            reject(new Error(`La sesión de Google Colab se desconectó (HTTP ${xhr.status}). Toca ▶ Play en Colab y vuelve a abrir el enlace.`));
+          } else {
+            reject(new Error(`Respuesta inesperada del servidor al subir (HTTP ${xhr.status}).`));
+          }
+          return;
+        }
+        try {
+          const data = JSON.parse(raw);
+          if (xhr.status >= 400 || !data.ok) {
+            reject(new Error(data.error || `Error HTTP ${xhr.status}`));
+          } else {
+            resolve(data);
+          }
+        } catch (_) {
+          reject(new Error(`Respuesta inválida del servidor (HTTP ${xhr.status}).`));
+        }
+      };
+      xhr.send(file);
+    });
   }
 
   function renderMiMusica() {
@@ -1864,6 +2114,11 @@
     if ($("selPlayerChar")) $("selPlayerChar").value = cfg.playerChar || "bf";
     if ($("selOpponentChar")) $("selOpponentChar").value = cfg.opponentChar || "dad";
     if ($("selGfChar")) $("selGfChar").value = cfg.gfChar || "gf";
+    syncStudioCharPreviews();
+    if ($("skinGalleryBox") && !$("skinGalleryBox").classList.contains("hidden")) {
+      renderSkinGallery(state.skinGalleryRole);
+    }
+    syncBfRatioUI(cfg.bfVocalRatio || "auto");
     $("selSensitivity").value = cfg.sensitivity || "balanced";
     $("selVoiceMode").value = cfg.voiceMode || "auto";
 
@@ -1878,6 +2133,9 @@
     $("inpSpErect").value = sp.erect;
     $("inpSpNightmare").value = sp.nightmare;
 
+    applyPerfPresetUI(cfg.perfMode || "full", false);
+    if ($("selParticlesTheme")) $("selParticlesTheme").value = cfg.particlesTheme || "auto";
+    if ($("chkParticles")) $("chkParticles").checked = cfg.particlesEnabled !== false;
     $("chkBeatSnap").checked = cfg.beatSnap !== false;
     $("chkDisco").checked = cfg.discoLights !== false;
     $("chkCamera").checked = cfg.cameraDynamics !== false;
@@ -2039,6 +2297,10 @@
         playerChar: $("selPlayerChar") ? $("selPlayerChar").value : "bf",
         opponentChar: $("selOpponentChar") ? $("selOpponentChar").value : "dad",
         gfChar: $("selGfChar") ? $("selGfChar").value : "gf",
+        bfVocalRatio: readBfRatioValue(),
+        perfMode: state.perfMode || "full",
+        particlesEnabled: $("chkParticles") ? $("chkParticles").checked : true,
+        particlesTheme: $("selParticlesTheme") ? $("selParticlesTheme").value : "auto",
         chartSource: $("selChartSource").value,
         sensitivity: $("selSensitivity").value,
         voiceMode: $("selVoiceMode").value,
@@ -2135,47 +2397,171 @@
   }
 
   // =========================================================================
-  // IMPORT & UPLOAD (LOCAL FILE OR YOUTUBE / MEDIA URL)
+  // IMPORT & UPLOAD (LOCAL FILE / MULTI-FILE BATCH / YOUTUBE / MODDER STEMS)
   // =========================================================================
   function closeMobileDrawerGlobal() {
     if ($("appSidebar")) $("appSidebar").classList.remove("mobile-open");
     if ($("sidebarBackdrop")) $("sidebarBackdrop").classList.add("hidden");
   }
 
+  function resetModderStemsUI() {
+    state.modderToken = "";
+    state.modderStems = { inst: null, bf: null, opp: null };
+    const defaults = {
+      inst: { slot: "slotStemInst", lbl: "lblStemInst", txt: "Opcional · Toca para elegir" },
+      bf:   { slot: "slotStemBf",   lbl: "lblStemBf",   txt: "Recomendado · Toca para elegir" },
+      opp:  { slot: "slotStemOpp",  lbl: "lblStemOpp",  txt: "Recomendado · Toca para elegir" },
+    };
+    for (const cfg of Object.values(defaults)) {
+      if ($(cfg.slot)) $(cfg.slot).classList.remove("loaded", "uploading");
+      if ($(cfg.lbl)) $(cfg.lbl).textContent = cfg.txt;
+    }
+  }
+
+  function setImportModalMode(mode) {
+    if (!["file", "url", "modder"].includes(mode)) mode = "file";
+    state.pendingImportMode = mode;
+    document.querySelectorAll("#modImportTabs button").forEach((b) => {
+      b.classList.toggle("active", b.dataset.impmode === mode);
+    });
+    const isFile = mode === "file";
+    const isUrl = mode === "url";
+    const isModder = mode === "modder";
+
+    if ($("modUrlBlock")) $("modUrlBlock").classList.toggle("hidden", !isUrl);
+    if ($("modStemsBlock")) $("modStemsBlock").classList.toggle("hidden", !isModder);
+    if ($("modStandardAudioOpts")) $("modStandardAudioOpts").classList.toggle("hidden", isModder);
+    if ($("modTvRow")) $("modTvRow").classList.toggle("hidden", !isUrl);
+
+    if (isFile) {
+      const batchLen = (state.pendingBatchFiles && state.pendingBatchFiles.length) || 0;
+      $("modalImportTitle").textContent = batchLen > 1 ? `Importar lote (${batchLen} canciones)` : "Importar canción local";
+      if ($("modalFileLabel")) {
+        $("modalFileLabel").classList.toggle("hidden", !state.pendingImportFile || batchLen > 1);
+      }
+      if ($("modBatchNote")) $("modBatchNote").classList.toggle("hidden", batchLen <= 1);
+      $("btnConfirmImport").textContent = batchLen > 1 ? `Procesar ${batchLen} canciones en fila` : "Procesar con IA v8.8";
+    } else if (isUrl) {
+      $("modalImportTitle").textContent = "Importar desde YouTube / URL";
+      if ($("modalFileLabel")) $("modalFileLabel").classList.add("hidden");
+      if ($("modBatchNote")) $("modBatchNote").classList.add("hidden");
+      $("btnConfirmImport").textContent = "Descargar e integrar con IA v8.8";
+    } else {
+      $("modalImportTitle").textContent = "Modo Modder — Pistas separadas (BF / Rival / Inst)";
+      if ($("modalFileLabel")) $("modalFileLabel").classList.add("hidden");
+      if ($("modBatchNote")) $("modBatchNote").classList.add("hidden");
+      $("btnConfirmImport").textContent = "Generar chart Modder al 100%";
+    }
+    syncModalCharPreviews();
+  }
+
   function openImportModal(filename) {
     closeMobileDrawerGlobal();
-    state.pendingImportMode = "file";
+    state.pendingBatchFiles = [filename];
     state.pendingImportFile = filename;
-    $("modalImportTitle").textContent = "Importar canción local";
     $("modalFileLabel").textContent = `Archivo: ${filename}`;
-    $("modalFileLabel").classList.remove("hidden");
-    $("modUrlBlock").classList.add("hidden");
-    $("modTvRow").classList.add("hidden");
     $("modInpTitle").value = filename.replace(/\.[^.]+$/, "");
     $("modInpArtist").value = "Mi Música";
-    $("btnConfirmImport").textContent = "Procesar con IA v8.6";
+    setImportModalMode("file");
+    $("importModal").classList.remove("hidden");
+  }
+
+  function openBatchImportModal(filenames) {
+    closeMobileDrawerGlobal();
+    const list = (filenames || []).filter(Boolean);
+    if (list.length <= 1) {
+      if (list[0]) openImportModal(list[0]);
+      return;
+    }
+    state.pendingBatchFiles = list;
+    state.pendingImportFile = list[0];
+    $("modInpTitle").value = `(Automático — ${list.length} archivos)`;
+    $("modInpArtist").value = "Mi Música";
+    if ($("modBatchNote")) {
+      const previewNames = list.slice(0, 4).map((f) => f.replace(/\.[^.]+$/, "")).join(", ");
+      const more = list.length > 4 ? ` y ${list.length - 4} más` : "";
+      $("modBatchNote").textContent = `📦 Lote de ${list.length} canciones listas: ${previewNames}${more}. Se procesarán en fila automáticamente con los ajustes de abajo.`;
+    }
+    setImportModalMode("file");
     $("importModal").classList.remove("hidden");
   }
 
   function openUrlImportModal(initialUrl = "") {
     closeMobileDrawerGlobal();
-    state.pendingImportMode = "url";
     state.pendingImportFile = null;
-    $("modalImportTitle").textContent = "Importar desde YouTube / URL";
-    $("modalFileLabel").classList.add("hidden");
-    $("modUrlBlock").classList.remove("hidden");
-    $("modTvRow").classList.remove("hidden");
+    state.pendingBatchFiles = [];
     $("urlPreviewCard").classList.add("hidden");
     $("urlProbeStatus").classList.add("hidden");
     $("modInpUrl").value = (initialUrl || "").trim();
     $("modInpTitle").value = "";
     $("modInpArtist").value = "";
-    $("btnConfirmImport").textContent = "Descargar e integrar con IA v8.6";
+    setImportModalMode("url");
     $("importModal").classList.remove("hidden");
     if ($("modInpUrl").value) {
       probeUrlInModal($("modInpUrl").value);
     } else {
       setTimeout(() => $("modInpUrl").focus(), 40);
+    }
+  }
+
+  function openModderImportModal() {
+    closeMobileDrawerGlobal();
+    state.pendingImportFile = null;
+    state.pendingBatchFiles = [];
+    resetModderStemsUI();
+    $("modInpTitle").value = "";
+    $("modInpArtist").value = "FNF Modder";
+    setImportModalMode("modder");
+    $("importModal").classList.remove("hidden");
+  }
+
+  async function uploadModderStem(role, file) {
+    if (!file) return;
+    const slotMap = {
+      inst: { slot: "slotStemInst", lbl: "lblStemInst" },
+      bf:   { slot: "slotStemBf",   lbl: "lblStemBf" },
+      opp:  { slot: "slotStemOpp",  lbl: "lblStemOpp" },
+    };
+    const ui = slotMap[role];
+    if (!ui) return;
+    if (!state.modderToken) {
+      state.modderToken = `mod_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+    }
+    const slotEl = $(ui.slot);
+    const lblEl = $(ui.lbl);
+    if (slotEl) { slotEl.classList.remove("loaded"); slotEl.classList.add("uploading"); }
+    if (lblEl) lblEl.textContent = "Subiendo 0%...";
+
+    try {
+      const data = await xhrUploadBinary(
+        "/api/modder/upload-stem",
+        file,
+        {
+          "X-Filename": encodeURIComponent(file.name),
+          "X-Stem-Role": role,
+          "X-Modder-Token": state.modderToken,
+        },
+        (pct) => {
+          if (lblEl) lblEl.textContent = `Subiendo ${pct}%...`;
+        }
+      );
+      state.modderToken = data.token || state.modderToken;
+      state.modderStems[role] = data.filename || file.name;
+      if (slotEl) { slotEl.classList.remove("uploading"); slotEl.classList.add("loaded"); }
+      if (lblEl) lblEl.textContent = `✓ ${file.name}`;
+      if (!$("modInpTitle").value.trim()) {
+        const guess = file.name
+          .replace(/\.[^.]+$/, "")
+          .replace(/[-_ ]*(voices|vocal|vocals|inst|instrumental|bf|boyfriend|dad|opp|opponent|rival)[-_ ]*/ig, " ")
+          .replace(/\s+/g, " ")
+          .trim();
+        if (guess) $("modInpTitle").value = guess;
+      }
+      showToast(`Pista ${role.toUpperCase()} cargada: ${file.name}`);
+    } catch (err) {
+      if (slotEl) slotEl.classList.remove("uploading", "loaded");
+      if (lblEl) lblEl.textContent = "⚠ Error — toca para reintentar";
+      showToast(err.message || "Error subiendo pista Modder", true);
     }
   }
 
@@ -2241,42 +2627,157 @@
     }
   }
 
-  async function uploadFile(file) {
-    showToast(`Subiendo ${file.name} a Mi Musica/...`);
+  async function uploadFiles(fileList) {
+    const files = Array.from(fileList || []).filter(Boolean);
+    if (!files.length) return;
+    closeMobileDrawerGlobal();
+    window.scrollTo({ top: 0, behavior: "smooth" });
+    state.jobStartMs = Date.now();
+    const uploaded = [];
+    const total = files.length;
+
     try {
-      const res = await fetch("/api/upload", {
+      for (let i = 0; i < total; i++) {
+        const f = files[i];
+        const prefix = total > 1 ? `(${i + 1}/${total}) ` : "";
+        showTerrariaJob(
+          `Subiendo ${prefix}${f.name}`,
+          `Enviando audio al servidor... 0%`,
+          Math.max(2, Math.round((i / total) * 100)),
+          1
+        );
+        const d = await xhrUploadBinary(
+          "/api/upload",
+          f,
+          { "X-Filename": encodeURIComponent(f.name) },
+          (pct) => {
+            const overall = Math.round(((i + pct / 100) / total) * 100);
+            showTerrariaJob(
+              `Subiendo ${prefix}${f.name}`,
+              `Subiendo archivo (${pct}%) — no cierres la pestaña...`,
+              overall,
+              1
+            );
+          }
+        );
+        uploaded.push(d.filename);
+      }
+      finishTerrariaJob(false, "¡Audio subido!", `${uploaded.length} archivo(s) listo(s) para procesar`, 900);
+      await refreshStatus();
+      if (uploaded.length === 1) openImportModal(uploaded[0]);
+      else if (uploaded.length > 1) openBatchImportModal(uploaded);
+    } catch (err) {
+      finishTerrariaJob(true, "Error al subir audio", err.message || "Error al subir el archivo", 6500);
+      showToast(err.message || "Error al subir el archivo", true);
+    }
+  }
+
+  function uploadFile(file) {
+    return uploadFiles(file ? [file] : []);
+  }
+
+  async function startNextBatchSong() {
+    if (!state.batchQueue.length) {
+      state.batchSettings = null;
+      state.batchTotal = 0;
+      state.batchIndex = 0;
+      return false;
+    }
+    const nextFile = state.batchQueue.shift();
+    state.batchIndex += 1;
+    const baseTitle = nextFile.replace(/\.[^.]+$/, "");
+    const label = state.batchTotal > 1
+      ? `[${state.batchIndex}/${state.batchTotal}] ${baseTitle}`
+      : baseTitle;
+    state.jobStartMs = Date.now();
+    showTerrariaJob(`Procesando ${label}`, "Iniciando motor IA v8.8...", 4, 1);
+
+    try {
+      const res = await fetch("/api/jobs/process", {
         method: "POST",
-        headers: { "X-Filename": encodeURIComponent(file.name) },
-        body: file,
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          filename: nextFile,
+          title: baseTitle,
+          artist: (state.batchSettings && state.batchSettings._artist) || "Mi Música",
+          settings: state.batchSettings || {},
+        }),
       });
       const d = await safeReadJson(res);
-      if (!d.ok) { showToast(d.error || "Error al subir", true); return; }
-      await refreshStatus();
-      openImportModal(d.filename);
+      if (!d.ok) throw new Error(d.error || "No se pudo iniciar la canción del lote");
+      pollJob(d.jobId, label);
+      return true;
     } catch (err) {
-      showToast(err.message || "Error al subir el archivo", true);
+      finishTerrariaJob(true, `Error en ${label}`, err.message || "Error iniciando lote", 6500);
+      showToast(err.message || "Error iniciando canción del lote", true);
+      return false;
     }
   }
 
   async function confirmImport() {
     closeMobileDrawerGlobal();
+    const perfMode = $("modSelPerfMode") ? $("modSelPerfMode").value : "full";
+    const partTheme = $("modSelParticlesTheme") ? $("modSelParticlesTheme").value : "auto";
+    const isLite = perfMode === "lite";
     const commonSettings = {
-      chartSource: $("modSelSource").value,
-      voiceMode: $("modSelVoice").value,
-      stage: $("modSelStage").value,
+      chartSource: $("modSelSource") ? $("modSelSource").value : "auto",
+      voiceMode: $("modSelVoice") ? $("modSelVoice").value : "auto",
+      bfVocalRatio: $("modSelBfRatio") ? $("modSelBfRatio").value : "auto",
+      processingMode: $("modSelProcMode") ? $("modSelProcMode").value : "balanced",
+      perfMode,
+      particlesEnabled: !isLite && partTheme !== "off",
+      particlesTheme: isLite ? "off" : partTheme,
+      stage: isLite ? "mainStage" : ($("modSelStage") ? $("modSelStage").value : "mainStageErect"),
       playerChar: $("modSelPlayerChar") ? $("modSelPlayerChar").value : "bf",
       opponentChar: $("modSelOpponentChar") ? $("modSelOpponentChar").value : "dad",
       gfChar: $("modSelGfChar") ? $("modSelGfChar").value : "gf",
-      discoLights: $("modChkDisco").checked,
+      discoLights: isLite ? false : ($("modChkDisco") ? $("modChkDisco").checked : true),
+      cameraDynamics: !isLite,
+      tvHeadEnabled: isLite ? false : ($("modChkVideo") ? $("modChkVideo").checked : true),
     };
 
     try {
+      if (state.pendingImportMode === "modder") {
+        if (!state.modderToken || (!state.modderStems.bf && !state.modderStems.opp)) {
+          showToast("Sube primero al menos la pista de Voz Boyfriend o Voz Rival.", true);
+          return;
+        }
+        const mTitle = $("modInpTitle").value.trim() || "Mi Mod FNF";
+        const mArtist = $("modInpArtist").value.trim() || "FNF Modder";
+        $("importModal").classList.add("hidden");
+        window.scrollTo({ top: 0, behavior: "smooth" });
+        state.jobStartMs = Date.now();
+        showTerrariaJob(`Modo Modder: ${mTitle}`, "Alineando pistas separadas (BF / Rival / Inst)...", 6, 2);
+        const res = await fetch("/api/jobs/process-modder", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            token: state.modderToken,
+            title: mTitle,
+            artist: mArtist,
+            settings: commonSettings,
+          }),
+        });
+        const d = await safeReadJson(res);
+        if (!d.ok) {
+          finishTerrariaJob(true, "Error Modo Modder", d.error || "No se pudo procesar", 6500);
+          showToast(d.error || "No se pudo iniciar el Modo Modder", true);
+          return;
+        }
+        resetModderStemsUI();
+        pollJob(d.jobId, `Modo Modder: ${mTitle}`);
+        return;
+      }
+
       if (state.pendingImportMode === "url") {
         const url = $("modInpUrl").value.trim();
         if (!url) { showToast("Pega una URL de YouTube válida primero.", true); return; }
+        const uTitle = $("modInpTitle").value.trim() || "Descarga de YouTube";
         $("importModal").classList.add("hidden");
         $("inpUrlQuick").value = "";
         window.scrollTo({ top: 0, behavior: "smooth" });
+        state.jobStartMs = Date.now();
+        showTerrariaJob(uTitle, "Descargando audio, portada y video desde YouTube...", 4, 1);
         const res = await fetch("/api/jobs/process-url", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -2285,70 +2786,105 @@
             title: $("modInpTitle").value.trim(),
             artist: $("modInpArtist").value.trim(),
             settings: commonSettings,
-            downloadVideo: $("modChkVideo").checked,
+            downloadVideo: !isLite && $("modChkVideo").checked,
           }),
         });
         const d = await safeReadJson(res);
-        if (!d.ok) { showToast(d.error || "No se pudo iniciar la descarga", true); return; }
+        if (!d.ok) {
+          finishTerrariaJob(true, "Error de YouTube", d.error || "No se pudo iniciar la descarga", 7500);
+          showToast(d.error || "No se pudo iniciar la descarga", true);
+          return;
+        }
         showToast("Descargando audio, portada y video desde YouTube...");
-        pollJob(d.jobId);
+        pollJob(d.jobId, uTitle);
         return;
       }
 
-      if (!state.pendingImportFile) return;
+      // Multi-file sequential batch mode!
+      if (state.pendingBatchFiles && state.pendingBatchFiles.length > 1) {
+        $("importModal").classList.add("hidden");
+        window.scrollTo({ top: 0, behavior: "smooth" });
+        state.batchQueue = state.pendingBatchFiles.slice();
+        state.batchTotal = state.batchQueue.length;
+        state.batchIndex = 0;
+        state.batchSettings = Object.assign({}, commonSettings, {
+          _artist: $("modInpArtist").value.trim() || "Mi Música",
+        });
+        state.pendingBatchFiles = [];
+        await startNextBatchSong();
+        return;
+      }
+
+      if (!state.pendingImportFile) {
+        showToast("Sube o selecciona primero un archivo de audio.", true);
+        return;
+      }
+      const sTitle = $("modInpTitle").value.trim() || state.pendingImportFile.replace(/\.[^.]+$/, "");
       $("importModal").classList.add("hidden");
       window.scrollTo({ top: 0, behavior: "smooth" });
+      state.jobStartMs = Date.now();
+      showTerrariaJob(sTitle, "Iniciando motor IA v8.8...", 4, 1);
       const res = await fetch("/api/jobs/process", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           filename: state.pendingImportFile,
-          title: $("modInpTitle").value.trim(),
+          title: sTitle,
           artist: $("modInpArtist").value.trim() || "Mi Música",
           settings: commonSettings,
         }),
       });
       const d = await safeReadJson(res);
-      if (!d.ok) { showToast(d.error || "No se pudo iniciar", true); return; }
-      pollJob(d.jobId);
+      if (!d.ok) {
+        finishTerrariaJob(true, "Error al iniciar", d.error || "No se pudo iniciar", 6500);
+        showToast(d.error || "No se pudo iniciar", true);
+        return;
+      }
+      pollJob(d.jobId, sTitle);
     } catch (err) {
+      finishTerrariaJob(true, "Error de conexión", err.message || "Error de conexión", 6500);
       showToast(err.message || "Error de conexión con el servidor", true);
     }
   }
 
-  function pollJob(jobId) {
+  function pollJob(jobId, jobTitle = null) {
     state.activeJobId = jobId;
-    $("jobBanner").classList.remove("hidden");
+    if (!state.jobStartMs) state.jobStartMs = Date.now();
+    showTerrariaJob(jobTitle || state.jobTitleText || "Procesando canción...", "Conectando con motor IA...", 5);
     const tick = async () => {
       try {
-        const res = await fetch(`/api/jobs/${jobId}`);
+        const res = await fetch(`/api/jobs/${jobId}`, { cache: "no-store" });
         const d = await res.json();
         if (!d.ok) return;
         const job = d.job;
-        $("jobStage").textContent = job.stage || "Procesando...";
-        $("jobPct").textContent = `${job.percent || 0}%`;
-        $("jobBar").style.width = `${job.percent || 0}%`;
+        const pct = Number(job.percent || 0);
+        const stage = job.stage || "Procesando...";
+        showTerrariaJob(jobTitle || state.jobTitleText || "Procesando canción...", stage, pct);
 
         if (job.status === "done") {
           state.activeJobId = null;
-          setTimeout(() => $("jobBanner").classList.add("hidden"), 2500);
           await refreshStatus();
+          if (state.batchQueue && state.batchQueue.length > 0) {
+            showToast(`✅ [${state.batchIndex}/${state.batchTotal}] lista! Continuando con la siguiente...`);
+            await startNextBatchSong();
+            return;
+          }
+          finishTerrariaJob(false, "¡Canción integrada en FNF!", stage, 3200);
           const tot = (state.modSongs || []).length;
           const isMob = Boolean(state.runtime && state.runtime.isCloud) || window.innerWidth <= 920;
           showToast(
             isMob
               ? `✅ ¡Canción lista! (${tot} en tu mod). Toca "＋ Canción" para sumar más o "Android ZIP" para descargar.`
-              : `✅ ¡Listo con IA v8.6 (${tot} canciones en tu mod)! Pulsa F5 en FNF.`
+              : `✅ ¡Listo con IA v8.8 (${tot} canciones en tu mod)! Pulsa F5 en FNF.`
           );
           if (job.songId) openProject(job.songId);
           return;
         }
         if (job.status === "error") {
           state.activeJobId = null;
-          $("jobStage").textContent = `⚠ ${job.error || "No se pudo completar el proceso"}`;
-          $("jobPct").textContent = "Aviso";
+          state.batchQueue = [];
+          finishTerrariaJob(true, "Proceso detenido", `⚠ ${job.error || "No se pudo completar el proceso"}`, 10500);
           showToast(job.error || "Error al procesar la canción", true, 10500);
-          setTimeout(() => $("jobBanner").classList.add("hidden"), 10500);
           return;
         }
       } catch (_) {}
@@ -2747,16 +3283,88 @@
       });
     }
 
+    // Multi-Song Selective Export Checklist Renderer (Android & Psych Modals)
+    const renderExportSongPicker = (kind, resetToAll = false) => {
+      const isPsych = kind === "psych";
+      const listEl = $(isPsych ? "psychSongList" : "androidSongList");
+      const cntEl = $(isPsych ? "psychSelCount" : "androidSelCount");
+      const dlBtn = $(isPsych ? "btnDownloadPsychAll" : "btnDownloadAndroidAll");
+      const songs = state.modSongs || [];
+      let selSet = isPsych ? state.psychSelectedIds : state.androidSelectedIds;
+
+      if (resetToAll || !selSet) {
+        selSet = new Set(songs.map((s) => s.id));
+        if (isPsych) state.psychSelectedIds = selSet;
+        else state.androidSelectedIds = selSet;
+      } else {
+        const valid = new Set(songs.map((s) => s.id));
+        for (const id of Array.from(selSet)) {
+          if (!valid.has(id)) selSet.delete(id);
+        }
+      }
+
+      const syncSummary = () => {
+        const n = selSet.size;
+        if (cntEl) cntEl.textContent = String(n);
+        if (dlBtn) {
+          dlBtn.disabled = n === 0;
+          if (isPsych) {
+            dlBtn.textContent = n > 0
+              ? `Descargar Pack Psych (${n} ${n === 1 ? "canción" : "canciones"} · .zip)`
+              : "Selecciona al menos 1 canción";
+          } else {
+            const isLite = Boolean($("chkAndroidMobileLite") && $("chkAndroidMobileLite").checked);
+            const tag = isLite ? " Ligero" : "";
+            dlBtn.textContent = n > 0
+              ? `Descargar Pack Android${tag} (${n} ${n === 1 ? "canción" : "canciones"} · .zip)`
+              : "Selecciona al menos 1 canción";
+          }
+        }
+      };
+
+      if (listEl) {
+        if (!songs.length) {
+          listEl.innerHTML = `<div class="empty-hint">Aún no hay canciones en tu mod.</div>`;
+        } else {
+          listEl.innerHTML = "";
+          for (const s of songs) {
+            const checked = selSet.has(s.id);
+            const row = document.createElement("label");
+            row.className = "esp-item" + (checked ? " checked" : "");
+            row.innerHTML = `
+              <input type="checkbox" ${checked ? "checked" : ""} />
+              <div class="esp-item-info">
+                <span class="esp-item-title">${escapeHtml(s.title || s.id)}</span>
+                <span class="esp-item-meta">${Math.round(s.bpm || 120)} BPM${s.hasVideo ? " · TV" : ""}</span>
+              </div>
+            `;
+            const cb = row.querySelector("input");
+            cb.onchange = () => {
+              if (cb.checked) selSet.add(s.id);
+              else selSet.delete(s.id);
+              row.classList.toggle("checked", cb.checked);
+              syncSummary();
+            };
+            listEl.appendChild(row);
+          }
+        }
+      }
+      syncSummary();
+    };
+
+    const pickExportSongs = (kind, mode) => {
+      const songs = state.modSongs || [];
+      let next = new Set();
+      if (mode === "all") next = new Set(songs.map((s) => s.id));
+      else if (mode === "cur" && state.project && state.project.id) next = new Set([state.project.id]);
+      if (kind === "psych") state.psychSelectedIds = next;
+      else state.androidSelectedIds = next;
+      renderExportSongPicker(kind, false);
+    };
+
     // Android ZIP Export Modal
     const openAndroidModal = () => {
-      const cnt = (state.modSongs && state.modSongs.length) || 0;
-      const hasSongs = cnt > 0;
-      if ($("btnDownloadAndroidAll")) {
-        $("btnDownloadAndroidAll").disabled = !hasSongs;
-        $("btnDownloadAndroidAll").textContent = hasSongs
-          ? `Descargar Pack Completo (${cnt} ${cnt === 1 ? "canción" : "canciones"} · .zip)`
-          : "Descargar Pack Android (.zip)";
-      }
+      renderExportSongPicker("android", true);
       if ($("btnDownloadAndroidCur")) {
         $("btnDownloadAndroidCur").disabled = !state.project;
         $("btnDownloadAndroidCur").textContent = state.project
@@ -2765,6 +3373,28 @@
       }
       if ($("androidExportModal")) $("androidExportModal").classList.remove("hidden");
     };
+
+    if ($("btnAndroidPickAll")) $("btnAndroidPickAll").onclick = () => pickExportSongs("android", "all");
+    if ($("btnAndroidPickCur")) $("btnAndroidPickCur").onclick = () => pickExportSongs("android", "cur");
+    if ($("btnAndroidPickNone")) $("btnAndroidPickNone").onclick = () => pickExportSongs("android", "none");
+    if ($("btnPsychPickAll")) $("btnPsychPickAll").onclick = () => pickExportSongs("psych", "all");
+    if ($("btnPsychPickCur")) $("btnPsychPickCur").onclick = () => pickExportSongs("psych", "cur");
+    if ($("btnPsychPickNone")) $("btnPsychPickNone").onclick = () => pickExportSongs("psych", "none");
+
+    if ($("chkAndroidMobileLite")) {
+      $("chkAndroidMobileLite").onchange = () => {
+        const isLite = $("chkAndroidMobileLite").checked;
+        if ($("chkAndroidIncludeVid")) {
+          if (isLite) $("chkAndroidIncludeVid").checked = false;
+          $("chkAndroidIncludeVid").disabled = isLite;
+        }
+        if ($("chkAndroidLiteVid")) {
+          if (isLite) $("chkAndroidLiteVid").checked = false;
+          $("chkAndroidLiteVid").disabled = isLite;
+        }
+        renderExportSongPicker("android", false);
+      };
+    }
 
     // Async 2-Step ZIP Export with Live Progress Bar + Instant Direct Save Button
     // Fixes BOTH Cloudflare/Colab proxy timeouts AND Android Chrome blocked blob a.click()!
@@ -2869,16 +3499,24 @@
     };
 
     const triggerAndroidDownload = (singleSong) => {
-      const incVid = !($("chkAndroidIncludeVid") && !$("chkAndroidIncludeVid").checked);
-      const liteVid = !($("chkAndroidLiteVid") && !$("chkAndroidLiteVid").checked);
+      const mobileLite = Boolean($("chkAndroidMobileLite") && $("chkAndroidMobileLite").checked);
+      const incVid = !mobileLite && !($("chkAndroidIncludeVid") && !$("chkAndroidIncludeVid").checked);
+      const liteVid = !mobileLite && !($("chkAndroidLiteVid") && !$("chkAndroidLiteVid").checked);
       const liteAudio = !($("chkAndroidLiteAudio") && !$("chkAndroidLiteAudio").checked);
       const fnfVer = ($("selAndroidFnfVer") && $("selAndroidFnfVer").value) || "0.8.0";
+      const selectedList = !singleSong && state.androidSelectedIds ? Array.from(state.androidSelectedIds) : null;
+      if (!singleSong && selectedList && selectedList.length === 0) {
+        showToast("Marca al menos 1 canción en la lista antes de exportar.", true);
+        return;
+      }
       const payload = {
         include_videos: incVid,
         lite_video: liteVid,
         lite_audio: liteAudio,
+        mobile_lite_mode: mobileLite,
         fnf_version: fnfVer,
         song_id: singleSong && state.project ? state.project.id : "",
+        song_ids: !singleSong && selectedList ? selectedList : null,
       };
       runAsyncZipExport("android", payload, {
         box: "androidExportProg",
@@ -2964,9 +3602,8 @@
 
     // Psych Engine ZIP Export Modal (0.6.3 / 0.7.3 / 1.0 PC & Android)
     const openPsychModal = () => {
-      const hasSongs = (state.modSongs && state.modSongs.length > 0);
+      renderExportSongPicker("psych", true);
       const hasCur = Boolean(state.project && state.project.id);
-      if ($("btnDownloadPsychAll")) $("btnDownloadPsychAll").disabled = !hasSongs;
       if ($("btnDownloadPsychCur")) {
         $("btnDownloadPsychCur").disabled = !hasCur;
         $("btnDownloadPsychCur").textContent = hasCur
@@ -2976,8 +3613,14 @@
       if ($("psychExportModal")) $("psychExportModal").classList.remove("hidden");
     };
     const triggerPsychDownload = (singleSong) => {
+      const selectedList = !singleSong && state.psychSelectedIds ? Array.from(state.psychSelectedIds) : null;
+      if (!singleSong && selectedList && selectedList.length === 0) {
+        showToast("Marca al menos 1 canción en la lista antes de exportar.", true);
+        return;
+      }
       const payload = {
         song_id: singleSong && state.project ? state.project.id : "",
+        song_ids: !singleSong && selectedList ? selectedList : null,
       };
       runAsyncZipExport("psych", payload, {
         box: "psychExportProg",
@@ -3054,11 +3697,12 @@
     $("btnActStairs").onclick = () => applyQuickChartAction("stairs");
     $("btnActClearRange").onclick = () => applyQuickChartAction("clear");
 
-    // Upload, Dropzone & YouTube URL Quick Importer
+    // Upload (Single & Multi-File Batch), Modder Mode, Dropzone & YouTube URL Quick Importer
     const dz = $("dropZone");
     dz.onclick = () => $("fileInput").click();
     $("btnEmptyUpload").onclick = () => $("fileInput").click();
     $("btnEmptyUrl").onclick = () => openUrlImportModal("");
+    if ($("btnOpenModderMode")) $("btnOpenModderMode").onclick = () => openModderImportModal();
     $("btnUrlQuick").onclick = () => openUrlImportModal($("inpUrlQuick").value);
     $("inpUrlQuick").onkeydown = (e) => {
       if (e.key === "Enter") { e.preventDefault(); openUrlImportModal($("inpUrlQuick").value); }
@@ -3067,10 +3711,91 @@
     $("modInpUrl").onkeydown = (e) => {
       if (e.key === "Enter") { e.preventDefault(); probeUrlInModal($("modInpUrl").value); }
     };
-    $("fileInput").onchange = (e) => { if (e.target.files && e.target.files[0]) uploadFile(e.target.files[0]); e.target.value = ""; };
+    $("fileInput").onchange = (e) => { if (e.target.files && e.target.files.length) uploadFiles(e.target.files); e.target.value = ""; };
     dz.ondragover = (e) => { e.preventDefault(); dz.classList.add("dragover"); };
     dz.ondragleave = () => dz.classList.remove("dragover");
-    dz.ondrop = (e) => { e.preventDefault(); dz.classList.remove("dragover"); if (e.dataTransfer.files && e.dataTransfer.files[0]) uploadFile(e.dataTransfer.files[0]); };
+    dz.ondrop = (e) => { e.preventDefault(); dz.classList.remove("dragover"); if (e.dataTransfer.files && e.dataTransfer.files.length) uploadFiles(e.dataTransfer.files); };
+
+    // Import Modal 3-Mode Switcher & Modder 3-Stem Uploads
+    if ($("modImportTabs")) {
+      $("modImportTabs").onclick = (e) => {
+        const btn = e.target.closest("button");
+        if (!btn) return;
+        setImportModalMode(btn.dataset.impmode);
+      };
+    }
+    if ($("modStemInstInput")) $("modStemInstInput").onchange = (e) => { if (e.target.files && e.target.files[0]) uploadModderStem("inst", e.target.files[0]); e.target.value = ""; };
+    if ($("modStemBfInput")) $("modStemBfInput").onchange = (e) => { if (e.target.files && e.target.files[0]) uploadModderStem("bf", e.target.files[0]); e.target.value = ""; };
+    if ($("modStemOppInput")) $("modStemOppInput").onchange = (e) => { if (e.target.files && e.target.files[0]) uploadModderStem("opp", e.target.files[0]); e.target.value = ""; };
+
+    // Visual Character Skin Previews + Gallery + Who Sings + Perf Presets
+    if ($("selPlayerChar")) $("selPlayerChar").onchange = () => { syncStudioCharPreviews(); if ($("skinGalleryBox") && !$("skinGalleryBox").classList.contains("hidden")) renderSkinGallery(state.skinGalleryRole); };
+    if ($("selOpponentChar")) $("selOpponentChar").onchange = () => { syncStudioCharPreviews(); if ($("skinGalleryBox") && !$("skinGalleryBox").classList.contains("hidden")) renderSkinGallery(state.skinGalleryRole); };
+    if ($("selGfChar")) $("selGfChar").onchange = () => { syncStudioCharPreviews(); if ($("skinGalleryBox") && !$("skinGalleryBox").classList.contains("hidden")) renderSkinGallery(state.skinGalleryRole); };
+    if ($("modSelPlayerChar")) $("modSelPlayerChar").onchange = syncModalCharPreviews;
+    if ($("modSelOpponentChar")) $("modSelOpponentChar").onchange = syncModalCharPreviews;
+    if ($("modSelGfChar")) $("modSelGfChar").onchange = syncModalCharPreviews;
+
+    if ($("btnToggleSkinGallery")) {
+      $("btnToggleSkinGallery").onclick = () => {
+        const box = $("skinGalleryBox");
+        if (!box) return;
+        const willOpen = box.classList.contains("hidden");
+        box.classList.toggle("hidden", !willOpen);
+        $("btnToggleSkinGallery").textContent = willOpen ? "✕ Ocultar catálogo" : "👁️ Catálogo visual";
+        if (willOpen) renderSkinGallery(state.skinGalleryRole);
+      };
+    }
+    if ($("skinGalleryTabs")) {
+      $("skinGalleryTabs").onclick = (e) => {
+        const btn = e.target.closest("button");
+        if (!btn) return;
+        renderSkinGallery(btn.dataset.sgrole);
+      };
+    }
+    if ($("selBfVocalRatio")) {
+      $("selBfVocalRatio").onchange = () => {
+        if ($("selBfVocalRatio").value === "custom") {
+          const curPct = $("rngBfVocalRatio") ? $("rngBfVocalRatio").value : "80";
+          syncBfRatioUI(curPct, true);
+        } else {
+          syncBfRatioUI($("selBfVocalRatio").value, false);
+        }
+      };
+    }
+    if ($("rngBfVocalRatio")) {
+      $("rngBfVocalRatio").oninput = (e) => {
+        const parsed = parseInt(e.target.value, 10);
+        const v = Number.isFinite(parsed) ? Math.max(0, Math.min(100, parsed)) : 80;
+        if ($("lblBfRatioVal")) $("lblBfRatioVal").textContent = `${v}% BF / ${100 - v}% Rival`;
+      };
+    }
+    if ($("perfPresetGroup")) {
+      $("perfPresetGroup").onclick = (e) => {
+        const btn = e.target.closest("button");
+        if (!btn) return;
+        applyPerfPresetUI(btn.dataset.perf, true);
+        showToast(
+          btn.dataset.perf === "lite"
+            ? "⚡ Modo Ligero activado (sin luces, confeti ni TV). Pulsa 'Guardar en FNF' para aplicar."
+            : (btn.dataset.perf === "balanced" ? "⚖️ Modo Balanceado seleccionado." : "✨ Modo Completo activado (todos los efectos).")
+        );
+      };
+    }
+    if ($("modSelPerfMode")) {
+      $("modSelPerfMode").onchange = () => {
+        const m = $("modSelPerfMode").value;
+        if (m === "lite") {
+          if ($("modChkDisco")) $("modChkDisco").checked = false;
+          if ($("modChkVideo")) $("modChkVideo").checked = false;
+          if ($("modSelParticlesTheme")) $("modSelParticlesTheme").value = "off";
+        } else if (m === "full") {
+          if ($("modChkDisco")) $("modChkDisco").checked = true;
+          if ($("modChkVideo")) $("modChkVideo").checked = true;
+          if ($("modSelParticlesTheme") && $("modSelParticlesTheme").value === "off") $("modSelParticlesTheme").value = "auto";
+        }
+      };
+    }
 
     $("btnCancelImport").onclick = () => $("importModal").classList.add("hidden");
     $("btnConfirmImport").onclick = confirmImport;

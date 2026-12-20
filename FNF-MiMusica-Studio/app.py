@@ -34,7 +34,9 @@ from engine.mod_manager import (
     delete_mod_song,
     load_or_import_project,
 )
-from engine.pipeline import process_new_song, rebuild_project
+from engine.pipeline import process_new_song, rebuild_project, process_modder_stems
+from engine.particles import PARTICLE_THEMES
+from engine.char_previews import get_character_preview_bytes
 from engine.url_importer import (
     probe_media_url,
     download_audio_from_url,
@@ -341,14 +343,17 @@ def start_zip_export_job(kind: str, params: dict) -> str:
                 update_job(job_id, percent=int(pct), stage=str(msg))
 
             sid = (params.get("song_id") or "").strip() or None
+            sids = params.get("song_ids") if isinstance(params.get("song_ids"), list) else None
             if kind == "psych":
-                zip_path, dl_name, stats = build_psych_mod_zip(song_id=sid, progress_cb=on_p)
+                zip_path, dl_name, stats = build_psych_mod_zip(song_id=sid, song_ids=sids, progress_cb=on_p)
             else:
                 zip_path, dl_name, stats = build_android_mod_zip(
                     song_id=sid,
+                    song_ids=sids,
                     include_videos=bool(params.get("include_videos", True)),
                     lite_video=bool(params.get("lite_video", True)),
                     lite_audio=bool(params.get("lite_audio", True)),
+                    mobile_lite_mode=bool(params.get("mobile_lite_mode", False)),
                     fnf_version=str(params.get("fnf_version") or "0.8.0"),
                     progress_cb=on_p,
                 )
@@ -383,6 +388,62 @@ def start_zip_export_job(kind: str, params: dict) -> str:
                 job_id,
                 status="error",
                 stage=f"Error al crear {label}",
+                error=str(exc),
+            )
+
+    t = threading.Thread(target=worker, daemon=True)
+    t.start()
+    return job_id
+
+
+def start_modder_process_job(
+    inst_path: str,
+    bf_path: str,
+    opp_path: str,
+    title: str,
+    artist: str,
+    settings: dict,
+):
+    job_id = uuid.uuid4().hex[:10]
+    with JOBS_LOCK:
+        JOBS[job_id] = {
+            "id": job_id,
+            "status": "running",
+            "percent": 3,
+            "stage": "Modo Modder: iniciando pistas separadas...",
+            "songId": None,
+            "error": None,
+            "createdAt": time.time(),
+            "updatedAt": time.time(),
+        }
+
+    def worker():
+        try:
+            def on_prog(pct, msg):
+                update_job(job_id, percent=int(pct), stage=str(msg))
+
+            proj = process_modder_stems(
+                inst_path=inst_path,
+                bf_path=bf_path,
+                opp_path=opp_path,
+                title=title,
+                artist=artist,
+                settings=settings,
+                progress_cb=on_prog,
+            )
+            update_job(
+                job_id,
+                status="done",
+                percent=100,
+                stage="¡Mod multi-pista listo en Friday Night Funkin'!",
+                songId=proj["id"],
+            )
+        except Exception as exc:
+            traceback.print_exc()
+            update_job(
+                job_id,
+                status="error",
+                stage="Error en Modo Modder",
                 error=str(exc),
             )
 
@@ -480,11 +541,26 @@ class StudioHandler(BaseHTTPRequestHandler):
                     "runtime": get_runtime_info(),
                     "stages": STAGES,
                     "characters": CHARACTERS,
+                    "particleThemes": PARTICLE_THEMES,
                     "miMusica": list_mi_musica_files(),
                     "modSongs": list_mod_songs(),
                     "playlists": load_playlists(),
                     "activeJobs": active,
                 })
+                return
+
+            if path.startswith("/api/characters/") and path.endswith("/preview"):
+                cid = path[len("/api/characters/"):-len("/preview")].strip("/")
+                if "/" in cid or ".." in cid or not cid:
+                    self.send_error(HTTPStatus.BAD_REQUEST)
+                    return
+                raw_img, ctype = get_character_preview_bytes(cid)
+                self.send_response(HTTPStatus.OK)
+                self.send_header("Content-Type", ctype)
+                self.send_header("Content-Length", str(len(raw_img)))
+                self.send_header("Cache-Control", "public, max-age=86400")
+                self.end_headers()
+                self.wfile.write(raw_img)
                 return
 
             if path.startswith("/api/export-zip/file/"):
@@ -783,6 +859,63 @@ class StudioHandler(BaseHTTPRequestHandler):
                 download_only = bool(body.get("downloadOnly", False))
                 download_video = bool(body.get("downloadVideo", True))
                 jid = start_url_process_job(url, title, artist, settings, download_only=download_only, download_video=download_video)
+                self._send_json({"ok": True, "jobId": jid})
+                return
+
+            if path == "/api/modder/upload-stem":
+                fname = os.path.basename(unquote(self.headers.get("X-Filename", "stem.ogg")))
+                role = re.sub(r"[^a-z]", "", (self.headers.get("X-Stem-Role", "bf") or "bf").lower())
+                token = re.sub(r"[^a-zA-Z0-9_-]", "", (self.headers.get("X-Modder-Token", "") or "")) or uuid.uuid4().hex[:10]
+                if role not in ("inst", "bf", "opp"):
+                    self._send_error_json("Rol de pista inválido (usa inst, bf u opp).")
+                    return
+                ext = os.path.splitext(fname)[1].lower()
+                if ext not in AUDIO_EXTS:
+                    self._send_error_json(f"Formato no soportado ({ext}). Usa MP3, WAV, OGG, FLAC o M4A.")
+                    return
+                length = int(self.headers.get("Content-Length", "0") or "0")
+                if length <= 0 or length > 250 * 1024 * 1024:
+                    self._send_error_json("Tamaño de archivo inválido.")
+                    return
+                stage_dir = os.path.join(PROJECTS_DIR, "_modder_staging", token)
+                os.makedirs(stage_dir, exist_ok=True)
+                dst = os.path.join(stage_dir, f"{role}{ext}")
+                with open(dst, "wb") as out:
+                    rem = length
+                    while rem > 0:
+                        chunk = self.rfile.read(min(65536, rem))
+                        if not chunk:
+                            break
+                        out.write(chunk)
+                        rem -= len(chunk)
+                self._send_json({"ok": True, "token": token, "role": role, "filename": fname, "path": dst})
+                return
+
+            if path == "/api/jobs/process-modder":
+                body = self._read_json_body()
+                token = re.sub(r"[^a-zA-Z0-9_-]", "", str(body.get("token") or ""))
+                if not token:
+                    self._send_error_json("Sube primero tus pistas separadas (Voz BF y/o Voz Rival).")
+                    return
+                stage_dir = os.path.join(PROJECTS_DIR, "_modder_staging", token)
+                if not os.path.isdir(stage_dir):
+                    self._send_error_json("Sesión de pistas Modder no encontrada. Vuelve a subir los audios.")
+                    return
+                def _find_role(rname):
+                    for fn in os.listdir(stage_dir):
+                        if os.path.splitext(fn)[0] == rname:
+                            return os.path.join(stage_dir, fn)
+                    return None
+                inst_p = _find_role("inst")
+                bf_p = _find_role("bf")
+                opp_p = _find_role("opp")
+                if not bf_p and not opp_p:
+                    self._send_error_json("Necesitas subir al menos la pista de Voz Boyfriend o Voz Rival.")
+                    return
+                title = str(body.get("title") or "Mi Mod FNF").strip() or "Mi Mod FNF"
+                artist = str(body.get("artist") or "FNF Modder").strip() or "FNF Modder"
+                settings = body.get("settings") or {}
+                jid = start_modder_process_job(inst_p, bf_p, opp_p, title, artist, settings)
                 self._send_json({"ok": True, "jobId": jid})
                 return
 

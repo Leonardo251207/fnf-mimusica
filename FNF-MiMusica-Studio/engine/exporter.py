@@ -7,6 +7,35 @@ import soundfile as sf
 from .config import SR, MOD_DIR, DEFAULT_SETTINGS, to_haxe_class_name, clean_fnf_display_title
 from .banner_gen import generate_song_album_assets, ensure_tv_bezel_asset
 from .lyrics_fetcher import wrap_subtitle_line
+from .particles import detect_particle_theme, ensure_particle_assets
+
+
+def resolve_vocal_char_ids(player_char: str = "bf", opp_char: str = "dad") -> tuple[str, str]:
+    """Return collision-free `(player_vocal_id, opponent_vocal_id)` matching `Voices-<id>.ogg`."""
+    p = str(player_char or "bf").strip() or "bf"
+    o = str(opp_char or "dad").strip() or "dad"
+    if o == p:
+        o = f"{o}-opp"
+    return p, o
+
+
+# Per-character TV-Head calibration: (base_scale, head_cx_frac, head_cy_frac)
+# Dynamically combined with actual runtime `dad.height` so TV NEVER cuts off on small or giant characters!
+_TV_HEAD_PROFILES = {
+    "dad":               (1.00, 0.525, 0.275),
+    "pico":              (0.86, 0.520, 0.285),
+    "darnell":           (0.92, 0.500, 0.255),
+    "spooky":            (0.90, 0.500, 0.220),
+    "spooky-dark":       (0.90, 0.500, 0.220),
+    "mom-car":           (0.96, 0.505, 0.205),
+    "parents-christmas": (1.06, 0.500, 0.200),
+    "monster":           (0.94, 0.500, 0.240),
+    "senpai":            (0.96, 0.500, 0.225),
+    "senpai-angry":      (0.96, 0.500, 0.225),
+    "spirit":            (0.92, 0.500, 0.255),
+    "tankman":           (0.88, 0.500, 0.250),
+    "tankman-bloody":    (0.88, 0.500, 0.250),
+}
 
 
 def export_audio_stems(
@@ -17,60 +46,81 @@ def export_audio_stems(
     preview_dir: str,
     progress_cb=None,
     skip_preview: bool = False,
+    player_char: str = "bf",
+    opp_char: str = "dad",
+    bf_voc_direct: np.ndarray = None,
+    opp_voc_direct: np.ndarray = None,
 ):
     """
-    Export exact-duration Vorbis 44.1 kHz stereo stems:
-    - Solo BF:   100% Voices-bf, 0% Voices-dad
-    - Solo Opp:  100% Voices-dad, 0% Voices-bf
-    - True Duet: 68% Voices-bf + 32% Voices-dad (100% unity gain)
-    - Disco/Strobe/Silence: non-sung background vocal FX preserved cleanly in Inst.ogg!
-    Also writes fast trimmed preview_vocals.ogg & preview_inst.ogg for the Studio player.
+    Export exact-duration Vorbis 44.1 kHz stereo stems matching the song's exact characters
+    (`Inst.ogg`, `Voices-<player>.ogg`, `Voices-<opponent>.ogg` + base `Voices-bf/dad.ogg` aliases):
+    - Standard mode: splits vocal stem cleanly by BF / Opp / Duet / Background sections.
+    - Modder Multi-Stem mode (`bf_voc_direct` / `opp_voc_direct`): writes each character's exact
+      untouched vocal track directly with ZERO bleed!
     """
     os.makedirs(out_song_dir, exist_ok=True)
     os.makedirs(preview_dir, exist_ok=True)
 
-    n_samp = min(len(voc_trimmed), len(inst_trimmed))
-    voc = voc_trimmed[:n_samp]
-    inst = inst_trimmed[:n_samp]
+    p_vox, o_vox = resolve_vocal_char_ids(player_char, opp_char)
 
-    win_xf = int(0.030 * SR)
-    kern = np.ones(win_xf, dtype=np.float32) / win_xf
+    if bf_voc_direct is not None or opp_voc_direct is not None:
+        # Modder Multi-Stem Mode: exact separate stems!
+        lens = [len(inst_trimmed)]
+        if bf_voc_direct is not None:
+            lens.append(len(bf_voc_direct))
+        if opp_voc_direct is not None:
+            lens.append(len(opp_voc_direct))
+        n_samp = max(1, min(lens))
+        inst_final = np.clip(inst_trimmed[:n_samp], -0.98, 0.98)
+        bf_final = np.clip(bf_voc_direct[:n_samp], -0.98, 0.98) if bf_voc_direct is not None else np.zeros((n_samp, 2), dtype=np.float32)
+        dad_final = np.clip(opp_voc_direct[:n_samp], -0.98, 0.98) if opp_voc_direct is not None else np.zeros((n_samp, 2), dtype=np.float32)
+        voc_preview = np.clip(bf_final + dad_final, -0.98, 0.98)
+        inst_preview = inst_final
+    else:
+        n_samp = min(len(voc_trimmed), len(inst_trimmed))
+        voc = voc_trimmed[:n_samp]
+        inst = inst_trimmed[:n_samp]
 
-    bf_mask = np.zeros(n_samp, dtype=np.float32)
-    opp_mask = np.zeros(n_samp, dtype=np.float32)
+        win_xf = int(0.030 * SR)
+        kern = np.ones(win_xf, dtype=np.float32) / win_xf
 
-    for sec in sections:
-        st = sec["type"]
-        if st not in ("bf", "opp", "duet"):
-            continue
-        s0 = max(0, int(round((float(sec["t0"]) - 0.025) * SR)))
-        s1 = min(n_samp, int(round((float(sec["t1"]) + 0.035) * SR)))
-        if s1 <= s0:
-            continue
-        if st == "bf":
-            bf_mask[s0:s1] = np.maximum(bf_mask[s0:s1], 1.0)
-        elif st == "opp":
-            opp_mask[s0:s1] = np.maximum(opp_mask[s0:s1], 1.0)
-        else:
-            bf_mask[s0:s1] = np.maximum(bf_mask[s0:s1], 0.68)
-            opp_mask[s0:s1] = np.maximum(opp_mask[s0:s1], 0.32)
+        bf_mask = np.zeros(n_samp, dtype=np.float32)
+        opp_mask = np.zeros(n_samp, dtype=np.float32)
 
-    tot = bf_mask + opp_mask
-    over = tot > 1.0
-    if np.any(over):
-        bf_mask[over] /= tot[over]
-        opp_mask[over] /= tot[over]
+        for sec in sections:
+            st = sec["type"]
+            if st not in ("bf", "opp", "duet"):
+                continue
+            s0 = max(0, int(round((float(sec["t0"]) - 0.025) * SR)))
+            s1 = min(n_samp, int(round((float(sec["t1"]) + 0.035) * SR)))
+            if s1 <= s0:
+                continue
+            if st == "bf":
+                bf_mask[s0:s1] = np.maximum(bf_mask[s0:s1], 1.0)
+            elif st == "opp":
+                opp_mask[s0:s1] = np.maximum(opp_mask[s0:s1], 1.0)
+            else:
+                bf_mask[s0:s1] = np.maximum(bf_mask[s0:s1], 0.68)
+                opp_mask[s0:s1] = np.maximum(opp_mask[s0:s1], 0.32)
 
-    bf_sm = np.convolve(bf_mask, kern, mode="same")
-    opp_sm = np.convolve(opp_mask, kern, mode="same")
-    bg_sm = np.clip(1.0 - (bf_sm + opp_sm), 0.0, 1.0)
+        tot = bf_mask + opp_mask
+        over = tot > 1.0
+        if np.any(over):
+            bf_mask[over] /= tot[over]
+            opp_mask[over] /= tot[over]
 
-    inst_final = np.clip(inst + voc * bg_sm[:, None], -0.98, 0.98)
-    dad_final = np.clip(voc * opp_sm[:, None], -0.98, 0.98)
-    bf_final = np.clip(voc * bf_sm[:, None], -0.98, 0.98)
+        bf_sm = np.convolve(bf_mask, kern, mode="same")
+        opp_sm = np.convolve(opp_mask, kern, mode="same")
+        bg_sm = np.clip(1.0 - (bf_sm + opp_sm), 0.0, 1.0)
+
+        inst_final = np.clip(inst + voc * bg_sm[:, None], -0.98, 0.98)
+        dad_final = np.clip(voc * opp_sm[:, None], -0.98, 0.98)
+        bf_final = np.clip(voc * bf_sm[:, None], -0.98, 0.98)
+        voc_preview = np.clip(voc, -0.98, 0.98)
+        inst_preview = np.clip(inst, -0.98, 0.98)
 
     if progress_cb:
-        progress_cb(80, "Codificando pistas OGG para Friday Night Funkin'...")
+        progress_cb(80, "Codificando pistas OGG (Inst + Voces BF y Rival)...")
 
     tmp_files = []
     try:
@@ -82,8 +132,8 @@ def export_audio_stems(
         ]
         if not skip_preview:
             pairs.extend([
-                ("preview_vocals", np.clip(voc, -0.98, 0.98), preview_dir),
-                ("preview_inst", np.clip(inst, -0.98, 0.98), preview_dir),
+                ("preview_vocals", voc_preview, preview_dir),
+                ("preview_inst", inst_preview, preview_dir),
             ])
         tmp_dir = tempfile.mkdtemp(prefix="fnf_ogg_")
         for idx, (base, arr, folder) in enumerate(pairs):
@@ -101,7 +151,8 @@ def export_audio_stems(
             if progress_cb:
                 progress_cb(80 + int((idx + 1) * (16.0 / max(1, len(pairs)))), f"Exportando {base}.ogg...")
         shutil.rmtree(tmp_dir, ignore_errors=True)
-        _sync_erect_audio_copies(out_song_dir, force=True)
+        _ensure_character_vocal_files(out_song_dir, p_vox, o_vox, force=True)
+        _sync_erect_audio_copies(out_song_dir, force=True, vocal_ids=(p_vox, o_vox))
     finally:
         for f in tmp_files:
             if os.path.exists(f):
@@ -109,6 +160,41 @@ def export_audio_stems(
                     os.remove(f)
                 except OSError:
                     pass
+
+
+def _ensure_character_vocal_files(out_song_dir: str, p_vox: str, o_vox: str, force: bool = False):
+    """
+    Guarantee `Voices-<p_vox>.ogg` and `Voices-<o_vox>.ogg` ALWAYS exist in `out_song_dir`
+    (copying from canonical `Voices-bf.ogg` / `Voices-dad.ogg` whenever the user changes skins!).
+    Prevents BOTH missing-voices bugs AND silent-Rival bugs across every FNF v0.8.x skin!
+    """
+    if not os.path.isdir(out_song_dir):
+        return
+    bf_base = os.path.join(out_song_dir, "Voices-bf.ogg")
+    dad_base = os.path.join(out_song_dir, "Voices-dad.ogg")
+    # If canonical files are missing (legacy custom skin folder), recover from any existing Voices-*.ogg
+    if not os.path.isfile(bf_base) or not os.path.isfile(dad_base):
+        for fn in sorted(os.listdir(out_song_dir)):
+            if fn.startswith("Voices-") and fn.endswith(".ogg") and not fn.endswith("-erect.ogg"):
+                fp = os.path.join(out_song_dir, fn)
+                if not os.path.isfile(bf_base):
+                    _copy_with_retry(fp, bf_base)
+                elif not os.path.isfile(dad_base):
+                    _copy_with_retry(fp, dad_base)
+
+    for src, target_id in ((bf_base, p_vox), (dad_base, o_vox)):
+        if not os.path.isfile(src):
+            continue
+        dst = os.path.join(out_song_dir, f"Voices-{target_id}.ogg")
+        if os.path.abspath(src) == os.path.abspath(dst):
+            continue
+        if (not force) and os.path.isfile(dst):
+            try:
+                if os.path.getsize(src) == os.path.getsize(dst):
+                    continue
+            except OSError:
+                pass
+        _copy_with_retry(src, dst)
 
 
 def _copy_with_retry(src: str, dst: str):
@@ -144,14 +230,19 @@ def _copy_with_retry(src: str, dst: str):
         raise last_err
 
 
-def _sync_erect_audio_copies(out_song_dir: str, force: bool = False):
+def _sync_erect_audio_copies(out_song_dir: str, force: bool = False, vocal_ids: tuple = ("bf", "dad")):
     """
-    Ensure V-Slice Erect & Nightmare audio files (Inst-erect.ogg, Voices-bf-erect.ogg, Voices-dad-erect.ogg)
-    are present in mods/MiMusica/songs/<sid>/ so Freeplay Erect & Nightmare play cleanly with zero missing assets!
+    Ensure V-Slice Erect & Nightmare audio files (Inst-erect.ogg + Voices-<char>-erect.ogg)
+    are present in mods/MiMusica/songs/<sid>/ so Freeplay Erect & Nightmare play cleanly!
     """
     if not os.path.isdir(out_song_dir):
         return
-    for base in ("Inst", "Voices-bf", "Voices-dad"):
+    bases = ["Inst", "Voices-bf", "Voices-dad"]
+    for vid in (vocal_ids or ()):
+        b = f"Voices-{vid}"
+        if b not in bases:
+            bases.append(b)
+    for base in bases:
         src = os.path.join(out_song_dir, f"{base}.ogg")
         dst = os.path.join(out_song_dir, f"{base}-erect.ogg")
         if not os.path.exists(src):
@@ -220,17 +311,29 @@ def generate_song_hxc(
     has_video: bool = False,
     has_lyrics: bool = False,
     dur_ms: int = 180000,
+    opp_char: str = "dad",
+    particle_theme: str = "roses",
 ) -> str:
     cfg = dict(DEFAULT_SETTINGS)
     if settings:
         cfg.update(settings)
 
     cls_name = to_haxe_class_name(song_id)
-    disco_on = bool(cfg.get("discoLights", True))
-    cam_on = bool(cfg.get("cameraDynamics", True))
+    perf_mode = str(cfg.get("perfMode") or "full").strip().lower()
+    is_lite = (perf_mode == "lite")
+    disco_on = (not is_lite) and bool(cfg.get("discoLights", True))
+    cam_on = (not is_lite) and bool(cfg.get("cameraDynamics", True))
     timer_on = bool(cfg.get("showTimer", True))
     subs_on = bool(cfg.get("showSubtitles", True)) and bool(has_lyrics)
-    tv_on = bool(cfg.get("tvHeadEnabled", True)) and bool(has_video)
+    tv_on = (not is_lite) and bool(cfg.get("tvHeadEnabled", True)) and bool(has_video)
+    p_theme_raw = str(cfg.get("particlesTheme") or "auto").strip().lower()
+    particles_on = (not is_lite) and bool(cfg.get("particlesEnabled", True)) and (p_theme_raw != "off")
+    eff_particle_theme = str(particle_theme or "roses").strip().lower()
+    if eff_particle_theme not in ("roses", "notes", "elements", "fire", "horror", "neon", "stars"):
+        eff_particle_theme = "roses"
+    particle_pool_sz = 10 if perf_mode == "balanced" else 16
+
+    tv_base_scale, tv_cx_frac, tv_cy_frac = _TV_HEAD_PROFILES.get(str(opp_char or "dad").strip().lower(), (0.94, 0.50, 0.25))
     accent_hx = _hex_to_haxe_int(accent_hex, "0xFF3B82F6")
     safe_dur_ms = max(10000, int(dur_ms or 180000))
     beat_ms = round(60000.0 / max(40.0, float(bpm)), 4)
@@ -309,11 +412,29 @@ class {cls_name} extends Song
 
   var camDynamicsEnabled:Bool = {'true' if cam_on else 'false'};
   var discoEnabled:Bool = {'true' if disco_on else 'false'};
+  var particlesEnabled:Bool = {'true' if particles_on else 'false'};
+  var particleTheme:String = '{eff_particle_theme}';
+  var particlePoolSize:Int = {particle_pool_sz};
   var timerEnabled:Bool = {'true' if timer_on else 'false'};
   var subsEnabled:Bool = {'true' if subs_on else 'false'};
   var tvEnabled:Bool = {'true' if tv_on else 'false'};
+  var tvBaseScale:Float = {tv_base_scale};
+  var tvHeadCxFrac:Float = {tv_cx_frac};
+  var tvHeadCyFrac:Float = {tv_cy_frac};
+  var tvCurScale:Float = {tv_base_scale};
   var accentColor:Int = {accent_hx};
   var fallbackDurMs:Float = {safe_dur_ms};
+
+  // Pooled Falling Theme Particles (zero GC, only active in intense drops / fast bursts!)
+  var particlesCreated:Bool = false;
+  var pSprites:Array<FunkinSprite> = [];
+  var pVx:Array<Float> = [];
+  var pVy:Array<Float> = [];
+  var pSpin:Array<Float> = [];
+  var pPhase:Array<Float> = [];
+  var pActive:Array<Bool> = [];
+  var pSpawnTimer:Float = 0;
+  var pNextSlot:Int = 0;
 
   var flashTimes:Array<Int> = [{flash_times_hx}];
   var flashColors:Array<Int> = [{flash_colors_hx}];
@@ -549,6 +670,47 @@ class {cls_name} extends Song
     catch (e:Dynamic) {{}}
   }}
 
+  function computeTVScale(dad:Dynamic):Float
+  {{
+    if (dad == null) return tvBaseScale;
+    var refH:Float = dad.height > 120 ? dad.height : 740.0;
+    var ratio:Float = refH / 740.0;
+    // Smooth sqrt damping so short characters (Pico/Spooky) get a crisp smaller TV and tall ones (Senpai/Mom) never explode
+    var blended:Float = tvBaseScale * (0.55 + 0.45 * ratio);
+    if (blended < 0.66) blended = 0.66;
+    if (blended > 1.14) blended = 1.14;
+    return blended;
+  }}
+
+  function applyTVSizes(s:Float):Void
+  {{
+    tvCurScale = s;
+    var vw:Int = Std.int(Math.round(266.0 * s));
+    var vh:Int = Std.int(Math.round(160.0 * s));
+    var bw:Int = Std.int(Math.round(310.0 * s));
+    var bh:Int = Std.int(Math.round(256.0 * s));
+    if (tvBack != null)
+    {{
+      tvBack.setGraphicSize(vw + 6, vh + 6);
+      tvBack.updateHitbox();
+    }}
+    if (tvVideo != null && tvReady)
+    {{
+      tvVideo.setGraphicSize(vw, vh);
+      tvVideo.updateHitbox();
+    }}
+    if (tvGlow != null)
+    {{
+      tvGlow.setGraphicSize(vw + 2, vh + 2);
+      tvGlow.updateHitbox();
+    }}
+    if (tvBezel != null)
+    {{
+      tvBezel.setGraphicSize(bw, bh);
+      tvBezel.updateHitbox();
+    }}
+  }}
+
   function ensureTVHead():Void
   {{
     if (!tvEnabled || tvCreated) return;
@@ -569,6 +731,7 @@ class {cls_name} extends Song
       var sfX:Float = dad.scrollFactor.x;
       var sfY:Float = dad.scrollFactor.y;
       var baseZ:Int = dad.zIndex + 2;
+      var initS:Float = computeTVScale(dad);
 
       tvVideo = new FunkinVideoSprite(0, 0);
       tvVideo.scrollFactor.set(sfX, sfY);
@@ -582,13 +745,10 @@ class {cls_name} extends Song
         {{
           if (tvVideo != null)
           {{
-            tvVideo.setGraphicSize(266, 160);
-            tvVideo.updateHitbox();
             tvReady = true;
-            if (PlayState.instance != null && PlayState.instance.currentStage != null)
-            {{
-              positionTVHead(PlayState.instance.currentStage.getDad());
-            }}
+            var curDad = (PlayState.instance != null && PlayState.instance.currentStage != null) ? PlayState.instance.currentStage.getDad() : null;
+            applyTVSizes(computeTVScale(curDad));
+            if (curDad != null) positionTVHead(curDad);
           }}
         }});
       }}
@@ -626,6 +786,7 @@ class {cls_name} extends Song
       tvBezel.zIndex = baseZ + 3;
       PlayState.instance.currentStage.add(tvBezel);
 
+      applyTVSizes(initS);
       PlayState.instance.currentStage.refresh();
       positionTVHead(dad);
     }}
@@ -640,30 +801,135 @@ class {cls_name} extends Song
   function positionTVHead(dad:Dynamic):Void
   {{
     if (dad == null || tvBezel == null) return;
-    var bobY:Float = -tvPulse * 8.0;
-    // Anchor CRT bezel cleanly replacing Daddy Dearest's entire head & sitting on his neck/collar, below the strum arrows
-    var headCx:Float = dad.x + (dad.width * 0.525);
-    var headCy:Float = dad.y + (dad.height * 0.292);
-    var bx:Float = headCx - 155 + tvTiltX;
-    var by:Float = headCy - 128 + tvTiltY + bobY;
+    var s:Float = computeTVScale(dad);
+    if (Math.abs(s - tvCurScale) > 0.04) applyTVSizes(s);
+
+    var bobY:Float = -tvPulse * (7.5 * s);
+    var headCx:Float = dad.x + (dad.width * tvHeadCxFrac);
+    var headCy:Float = dad.y + (dad.height * tvHeadCyFrac);
+    var bx:Float = headCx - (155.0 * s) + tvTiltX;
+    var by:Float = headCy - (128.0 * s) + tvTiltY + bobY;
 
     if (tvBack != null)
     {{
-      tvBack.setPosition(bx + 20, by + 45);
+      tvBack.setPosition(bx + 20.0 * s, by + 45.0 * s);
       tvBack.angle = tvAngle;
     }}
     if (tvVideo != null)
     {{
-      tvVideo.setPosition(bx + 22, by + 48);
+      tvVideo.setPosition(bx + 22.0 * s, by + 48.0 * s);
       tvVideo.angle = tvAngle;
     }}
     if (tvGlow != null)
     {{
-      tvGlow.setPosition(bx + 22, by + 47);
+      tvGlow.setPosition(bx + 22.0 * s, by + 47.0 * s);
       tvGlow.angle = tvAngle;
     }}
     tvBezel.setPosition(bx, by);
     tvBezel.angle = tvAngle;
+  }}
+
+  function ensureParticles():Void
+  {{
+    if (!particlesEnabled || particlesCreated) return;
+    if (PlayState.instance == null || PlayState.instance.camGame == null || PlayState.instance.currentStage == null) return;
+    particlesCreated = true;
+    pSprites = [];
+    pVx = [];
+    pVy = [];
+    pSpin = [];
+    pPhase = [];
+    pActive = [];
+    try
+    {{
+      for (i in 0...particlePoolSize)
+      {{
+        var imgKey:String = 'mimusica/particles/' + particleTheme + '_' + (i % 4);
+        var pPath:String = Paths.image(imgKey);
+        if (pPath == null || !Assets.exists(pPath))
+        {{
+          particlesEnabled = false;
+          return;
+        }}
+        var sp:FunkinSprite = new FunkinSprite(-200, -200);
+        sp.loadGraphic(pPath);
+        sp.scrollFactor.set(0.18, 0.18);
+        sp.cameras = [PlayState.instance.camGame];
+        sp.zIndex = 95;
+        sp.alpha = 0.0;
+        sp.antialiasing = true;
+        PlayState.instance.currentStage.add(sp);
+        pSprites.push(sp);
+        pVx.push(0);
+        pVy.push(140);
+        pSpin.push(0);
+        pPhase.push(i * 1.17);
+        pActive.push(false);
+      }}
+      PlayState.instance.currentStage.refresh();
+    }}
+    catch (e:Dynamic)
+    {{
+      particlesEnabled = false;
+    }}
+  }}
+
+  function spawnOneParticle(intense:Bool):Void
+  {{
+    if (!particlesCreated || pSprites.length == 0) return;
+    var idx:Int = pNextSlot % pSprites.length;
+    pNextSlot++;
+    var sp:FunkinSprite = pSprites[idx];
+    if (sp == null) return;
+    var sc:Float = intense ? FlxG.random.float(0.55, 0.96) : FlxG.random.float(0.45, 0.78);
+    sp.scale.set(sc, sc);
+    sp.setPosition(FlxG.random.float(-60, FlxG.width + 60), FlxG.random.float(-90, -30));
+    sp.angle = FlxG.random.float(-45, 45);
+    sp.alpha = intense ? 0.88 : 0.70;
+    pVx[idx] = FlxG.random.float(-38, 38);
+    pVy[idx] = intense ? FlxG.random.float(155, 275) : FlxG.random.float(110, 190);
+    pSpin[idx] = FlxG.random.float(-95, 95);
+    pPhase[idx] = FlxG.random.float(0, 6.28);
+    pActive[idx] = true;
+  }}
+
+  function updateParticles(dt:Float, ms:Float, discoMode:Int, inten:Int):Void
+  {{
+    if (!particlesEnabled || !particlesCreated || pSprites.length == 0) return;
+    var activeNow:Bool = (ms >= 0) && (discoMode > 0 || inten >= 2);
+    if (activeNow)
+    {{
+      var interval:Float = (discoMode >= 2 || inten >= 3) ? 0.14 : 0.28;
+      pSpawnTimer -= dt;
+      if (pSpawnTimer <= 0)
+      {{
+        pSpawnTimer = interval;
+        spawnOneParticle(discoMode >= 2 || inten >= 3);
+      }}
+    }}
+    for (i in 0...pSprites.length)
+    {{
+      if (!pActive[i]) continue;
+      var sp:FunkinSprite = pSprites[i];
+      if (sp == null) continue;
+      pPhase[i] += dt * 2.4;
+      sp.x += (pVx[i] + Math.sin(pPhase[i]) * 42.0) * dt;
+      sp.y += pVy[i] * dt;
+      sp.angle += pSpin[i] * dt;
+      if (!activeNow)
+      {{
+        sp.alpha -= dt * 1.1;
+      }}
+      else if (sp.y > FlxG.height - 90)
+      {{
+        sp.alpha -= dt * 1.8;
+      }}
+      if (sp.y > FlxG.height + 90 || sp.alpha <= 0.02)
+      {{
+        sp.alpha = 0.0;
+        pActive[i] = false;
+      }}
+    }}
   }}
 
   function destroyTVHead():Void
@@ -972,6 +1238,9 @@ class {cls_name} extends Song
   {{
     super.onCreate(event);
     lightsCreated = false;
+    particlesCreated = false;
+    pSprites = [];
+    pActive = [];
     stageLightsTinted = false;
     hudCreated = false;
     discoWash = null;
@@ -1034,6 +1303,9 @@ class {cls_name} extends Song
     appliedOffX = 0;
     appliedOffY = 0;
     lightsCreated = false;
+    particlesCreated = false;
+    pSprites = [];
+    pActive = [];
     stageLightsTinted = false;
     hudCreated = false;
     discoWash = null;
@@ -1104,6 +1376,7 @@ class {cls_name} extends Song
     if (PlayState.instance == null || PlayState.instance.cameraFollowPoint == null) return;
 
     ensureDiscoLights();
+    ensureParticles();
     ensureBattleHud();
     ensureTVHead();
 
@@ -1133,9 +1406,8 @@ class {cls_name} extends Song
           {{
             if (!tvReady && tvVideo.bitmap != null && tvVideo.bitmap.bitmapData != null && tvVideo.bitmap.bitmapData.width > 16)
             {{
-              tvVideo.setGraphicSize(266, 160);
-              tvVideo.updateHitbox();
               tvReady = true;
+              applyTVSizes(computeTVScale(dad));
               positionTVHead(dad);
             }}
             if (!tvPlaying && ms >= 0)
@@ -1167,6 +1439,8 @@ class {cls_name} extends Song
       }}
 
       var discoMode:Int = getDiscoMode(ms);
+      var secInten:Int = getSectionIntensity(ms);
+      updateParticles(dt, ms, discoMode, secInten);
       if (ms >= 0 && discoMode > 0)
       {{
         var sweepSpeed:Float = 1.7;
@@ -1401,14 +1675,19 @@ def export_mod_package(
         cfg.update(settings)
 
     stage_id = cfg.get("stage", "mainStageErect")
+    if str(cfg.get("perfMode") or "full").strip().lower() == "lite" and stage_id == "mainStageErect":
+        stage_id = "mainStage"
     player_char = str(cfg.get("playerChar") or "bf").strip() or "bf"
     opp_char = str(cfg.get("opponentChar") or "dad").strip() or "dad"
     gf_char = str(cfg.get("gfChar") or "gf").strip() or "gf"
+    p_vox, o_vox = resolve_vocal_char_ids(player_char, opp_char)
     song_data_dir = os.path.join(MOD_DIR, "data", "songs", song_id)
     out_song_dir = os.path.join(MOD_DIR, "songs", song_id)
     scripts_dir = os.path.join(MOD_DIR, "scripts", "songs")
     os.makedirs(song_data_dir, exist_ok=True)
     os.makedirs(scripts_dir, exist_ok=True)
+    # Guarantee Voices-<player_char>.ogg and Voices-<opp_char>.ogg ALWAYS exist even after a skin change!
+    _ensure_character_vocal_files(out_song_dir, p_vox, o_vox, force=False)
 
     # Keep FNF Freeplay capsule title crisp & non-overflowing while preserving artist credit
     disp_title = str(title or song_id).strip()
@@ -1459,6 +1738,20 @@ def export_mod_package(
     if has_video:
         ensure_tv_bezel_asset()
 
+    # Resolve & generate themed falling confetti/particles sprites!
+    req_ptheme = str(cfg.get("particlesTheme") or "auto").strip().lower()
+    if req_ptheme == "off" or not bool(cfg.get("particlesEnabled", True)) or str(cfg.get("perfMode") or "full").strip().lower() == "lite":
+        resolved_ptheme = "off"
+    elif req_ptheme == "auto":
+        resolved_ptheme = detect_particle_theme(
+            title=disp_title,
+            artist=disp_artist,
+            lyrics_lines=synced_lyrics,
+        )
+        ensure_particle_assets(resolved_ptheme)
+    else:
+        resolved_ptheme = ensure_particle_assets(req_ptheme)
+
     base_chart = {
         "version": "2.0.0",
         "scrollSpeed": {
@@ -1492,8 +1785,8 @@ def export_mod_package(
                 "opponent": opp_char,
                 "instrumental": "",
                 "altInstrumentals": [],
-                "opponentVocals": ["dad"],
-                "playerVocals": ["bf"],
+                "opponentVocals": [o_vox],
+                "playerVocals": [p_vox],
             },
             "stage": stage_id,
             "noteStyle": "funkin",
@@ -1541,8 +1834,8 @@ def export_mod_package(
                     "opponent": opp_char,
                     "instrumental": "",
                     "altInstrumentals": [],
-                    "opponentVocals": ["dad"],
-                    "playerVocals": ["bf"],
+                    "opponentVocals": [o_vox],
+                    "playerVocals": [p_vox],
                 },
                 "stage": stage_id,
                 "noteStyle": "funkin",
@@ -1579,7 +1872,7 @@ def export_mod_package(
             json.dump(erect_metadata, f, indent=2, ensure_ascii=False)
         with open(erect_chart_path, "w", encoding="utf-8") as f:
             json.dump(erect_chart, f, indent=2)
-        _sync_erect_audio_copies(out_song_dir, force=False)
+        _sync_erect_audio_copies(out_song_dir, force=False, vocal_ids=(p_vox, o_vox))
 
     hxc_code = generate_song_hxc(
         song_id,
@@ -1591,6 +1884,8 @@ def export_mod_package(
         has_video=has_video,
         has_lyrics=(lyrics_count > 0),
         dur_ms=int(round(dur_s * 1000.0)),
+        opp_char=opp_char,
+        particle_theme=resolved_ptheme if resolved_ptheme != "off" else "roses",
     )
     if hxc_code.count("{") != hxc_code.count("}"):
         raise RuntimeError("Error interno de llaves desbalanceadas en HScript.")
@@ -1607,4 +1902,5 @@ def export_mod_package(
         "banner": banner_info,
         "hasVideo": has_video,
         "lyricsCount": lyrics_count,
+        "particleTheme": resolved_ptheme,
     }

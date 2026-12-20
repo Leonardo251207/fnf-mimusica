@@ -3233,3 +3233,528 @@ kbd {
     color: #93c5fd;
   }
 }
+
+/* =========================================================================
+   v8.5 MEGA-UPDATE STYLES (Terraria Progress, Visual Skins, Modder, Picker)
+   ========================================================================= */
+.btn-modder-quick {
+  width: 100%;
+  margin-top: 6px;
+  margin-bottom: 6px;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid rgba(168, 85, 247, 0.45);
+  background: linear-gradient(135deg, rgba(124, 58, 237, 0.22), rgba(59, 130, 246, 0.16));
+  color: #e9d5ff;
+  font-size: 12px;
+  font-weight: 600;
+  text-align: center;
+  cursor: pointer;
+  transition: background 0.15s, border-color 0.15s, transform 0.1s;
+}
+.btn-modder-quick:hover {
+  background: linear-gradient(135deg, rgba(139, 92, 246, 0.34), rgba(59, 130, 246, 0.24));
+  border-color: rgba(192, 132, 252, 0.8);
+  color: #ffffff;
+}
+
+/* Terraria-Style Multi-Stage Progress Banner */
+@keyframes tjShimmer {
+  0% { background-position: 0% 50%; }
+  100% { background-position: 200% 50%; }
+}
+@keyframes tjPulse {
+  0%, 100% { transform: scale(1); opacity: 0.9; }
+  50% { transform: scale(1.16); opacity: 1; }
+}
+.terraria-job {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 11px 15px;
+  background: linear-gradient(135deg, rgba(15, 23, 42, 0.96), rgba(24, 31, 56, 0.96));
+  border-bottom: 1px solid rgba(56, 189, 248, 0.45);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.35);
+}
+.terraria-job.tj-error {
+  border-bottom-color: rgba(239, 68, 68, 0.7);
+  background: linear-gradient(135deg, rgba(35, 14, 22, 0.96), rgba(24, 15, 32, 0.96));
+}
+.terraria-job.tj-done {
+  border-bottom-color: rgba(34, 197, 94, 0.7);
+}
+.tj-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.tj-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  flex: 1;
+}
+.tj-spark {
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  background: rgba(56, 189, 248, 0.16);
+  border: 1px solid rgba(56, 189, 248, 0.45);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 15px;
+  flex-shrink: 0;
+  animation: tjPulse 1.6s ease-in-out infinite;
+}
+.tj-title-wrap > div {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.tj-title {
+  font-size: 13px;
+  font-weight: 700;
+  color: #f8fafc;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.tj-stage {
+  font-size: 11.5px;
+  color: #93c5fd;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.terraria-job.tj-error .tj-stage {
+  color: #fca5a5;
+  white-space: normal;
+}
+.tj-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+.tj-elapsed {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--muted);
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid var(--border);
+}
+.tj-pct {
+  font-family: var(--font-mono);
+  font-size: 13.5px;
+  color: #38bdf8;
+  min-width: 40px;
+  text-align: right;
+}
+.terraria-job.tj-done .tj-pct { color: #4ade80; }
+.terraria-job.tj-error .tj-pct { color: #f87171; }
+.tj-track {
+  height: 10px !important;
+  border-radius: 99px;
+  background: rgba(7, 10, 20, 0.85);
+  border: 1px solid rgba(148, 163, 184, 0.25);
+  overflow: hidden;
+}
+.tj-fill {
+  height: 100%;
+  border-radius: 99px;
+  background: linear-gradient(90deg, #2563eb, #38bdf8, #a855f7, #38bdf8, #2563eb);
+  background-size: 200% 100%;
+  animation: tjShimmer 2.2s linear infinite;
+  transition: width 0.35s ease;
+}
+.terraria-job.tj-done .tj-fill {
+  background: linear-gradient(90deg, #16a34a, #4ade80);
+  animation: none;
+}
+.terraria-job.tj-error .tj-fill {
+  background: linear-gradient(90deg, #dc2626, #f87171);
+  animation: none;
+}
+.tj-steps {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 5px;
+}
+.tj-steps span {
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--muted);
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid rgba(148, 163, 184, 0.14);
+  border-radius: 6px;
+  padding: 3px 6px;
+  text-align: center;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transition: all 0.2s ease;
+}
+.tj-steps span.done {
+  color: #bbf7d0;
+  background: rgba(34, 197, 94, 0.16);
+  border-color: rgba(74, 222, 128, 0.45);
+}
+.tj-steps span.active {
+  color: #ffffff;
+  background: rgba(56, 189, 248, 0.24);
+  border-color: rgba(56, 189, 248, 0.8);
+  box-shadow: 0 0 10px rgba(56, 189, 248, 0.25);
+}
+
+/* Visual Character Skin Previews + Collapsible Portrait Gallery */
+.char-picker-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.char-preview-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 7px;
+}
+.modal-import-v85 .char-preview-grid {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+.char-slot-card {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 7px 8px;
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+  border: 1px solid var(--border);
+  min-width: 0;
+  transition: border-color 0.15s;
+}
+.char-slot-card:hover {
+  border-color: rgba(96, 165, 250, 0.45);
+}
+.char-thumb {
+  width: 44px;
+  height: 44px;
+  border-radius: 8px;
+  object-fit: contain;
+  background: radial-gradient(circle at 50% 45%, rgba(56, 189, 248, 0.14), rgba(15, 23, 42, 0.92));
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  padding: 2px;
+  flex-shrink: 0;
+}
+.char-slot-info {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.char-slot-info label {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--muted);
+  margin: 0;
+}
+.char-slot-info select {
+  width: 100%;
+  min-width: 0;
+  font-size: 12px;
+  padding: 4px 6px;
+}
+
+.skin-gallery-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 9px;
+  border-radius: var(--radius-sm);
+  background: rgba(7, 10, 20, 0.8);
+  border: 1px solid rgba(96, 165, 250, 0.35);
+}
+.skin-gallery-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+  max-height: 215px;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+.skin-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 4px;
+  border-radius: 8px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  cursor: pointer;
+  color: var(--text);
+  font-family: var(--font-ui);
+  transition: transform 0.12s, border-color 0.14s, background 0.14s;
+}
+.skin-card:hover {
+  transform: translateY(-1px);
+  border-color: rgba(96, 165, 250, 0.65);
+  background: var(--surface-2);
+}
+.skin-card.active {
+  border-color: #38bdf8;
+  background: rgba(56, 189, 248, 0.18);
+  box-shadow: 0 0 12px rgba(56, 189, 248, 0.25);
+}
+.skin-card img {
+  width: 48px;
+  height: 48px;
+  object-fit: contain;
+  border-radius: 6px;
+}
+.skin-card span {
+  font-size: 10.5px;
+  font-weight: 600;
+  text-align: center;
+  line-height: 1.2;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+
+/* Who Sings (BF Vocal Ratio) Control */
+.bf-ratio-box {
+  padding: 9px 10px;
+  border-radius: var(--radius-sm);
+  background: rgba(56, 189, 248, 0.05);
+  border: 1px solid rgba(56, 189, 248, 0.24);
+}
+.bf-slider-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 6px;
+}
+.bf-slider-wrap input[type="range"] {
+  width: 100%;
+  accent-color: #38bdf8;
+}
+
+/* Import Modal v8.5 & Modder Multi-Stem Upload Slots */
+.modal-import-v85 {
+  max-width: 680px !important;
+  max-height: 92vh;
+  overflow-y: auto;
+}
+.mod-stems-block {
+  padding: 10px;
+  border-radius: 10px;
+  background: rgba(124, 58, 237, 0.08);
+  border: 1px solid rgba(168, 85, 247, 0.35);
+  margin-bottom: 10px;
+}
+.mod-stem-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+.mod-stem-slot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 10px;
+  border-radius: 9px;
+  background: var(--bg);
+  border: 1.5px dashed rgba(168, 85, 247, 0.48);
+  cursor: pointer;
+  min-width: 0;
+  transition: border-color 0.15s, background 0.15s;
+}
+.mod-stem-slot:hover {
+  border-color: rgba(192, 132, 252, 0.9);
+  background: rgba(124, 58, 237, 0.14);
+}
+.mod-stem-slot.uploading {
+  border-style: solid;
+  border-color: #38bdf8;
+  background: rgba(56, 189, 248, 0.12);
+}
+.mod-stem-slot.loaded {
+  border-style: solid;
+  border-color: #22c55e;
+  background: rgba(34, 197, 94, 0.12);
+}
+.ms-ico {
+  font-size: 19px;
+  flex-shrink: 0;
+}
+.ms-copy {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.ms-copy strong {
+  font-size: 11.5px;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ms-copy span {
+  font-size: 10.5px;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.mod-stem-slot.loaded .ms-copy span {
+  color: #86efac;
+  font-weight: 600;
+}
+
+/* Multi-Song Selective Export Checklist (Android & Psych ZIP Modals) */
+.toggle-lite-highlight {
+  background: linear-gradient(135deg, rgba(245, 158, 11, 0.12), rgba(34, 197, 94, 0.08)) !important;
+  border-color: rgba(251, 191, 36, 0.5) !important;
+}
+.toggle-lite-highlight strong {
+  color: #fde68a !important;
+}
+.export-song-picker {
+  padding: 10px 11px;
+  border-radius: 10px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  margin-bottom: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.esp-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--text);
+}
+.esp-actions {
+  display: flex;
+  gap: 4px;
+  flex-shrink: 0;
+}
+.esp-list {
+  max-height: 170px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-right: 2px;
+}
+.esp-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 7px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  cursor: pointer;
+  transition: border-color 0.12s, background 0.12s;
+}
+.esp-item:hover {
+  border-color: rgba(96, 165, 250, 0.45);
+}
+.esp-item.checked {
+  border-color: rgba(34, 197, 94, 0.45);
+  background: rgba(34, 197, 94, 0.08);
+}
+.esp-item input[type="checkbox"] {
+  accent-color: #22c55e;
+  width: 15px;
+  height: 15px;
+  flex-shrink: 0;
+}
+.esp-item-info {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.esp-item-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.esp-item-meta {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--muted);
+  flex-shrink: 0;
+}
+
+@media (max-width: 920px) {
+  .terraria-job {
+    position: sticky;
+    top: 0;
+    z-index: 82;
+    margin: 0 !important;
+    border-radius: 0 0 12px 12px !important;
+    box-shadow: 0 10px 24px rgba(0, 0, 0, 0.55);
+  }
+  .tj-steps {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 3px;
+  }
+  .tj-steps span {
+    font-size: 9.5px;
+    padding: 3px 4px;
+  }
+  .char-preview-grid,
+  .modal-import-v85 .char-preview-grid,
+  .mod-stem-grid {
+    grid-template-columns: 1fr !important;
+  }
+  .skin-gallery-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  #modImportTabs {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  #modImportTabs button {
+    font-size: 11px;
+    padding: 7px 4px;
+    white-space: normal;
+    line-height: 1.2;
+  }
+  #perfPresetGroup button {
+    font-size: 11px;
+    padding: 7px 4px;
+  }
+  .esp-head {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 6px;
+  }
+  .esp-actions {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+  }
+}

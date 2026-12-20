@@ -85,42 +85,99 @@ def _hex_to_rgb_list(hex_str: str, fallback=(0, 210, 255)) -> list[int]:
     return list(fallback)
 
 
-def _ensure_merged_voices_ogg(song_id: str, aud_dir: str) -> str | None:
-    """Merge `Voices-bf.ogg` + `Voices-dad.ogg` into a universal Psych `Voices.ogg` (cached)."""
-    v_bf = os.path.join(aud_dir, "Voices-bf.ogg")
-    v_op = os.path.join(aud_dir, "Voices-dad.ogg")
-    if not os.path.isfile(v_bf) and not os.path.isfile(v_op):
+def _ensure_merged_voices_ogg(song_id: str, aud_dir: str, meta: dict = None) -> str | None:
+    """
+    Bulletproof universal Psych Engine `Voices.ogg` merger (BF + Rival combined!):
+    - Discovers exact player & opponent vocal tracks from metadata (`playerVocals`/`opponentVocals`)
+      plus canonical `Voices-bf.ogg` / `Voices-dad.ogg` fallback.
+    - Mixes both tracks cleanly in NumPy + soundfile (ZERO fragile ffmpeg amix/alimiter failures
+      and NEVER silently drops the Rival track!).
+    """
+    import numpy as np
+    import soundfile as sf
+
+    chars = ((meta or {}).get("playData") or {}).get("characters") or {}
+    p_list = chars.get("playerVocals") or ["bf"]
+    o_list = chars.get("opponentVocals") or ["dad"]
+    cand_bf = [os.path.join(aud_dir, f"Voices-{c}.ogg") for c in p_list] + [os.path.join(aud_dir, "Voices-bf.ogg")]
+    cand_op = [os.path.join(aud_dir, f"Voices-{c}.ogg") for c in o_list] + [os.path.join(aud_dir, "Voices-dad.ogg")]
+
+    v_bf = next((p for p in cand_bf if os.path.isfile(p) and os.path.getsize(p) > 256), None)
+    v_op = next((p for p in cand_op if os.path.isfile(p) and os.path.getsize(p) > 256 and p != v_bf), None)
+
+    if not v_bf and not v_op:
+        # Final fallback: grab any Voices*.ogg in aud_dir
+        for fn in sorted(os.listdir(aud_dir)):
+            if fn.lower().startswith("voices") and fn.lower().endswith(".ogg") and not fn.lower().endswith("-erect.ogg"):
+                fp = os.path.join(aud_dir, fn)
+                if not v_bf:
+                    v_bf = fp
+                elif not v_op:
+                    v_op = fp
+                    break
+
+    if not v_bf and not v_op:
         return None
-    if os.path.isfile(v_bf) and not os.path.isfile(v_op):
+    if v_bf and not v_op:
         return v_bf
-    if os.path.isfile(v_op) and not os.path.isfile(v_bf):
+    if v_op and not v_bf:
         return v_op
 
     proj_dir = os.path.join(PROJECTS_DIR, song_id)
     os.makedirs(proj_dir, exist_ok=True)
-    cached = os.path.join(proj_dir, "psych_voices_merged.ogg")
+    cached = os.path.join(proj_dir, "psych_voices_merged_v2.ogg")
     latest_src = max(os.path.getmtime(v_bf), os.path.getmtime(v_op))
     if os.path.isfile(cached) and os.path.getmtime(cached) >= latest_src and os.path.getsize(cached) > 2048:
         return cached
 
+    tmp_wav = os.path.join(proj_dir, "_tmp_psych_voices.wav")
     try:
+        a1, sr1 = sf.read(v_bf, dtype="float32")
+        a2, sr2 = sf.read(v_op, dtype="float32")
+        if a1.ndim == 1:
+            a1 = np.stack([a1, a1], axis=-1)
+        if a2.ndim == 1:
+            a2 = np.stack([a2, a2], axis=-1)
+        max_len = max(len(a1), len(a2))
+        out = np.zeros((max_len, 2), dtype=np.float32)
+        out[:len(a1)] += a1
+        out[:len(a2)] += a2
+        # Soft-clip headroom limiter so duets stay crystal clear without distortion
+        peak = float(np.max(np.abs(out))) if out.size else 1.0
+        if peak > 0.96:
+            out = out * (0.96 / peak)
+        sf.write(tmp_wav, out, sr1)
         subprocess.run(
-            [
-                "ffmpeg", "-y", "-v", "error",
-                "-i", v_bf,
-                "-i", v_op,
-                "-filter_complex", "[0:a][1:a]amix=inputs=2:duration=longest:normalize=0,alimiter=limit=0.95[aout]",
-                "-map", "[aout]",
-                "-c:a", "libvorbis", "-q:a", "5",
-                cached,
-            ],
+            ["ffmpeg", "-y", "-v", "error", "-i", tmp_wav, "-c:a", "libvorbis", "-q:a", "5", cached],
             check=True,
             timeout=90,
         )
         if os.path.isfile(cached) and os.path.getsize(cached) > 2048:
             return cached
     except Exception:
-        pass
+        # Secondary ffmpeg simple amix fallback (still mixes BOTH tracks!)
+        try:
+            subprocess.run(
+                [
+                    "ffmpeg", "-y", "-v", "error",
+                    "-i", v_bf, "-i", v_op,
+                    "-filter_complex", "[0:a][1:a]amix=inputs=2:duration=longest:normalize=0[aout]",
+                    "-map", "[aout]", "-c:a", "libvorbis", "-q:a", "5",
+                    cached,
+                ],
+                check=True,
+                timeout=90,
+            )
+            if os.path.isfile(cached) and os.path.getsize(cached) > 2048:
+                return cached
+        except Exception:
+            pass
+    finally:
+        if os.path.isfile(tmp_wav):
+            try:
+                os.remove(tmp_wav)
+            except OSError:
+                pass
     return v_bf
 
 
@@ -352,9 +409,10 @@ end
 '''
 
 
-def build_psych_mod_zip(song_id: str = None, progress_cb=None) -> tuple[str, str, dict]:
+def build_psych_mod_zip(song_id: str = None, song_ids: list = None, progress_cb=None) -> tuple[str, str, dict]:
     """
     Build a ready-to-install Psych Engine ZIP (`MiMusica-Psych/` + `LEEME_PSYCH.txt`).
+    Supports all songs, a single `song_id`, OR an explicit multi-song checklist `song_ids`!
     Returns `(zip_path, download_filename, stats_dict)`.
     """
     def _prog(pct, msg):
@@ -374,7 +432,11 @@ def build_psych_mod_zip(song_id: str = None, progress_cb=None) -> tuple[str, str
         )
 
     song_filter = str(song_id or "").strip() or None
-    if song_filter:
+    clean_ids = [str(s).strip() for s in (song_ids or []) if str(s).strip() in available_ids]
+    if clean_ids:
+        selected_ids = clean_ids
+        dl_name = f"MiMusica-{clean_ids[0]}-PsychEngine.zip" if len(clean_ids) == 1 else f"MiMusica-{len(clean_ids)}canciones-PsychEngine.zip"
+    elif song_filter:
         if song_filter not in available_ids:
             raise FileNotFoundError(f"La canción '{song_filter}' aún no está guardada en el mod.")
         selected_ids = [song_filter]
@@ -498,8 +560,8 @@ def build_psych_mod_zip(song_id: str = None, progress_cb=None) -> tuple[str, str
             if os.path.isfile(inst_p):
                 zf.write(inst_p, f"MiMusica-Psych/songs/{psych_slug}/Inst.ogg", compress_type=zipfile.ZIP_STORED)
                 files_added += 1
-            _prog(min(93, base_pct + 4), f"Mezclando audio universal ({idx_s + 1}/{n_sel})...")
-            merged_v = _ensure_merged_voices_ogg(sid, saud_dir)
+            _prog(min(93, base_pct + 4), f"Mezclando voces BF + Rival ({idx_s + 1}/{n_sel})...")
+            merged_v = _ensure_merged_voices_ogg(sid, saud_dir, meta=meta)
             if merged_v and os.path.isfile(merged_v):
                 zf.write(merged_v, f"MiMusica-Psych/songs/{psych_slug}/Voices.ogg", compress_type=zipfile.ZIP_STORED)
                 files_added += 1

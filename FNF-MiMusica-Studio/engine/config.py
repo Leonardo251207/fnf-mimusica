@@ -124,6 +124,11 @@ DEFAULT_SETTINGS = {
     "gfChar": "gf",
     "chartSource": "auto",      # auto | vocals | melody | hybrid
     "voiceMode": "auto",        # auto | solo | duet | rap_battle
+    "bfVocalRatio": "auto",     # auto | 100 | 80 | 65 | 50 | 35 | duet | int(0..100)
+    "perfMode": "full",         # lite | balanced | full
+    "processingMode": "balanced",  # fast | balanced | quality
+    "particlesEnabled": True,   # themed falling confetti/particles in intense moments
+    "particlesTheme": "auto",   # auto | roses | notes | elements | fire | horror | neon | stars | off
     "sensitivity": "balanced",  # soft | balanced | detailed
     "difficultyStyle": "standard",  # backward-compatible; all 5 diffs always generated
     "syncOffsetMs": 0,          # -150..+150 ms global fine-tune offset

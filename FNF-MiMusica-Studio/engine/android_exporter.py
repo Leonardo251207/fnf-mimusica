@@ -170,18 +170,19 @@ def _is_valid_mod_song(sid: str) -> bool:
 
 def build_android_mod_zip(
     song_id: str = None,
+    song_ids: list = None,
     include_videos: bool = True,
     lite_video: bool = True,
     lite_audio: bool = True,
+    mobile_lite_mode: bool = False,
     fnf_version: str = "0.8.0",
     progress_cb=None,
 ) -> tuple[str, str, dict]:
     """
     Build a Polymod-native root-level Android ZIP (`MiMusica.zip` / `MiMusica-<sid>.zip`):
-    - `_polymod_meta.json`, `data/`, `songs/`, `scripts/`, `images/`, `videos/` sit at the ZIP ROOT!
-    - Can be copied DIRECTLY into FNF Mobile's `mods/` folder WITHOUT unzipping (prevents Android
-      DocumentsUI from dropping `songs/` & `images/` subfolders!), AND also works if extracted to
-      `mods/MiMusica/` with ZArchiver.
+    - Supports all songs, 1 song (`song_id`), OR multi-song custom selection (`song_ids`).
+    - Optional `mobile_lite_mode=True` strips lights, particles, camera shake, heavy stage shaders,
+      and TV-Head video on the fly for smooth 60fps gameplay on low-end Android phones!
     Returns `(zip_path, download_filename, stats_dict)`.
     """
     def _prog(pct, msg):
@@ -191,9 +192,12 @@ def build_android_mod_zip(
             except Exception:
                 pass
 
+    if mobile_lite_mode:
+        include_videos = False
+        lite_audio = True
+
     _prog(8, "Preparando módulos táctiles y metadatos de FNF Mobile...")
     os.makedirs(MOD_DIR, exist_ok=True)
-    # Guarantee latest touch-enabled in-game modules & polymod metadata exist before packing!
     ensure_polymod_meta()
     ensure_freeplay_theme_module()
     ensure_pause_difficulty_module()
@@ -213,7 +217,6 @@ def build_android_mod_zip(
         )
         available_ids = [d for d in raw_ids if _is_valid_mod_song(d)]
 
-    # Preserve existing Freeplay order from data/levels/mimusica.json when available
     lvl_path = os.path.join(MOD_DIR, "data", "levels", "mimusica.json")
     existing_lvl = None
     if os.path.isfile(lvl_path):
@@ -227,16 +230,30 @@ def build_android_mod_zip(
         rest = [s for s in available_ids if s not in lvl_order]
         available_ids = lvl_order + rest
 
-    if song_filter:
+    clean_ids = [str(s).strip() for s in (song_ids or []) if str(s).strip() in available_ids]
+    is_single_stackable = False
+    lite_tag = "-Lite" if mobile_lite_mode else ""
+    if clean_ids:
+        selected_ids = clean_ids
+        if len(clean_ids) == 1:
+            is_single_stackable = True
+            song_filter = clean_ids[0]
+            dl_name = f"MiMusica-{song_filter}{lite_tag}.zip"
+        elif len(clean_ids) == len(available_ids):
+            dl_name = f"MiMusica{lite_tag}.zip"
+        else:
+            dl_name = f"MiMusica-{len(clean_ids)}canciones{lite_tag}.zip"
+    elif song_filter:
         if song_filter not in available_ids:
             raise FileNotFoundError(
                 f"La canción '{song_filter}' aún no tiene archivos completos (metadata/chart/Inst.ogg). Guárdala en FNF primero."
             )
         selected_ids = [song_filter]
-        dl_name = f"MiMusica-{song_filter}.zip"
+        is_single_stackable = True
+        dl_name = f"MiMusica-{song_filter}{lite_tag}.zip"
     else:
         selected_ids = available_ids
-        dl_name = "MiMusica.zip"
+        dl_name = f"MiMusica{lite_tag}.zip"
 
     if not selected_ids:
         raise ValueError("Aún no hay canciones completas guardadas en el mod. Crea o guarda al menos una canción primero.")
@@ -258,8 +275,7 @@ def build_android_mod_zip(
                     meta_obj = json.load(mf)
             except Exception:
                 meta_obj = {"title": "Mi Musica Mod Pack", "author": "FNF MiMusica Studio", "license": "MIT"}
-            if song_filter:
-                # Unique title so multiple single-song ZIPs stack cleanly inside FNF Mobile `mods/`!
+            if is_single_stackable and song_filter:
                 s_title = song_filter
                 try:
                     sm_p = os.path.join(MOD_DIR, "data", "songs", song_filter, f"{song_filter}-metadata.json")
@@ -267,9 +283,11 @@ def build_android_mod_zip(
                         s_title = str(json.load(open(sm_p, "r", encoding="utf-8")).get("songName") or song_filter)
                 except Exception:
                     pass
-                meta_obj["title"] = f"Mi Musica - {s_title}"
+                meta_obj["title"] = f"Mi Musica - {s_title}" + (" (Lite)" if mobile_lite_mode else "")
+            elif mobile_lite_mode:
+                meta_obj["title"] = "Mi Musica Mod Pack (Modo Ligero)"
             meta_obj["api_version"] = target_api
-            meta_obj["mod_version"] = "8.3.0"
+            meta_obj["mod_version"] = "8.5.0"
             zf.writestr("_polymod_meta.json", json.dumps(meta_obj, indent=2, ensure_ascii=False).encode("utf-8"))
             files_added += 1
         icon_path = os.path.join(MOD_DIR, "_polymod_icon.png")
@@ -303,14 +321,14 @@ def build_android_mod_zip(
             lvl_copy = dict(existing_lvl)
             lvl_copy["songs"] = list(selected_ids)
             lvl_obj = lvl_copy
-        level_zip_rel = f"data/levels/mimusica-{song_filter}.json" if song_filter else "data/levels/mimusica.json"
+        level_zip_rel = f"data/levels/mimusica-{song_filter}.json" if (is_single_stackable and song_filter) else "data/levels/mimusica.json"
         zf.writestr(
             level_zip_rel,
             json.dumps(lvl_obj, indent=2, ensure_ascii=False).encode("utf-8"),
         )
         files_added += 1
 
-        # 4) Global playlists, Freeplay themes, and shared TV-Head CRT bezel
+        # 4) Global playlists, Freeplay themes, TV-Head bezel, and themed falling particle PNGs
         for rel_data in (
             os.path.join("data", "playlists.json"),
             os.path.join("data", "ui", "freeplay", "mimusica_themes.json"),
@@ -318,28 +336,50 @@ def build_android_mod_zip(
         ):
             p = os.path.join(MOD_DIR, rel_data)
             if os.path.isfile(p):
+                if mobile_lite_mode and rel_data.endswith("tv_bezel.png"):
+                    continue
                 ctype = zipfile.ZIP_STORED if p.lower().endswith(".png") else zipfile.ZIP_DEFLATED
                 zf.write(p, rel_data.replace("\\", "/"), compress_type=ctype)
                 files_added += 1
+
+        if not mobile_lite_mode:
+            part_dir = os.path.join(MOD_DIR, "images", "mimusica", "particles")
+            if os.path.isdir(part_dir):
+                for pfn in sorted(os.listdir(part_dir)):
+                    if pfn.lower().endswith(".png"):
+                        zf.write(
+                            os.path.join(part_dir, pfn),
+                            f"images/mimusica/particles/{pfn}",
+                            compress_type=zipfile.ZIP_STORED,
+                        )
+                        files_added += 1
 
         # 5) Per-song data, audio stems, scripts, albums (including Sparrow XML!), banners, and optional mobile TV-Head video
         n_sel = max(1, len(selected_ids))
         for idx_s, sid in enumerate(selected_ids):
             base_pct = 18 + int((idx_s / float(n_sel)) * 74)
             _prog(base_pct, f"Empaquetando canción {idx_s + 1}/{n_sel}: {sid[:26]}...")
-            # data/songs/<sid>/* (auto-patch -metadata-erect.json so Erect/Nightmare reuse base Inst/Voices = 50% smaller ZIP!)
+            # data/songs/<sid>/* (auto-patch -metadata-erect.json + optional Mobile Lite stage override!)
             sd = os.path.join(MOD_DIR, "data", "songs", sid)
+            req_vocal_files = {"inst.ogg"}
             if os.path.isdir(sd):
                 for fn in sorted(os.listdir(sd)):
                     fp = os.path.join(sd, fn)
                     if not os.path.isfile(fp):
                         continue
-                    if fn == f"{sid}-metadata-erect.json":
+                    if fn in (f"{sid}-metadata.json", f"{sid}-metadata-erect.json"):
                         try:
                             em = json.load(open(fp, "r", encoding="utf-8"))
-                            chars = (em.get("playData") or {}).get("characters")
+                            pd = em.get("playData") or {}
+                            chars = pd.get("characters")
                             if isinstance(chars, dict):
-                                chars["instrumental"] = ""
+                                if fn.endswith("-erect.json"):
+                                    chars["instrumental"] = ""
+                                for vk in (chars.get("playerVocals") or ["bf"]) + (chars.get("opponentVocals") or ["dad"]):
+                                    if vk:
+                                        req_vocal_files.add(f"voices-{str(vk).lower()}.ogg")
+                            if mobile_lite_mode and pd.get("stage") == "mainStageErect":
+                                pd["stage"] = "mainStage"
                             zf.writestr(
                                 f"data/songs/{sid}/{fn}",
                                 json.dumps(em, indent=2, ensure_ascii=False).encode("utf-8"),
@@ -351,18 +391,16 @@ def build_android_mod_zip(
                     zf.write(fp, f"data/songs/{sid}/{fn}")
                     files_added += 1
 
-            # songs/<sid>/*.ogg — SKIP duplicate *-erect.ogg (FNF reuses base Inst/Voices natively!) + optional Lite Mobile OGG!
+            # songs/<sid>/*.ogg — include Inst.ogg + EXACT required Voices-<char>.ogg (skip redundant *-erect.ogg & unused aliases!)
             ad = os.path.join(MOD_DIR, "songs", sid)
             if os.path.isdir(ad):
-                for fn in sorted(os.listdir(ad)):
+                all_ogg = [fn for fn in sorted(os.listdir(ad)) if os.path.isfile(os.path.join(ad, fn)) and fn.lower().endswith(".ogg") and not fn.lower().endswith("-erect.ogg")]
+                matched_ogg = [fn for fn in all_ogg if fn.lower() in req_vocal_files]
+                if len(matched_ogg) < 2:
+                    matched_ogg = all_ogg
+                for fn in matched_ogg:
                     fp = os.path.join(ad, fn)
-                    if not os.path.isfile(fp):
-                        continue
-                    low_fn = fn.lower()
-                    if low_fn.endswith("-erect.ogg"):
-                        # 100% redundant duplicate: Song.hx:842/936/986 falls back to base Inst.ogg / Voices-bf.ogg / Voices-dad.ogg!
-                        continue
-                    if lite_audio and low_fn.endswith(".ogg"):
+                    if lite_audio:
                         _prog(min(92, base_pct + 2), f"Optimizando audio ligero ({idx_s + 1}/{n_sel}): {fn}...")
                         use_fp = _ensure_mobile_ogg(fp, sid, fn)
                     else:
@@ -370,10 +408,19 @@ def build_android_mod_zip(
                     zf.write(use_fp, f"songs/{sid}/{fn}", compress_type=zipfile.ZIP_STORED)
                     files_added += 1
 
-            # scripts/songs/<sid>.hxc
+            # scripts/songs/<sid>.hxc (patch effects OFF when Mobile Lite Mode is enabled!)
             sh = os.path.join(MOD_DIR, "scripts", "songs", f"{sid}.hxc")
             if os.path.isfile(sh):
-                zf.write(sh, f"scripts/songs/{sid}.hxc")
+                if mobile_lite_mode:
+                    try:
+                        hxc_txt = open(sh, "r", encoding="utf-8").read()
+                        for flag in ("discoEnabled", "particlesEnabled", "tvEnabled", "camDynamicsEnabled"):
+                            hxc_txt = hxc_txt.replace(f"var {flag}:Bool = true;", f"var {flag}:Bool = false;")
+                        zf.writestr(f"scripts/songs/{sid}.hxc", hxc_txt.encode("utf-8"))
+                    except Exception:
+                        zf.write(sh, f"scripts/songs/{sid}.hxc")
+                else:
+                    zf.write(sh, f"scripts/songs/{sid}.hxc")
                 files_added += 1
 
             # Custom album json + cover art + animated Sparrow title PNG & XML + banner
@@ -427,6 +474,7 @@ def build_android_mod_zip(
         "sizeMB": size_mb,
         "liteVideo": bool(lite_video),
         "liteAudio": bool(lite_audio),
+        "mobileLiteMode": bool(mobile_lite_mode),
         "driveFile": drive_file_rel,
     }
     return zip_path, dl_name, stats
