@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/style.css?v=8.6.2" />
+  <link rel="stylesheet" href="/style.css?v=8.6.3" />
 </head>
 <body>
   <div class="app-shell">
@@ -1068,7 +1068,7 @@
 
                 <!-- 6 VISUAL PATTERN CARDS WITH 4-LANE MINI DIAGRAMS -->
                 <div class="ce-pat-cards">
-                  <button class="ce-pat-card" data-cepat="stair_up" data-hint="Organiza las flechas en escalera de izquierda a derecha (← ↓ ↑ →). Si el compás está vacío, crea una escalera nueva.">
+                  <button class="ce-pat-card" data-cepat="stair_up" data-hint="Escalera → (← ↓ ↑ →). Si el compás está vacío, crea flechas nuevas.">
                     <span class="ce-pat-viz" aria-hidden="true">
                       <span class="ce-pv-row"><i class="d0"></i><i></i><i></i><i></i></span>
                       <span class="ce-pv-row"><i></i><i class="d1"></i><i></i><i></i></span>
@@ -1081,7 +1081,7 @@
                     </span>
                   </button>
 
-                  <button class="ce-pat-card" data-cepat="stair_down" data-hint="Organiza las flechas en escalera de derecha a izquierda (→ ↑ ↓ ←). Si el compás está vacío, crea flechas nuevas.">
+                  <button class="ce-pat-card" data-cepat="stair_down" data-hint="Escalera ← (→ ↑ ↓ ←). Si el compás está vacío, crea flechas nuevas.">
                     <span class="ce-pat-viz" aria-hidden="true">
                       <span class="ce-pv-row"><i></i><i></i><i></i><i class="d3"></i></span>
                       <span class="ce-pv-row"><i></i><i></i><i class="d2"></i><i></i></span>
@@ -1094,7 +1094,7 @@
                     </span>
                   </button>
 
-                  <button class="ce-pat-card" data-cepat="wave" data-hint="Patrón fluido de ida y vuelta (← ↓ ↑ → ↑ ↓) muy común en canciones rápidas y melódicas.">
+                  <button class="ce-pat-card" data-cepat="wave" data-hint="Zig-Zag fluido de ida y vuelta (← ↓ ↑ → ↑ ↓) para partes rápidas.">
                     <span class="ce-pat-viz" aria-hidden="true">
                       <span class="ce-pv-row"><i class="d0"></i><i></i><i></i><i></i></span>
                       <span class="ce-pv-row"><i></i><i class="d1"></i><i></i><i></i></span>
@@ -1107,7 +1107,7 @@
                     </span>
                   </button>
 
-                  <button class="ce-pat-card" data-cepat="crossover" data-hint="Alterna mano izquierda y mano derecha (← ↑ ↓ →) para que se sienta súper cómodo en teclado DFJK.">
+                  <button class="ce-pat-card" data-cepat="crossover" data-hint="Alterna mano izquierda y derecha (← ↑ ↓ →), súper cómodo en DFJK.">
                     <span class="ce-pat-viz" aria-hidden="true">
                       <span class="ce-pv-row"><i class="d0"></i><i></i><i></i><i></i></span>
                       <span class="ce-pv-row"><i></i><i></i><i class="d2"></i><i></i></span>
@@ -1120,7 +1120,7 @@
                     </span>
                   </button>
 
-                  <button class="ce-pat-card" data-cepat="trill" data-hint="Rebota rápido entre 2 teclas de manos distintas (← ↑ ← ↑), ideal para redobles y ráfagas.">
+                  <button class="ce-pat-card" data-cepat="trill" data-hint="Rebote rápido entre 2 manos (← ↑ ← ↑), ideal para ráfagas y redobles.">
                     <span class="ce-pat-viz" aria-hidden="true">
                       <span class="ce-pv-row"><i class="d0"></i><i></i><i></i><i></i></span>
                       <span class="ce-pv-row"><i></i><i></i><i class="d2"></i><i></i></span>
@@ -1133,7 +1133,7 @@
                     </span>
                   </button>
 
-                  <button class="ce-pat-card" data-cepat="chords" data-hint="Añade flechas dobles (acordes de 2 teclas a la vez) en los golpes fuertes para dar más impacto.">
+                  <button class="ce-pat-card" data-cepat="chords" data-hint="Añade flechas dobles (2 teclas a la vez) en los golpes fuertes.">
                     <span class="ce-pat-viz" aria-hidden="true">
                       <span class="ce-pv-row"><i class="d0"></i><i></i><i></i><i class="d3"></i></span>
                       <span class="ce-pv-row"><i></i><i class="d1"></i><i></i><i></i></span>
@@ -1147,21 +1147,21 @@
                   </button>
                 </div>
 
-                <!-- LIVE PLAIN-SPANISH EXPLANATION BOX -->
-                <div id="cePatHint" class="ce-pat-hint">
-                  Pasa el cursor sobre un patrón para ver qué hace. Si el compás está vacío, ¡crea flechas nuevas automáticamente!
-                </div>
-
                 <!-- GROUPED QUICK ACTIONS -->
                 <div class="ce-actions-title">Acciones rápidas</div>
                 <div class="ce-pat-grid ce-actions-grid">
-                  <button data-cepat="mirror" class="btn-mini" data-hint="Invierte todas las flechas como un espejo: ← pasa a → y ↓ pasa a ↑ (atajo: M).">⇆ Espejo</button>
-                  <button data-cepat="swap" class="btn-mini" data-hint="Intercambia turnos: las flechas del Rival pasan a Boyfriend y viceversa.">⇄ Rival ↔ BF</button>
-                  <button data-cepat="duet" class="btn-mini" data-hint="Copia las flechas al otro personaje para que ambos canten a la vez (Dueto).">👥 Dueto</button>
-                  <button data-cepat="quantize" class="btn-mini" data-hint="Alinea las flechas ligeramente desfasadas a la línea de tiempo más cercana de la cuadrícula.">🧲 Alinear ritmo</button>
-                  <button data-cepat="copy_prev_measure" class="btn-mini" data-hint="Copia todas las flechas del compás anterior y las pega exactamente en el compás actual.">📋 Copiar ant.</button>
-                  <button data-cepat="duplicate_next" class="btn-mini" data-hint="Duplica el compás o la selección actual justo en el compás siguiente (Ctrl+D).">➕ Duplicar +1</button>
-                  <button data-cepat="clear" class="btn-mini btn-danger ce-span2" data-hint="Borra las flechas dentro del rango y lado seleccionados (puedes deshacer con Ctrl+Z).">🗑 Limpiar objetivo</button>
+                  <button data-cepat="mirror" class="btn-mini" data-hint="Invierte flechas en espejo: ← ↔ → y ↓ ↔ ↑ (atajo: M).">⇆ Espejo</button>
+                  <button data-cepat="swap" class="btn-mini" data-hint="Intercambia turnos: las flechas del Rival pasan a BF y viceversa.">⇄ Rival ↔ BF</button>
+                  <button data-cepat="duet" class="btn-mini" data-hint="Copia las flechas al otro personaje para que ambos canten (Dueto).">👥 Dueto</button>
+                  <button data-cepat="quantize" class="btn-mini" data-hint="Alinea flechas desfasadas exactamente a su casilla del compás.">🧲 Alinear ritmo</button>
+                  <button data-cepat="copy_prev_measure" class="btn-mini" data-hint="Copia todas las flechas del compás anterior al compás actual.">📋 Copiar ant.</button>
+                  <button data-cepat="duplicate_next" class="btn-mini" data-hint="Duplica el compás o la selección al siguiente compás (Ctrl+D).">➕ Duplicar +1</button>
+                  <button data-cepat="clear" class="btn-mini btn-danger ce-span2" data-hint="Borra las flechas del rango elegido (deshaz con Ctrl+Z).">🗑 Limpiar objetivo</button>
+                </div>
+
+                <!-- FIXED-HEIGHT DESCRIPTION BAR (NEVER SHIFTS BUTTONS!) -->
+                <div id="cePatHint" class="ce-pat-hint">
+                  Pasa el cursor sobre un botón para ver qué hace. Si el compás está vacío, crea flechas nuevas.
                 </div>
               </div>
 
@@ -1896,8 +1896,8 @@
 
   <div id="toast" class="toast hidden"></div>
 
-  <script src="/app.js?v=8.6.2"></script>
-  <script src="/chart_editor_pro.js?v=8.6"></script>
+  <script src="/app.js?v=8.6.3"></script>
+  <script src="/chart_editor_pro.js?v=8.6.3"></script>
   <script src="/playlists_ui.js?v=8.6"></script>
 </body>
 </html>

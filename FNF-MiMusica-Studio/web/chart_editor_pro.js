@@ -16,7 +16,7 @@
   const SNAP_STEPS = [4, 8, 12, 16, 24, 32, 0];
   const BASE_PX_PER_BEAT = 104;
   const GRID_TOP_PAD = 36;
-  const DEFAULT_PAT_HINT = "Pasa el cursor sobre un patrón para ver qué hace. Si el compás está vacío, ¡crea flechas nuevas automáticamente!";
+  const DEFAULT_PAT_HINT = "Pasa el cursor sobre un botón para ver qué hace. Si el compás está vacío, crea flechas nuevas.";
 
   const ce = {
     tool: "brush",          // brush | select | erase
@@ -87,37 +87,14 @@
   function secPerMeasure() { return secPerBeat() * 4.0; }
   function pxPerBeat() { return BASE_PX_PER_BEAT * ce.zoom; }
   function pxPerSec() { return pxPerBeat() / secPerBeat(); }
+  // Standard FNF 1/16 square height (16 squares per measure, 4 squares per beat — Psych/V-Slice standard)
+  function baseStepPx() { return pxPerBeat() / 4.0; }
+  function noteCenterY(sec) { return timeToY(sec) + baseStepPx() * 0.5; }
 
-  // Compute musical beat phase offset from detected beats/downbeats so grid lines
-  // sit DEAD-ON real audio beats and AI notes align cleanly onto intersections!
-  function computeGridPhase(p) {
-    if (!p) return 0;
-    const spb = 60.0 / Math.max(40, Math.min(320, Number(p.bpm || 120)));
-    const beats = Array.isArray(p.downbeats) && p.downbeats.length >= 2
-      ? p.downbeats
-      : (Array.isArray(p.beats) ? p.beats : []);
-    if (!beats.length) return 0;
-    let sumSin = 0;
-    let sumCos = 0;
-    let cnt = 0;
-    const lim = Math.min(beats.length, 64);
-    for (let i = 0; i < lim; i++) {
-      const t = Number(beats[i]);
-      if (!Number.isFinite(t) || t < 0) continue;
-      const frac = ((t % spb) + spb) % spb;
-      const ang = (frac / spb) * Math.PI * 2;
-      sumSin += Math.sin(ang);
-      sumCos += Math.cos(ang);
-      cnt++;
-    }
-    if (cnt === 0) return 0;
-    let meanAng = Math.atan2(sumSin / cnt, sumCos / cnt);
-    if (meanAng < 0) meanAng += Math.PI * 2;
-    let phase = (meanAng / (Math.PI * 2)) * spb;
-    // Wrap into [-spb/2, +spb/2) so Measure #1 always starts right near 0:00!
-    if (phase > spb * 0.5) phase -= spb;
-    if (Math.abs(phase) < 0.005) phase = 0;
-    return Math.round(phase * 10000) / 10000;
+  // Standard FNF Conductor alignment: Measure #1 ALWAYS starts at 0:00.000
+  // so Playhead 0:00, Measure #1, and every square cell stay 100% locked together.
+  function computeGridPhase() {
+    return 0;
   }
 
   function timeToY(sec) { return GRID_TOP_PAD + sec * pxPerSec(); }
@@ -132,13 +109,27 @@
     return secPerMeasure() / ce.snap;
   }
 
+  // Nearest-step snap (for live recording, quantize, keyboard nudging)
   function snapSec(sec) {
     const p = getProject();
     const dur = (p && p.duration) || 1;
     const clamped = Math.max(0, Math.min(dur, sec));
     if (ce.snap <= 0) return Math.round(clamped * 1000) / 1000;
     const step = secPerMeasure() / ce.snap;
-    const k = Math.round((clamped - ce.gridPhaseSec) / step);
+    const k = Math.max(0, Math.round((clamped - ce.gridPhaseSec) / step));
+    const snapped = ce.gridPhaseSec + k * step;
+    return Math.max(0, Math.min(dur, Math.round(snapped * 10000) / 10000));
+  }
+
+  // Exact square-cell snap for mouse hover & click-to-place:
+  // clicking anywhere INSIDE square k ALWAYS places the note INSIDE square k!
+  function snapCellSec(sec) {
+    const p = getProject();
+    const dur = (p && p.duration) || 1;
+    const clamped = Math.max(0, Math.min(dur, sec));
+    if (ce.snap <= 0) return Math.round(clamped * 1000) / 1000;
+    const step = secPerMeasure() / ce.snap;
+    const k = Math.max(0, Math.floor((clamped - ce.gridPhaseSec + 1e-6) / step));
     const snapped = ce.gridPhaseSec + k * step;
     return Math.max(0, Math.min(dur, Math.round(snapped * 10000) / 10000));
   }
@@ -229,20 +220,22 @@
 
   function findNoteAt(x, y, m) {
     const notes = getNotes();
-    const noteR = Math.max(14, Math.min(22, m.cw * 0.36));
+    const cellH = baseStepPx();
+    const hitX = Math.max(13, m.cw * 0.46);
+    const hitY = Math.max(10, Math.min(22, cellH * 0.46));
     for (let i = notes.length - 1; i >= 0; i--) {
       const n = notes[i];
       const col = D_TO_COL[n.d];
       if (col === undefined) continue;
       const cx = colToX(col, m) + m.cw / 2;
-      const cy = timeToY(n.t / 1000.0);
+      const cy = noteCenterY(n.t / 1000.0);
       if (n.l && n.l > 20) {
-        const yEnd = timeToY((n.t + n.l) / 1000.0);
-        if (Math.abs(x - cx) <= Math.max(14, m.cw * 0.30) && Math.abs(y - yEnd) <= 11) {
+        const yEnd = noteCenterY((n.t + n.l) / 1000.0);
+        if (Math.abs(x - cx) <= Math.max(14, m.cw * 0.30) && Math.abs(y - yEnd) <= 10) {
           return { note: n, idx: i, part: "hold" };
         }
       }
-      if (Math.abs(x - cx) <= noteR && Math.abs(y - cy) <= Math.max(15, noteR * 0.85)) {
+      if (Math.abs(x - cx) <= hitX && Math.abs(y - cy) <= hitY) {
         return { note: n, idx: i, part: "head" };
       }
     }
@@ -712,28 +705,33 @@
       ctx.stroke();
     }
 
-    // 3. Crisp High-Contrast 8-Column Checkerboard (Rival left vs BF right)
-    const firstBeatIdx = Math.max(-1, Math.floor((tMin - ce.gridPhaseSec) / spb));
-    const lastBeatIdx = Math.ceil((tMax - ce.gridPhaseSec) / spb);
+    // 3. Crisp True FNF Square Checkerboard (exact 1/16 step cells, or 1/12 triplet cells!)
+    const subDiv = ce.snap > 0 ? ce.snap : 16;
+    const isTriplet = (subDiv === 12 || subDiv === 24);
+    const checkerDiv = isTriplet ? 12 : 16;
+    const checkerStepSec = spm / checkerDiv;
+    const firstChk = Math.max(0, Math.floor((tMin - ce.gridPhaseSec) / checkerStepSec));
+    const lastChk = Math.ceil((tMax - ce.gridPhaseSec) / checkerStepSec);
+    const cellH = baseStepPx();
 
     for (let c = 0; c < 8; c++) {
       const cx = colToX(c, m);
       const isOpp = c < 4;
-      // Column base fill
-      ctx.fillStyle = isOpp
-        ? (c % 2 === 0 ? "#101220" : "#131626")
-        : (c % 2 === 0 ? "#0d1524" : "#111b2e");
+      // Base column tone
+      ctx.fillStyle = isOpp ? "#101220" : "#0d1524";
       ctx.fillRect(cx, 0, m.cw, vh);
 
-      // Beat checkerboard cells (crisp contrast so every beat & lane is obvious!)
-      for (let b = firstBeatIdx; b <= lastBeatIdx; b++) {
-        if ((b + c) % 2 !== 0) continue;
-        const bt = ce.gridPhaseSec + b * spb;
-        const y0 = timeToY(bt) - scrollTop;
-        const y1 = timeToY(bt + spb) - scrollTop;
+      // True alternating square cells: every step square is visibly distinct!
+      for (let r = firstChk; r <= lastChk; r++) {
+        const rt0 = ce.gridPhaseSec + r * checkerStepSec;
+        if (rt0 > dur + 0.005) break;
+        const y0 = timeToY(rt0) - scrollTop;
+        const y1 = timeToY(rt0 + checkerStepSec) - scrollTop;
         if (y1 < 0 || y0 > vh) continue;
-        ctx.fillStyle = isOpp ? "rgba(244, 63, 94, 0.045)" : "rgba(56, 189, 248, 0.052)";
-        ctx.fillRect(cx, y0, m.cw, Math.max(1, y1 - y0));
+        if ((r + c) % 2 === 0) {
+          ctx.fillStyle = isOpp ? "rgba(244, 63, 94, 0.068)" : "rgba(56, 189, 248, 0.078)";
+          ctx.fillRect(cx, y0, m.cw, Math.max(1, y1 - y0));
+        }
       }
     }
 
@@ -743,7 +741,7 @@
     }
 
     // 4. Crisp vertical lane dividers + Golden Center Separator
-    ctx.strokeStyle = "rgba(255, 255, 255, 0.10)";
+    ctx.strokeStyle = "rgba(255, 255, 255, 0.11)";
     ctx.lineWidth = 1;
     for (let c = 0; c <= 4; c++) {
       const lx = m.gx0 + c * m.cw + 0.5;
@@ -763,37 +761,40 @@
     ctx.moveTo(m.sepX + m.sepW - 0.5, 0); ctx.lineTo(m.sepX + m.sepW - 0.5, vh);
     ctx.stroke();
 
-    // 5. Color-Coded Horizontal Subdivision, Beat & Measure Lines
-    const subDiv = ce.snap > 0 ? ce.snap : 16;
-    const subPerBeat = subDiv / 4;
-    const isTriplet = (subDiv === 12 || subDiv === 24);
-    const stepSec = spm / subDiv;
-    const firstStep = Math.floor((tMin - ce.gridPhaseSec) / stepSec) - 1;
-    const lastStep = Math.ceil((tMax - ce.gridPhaseSec) / stepSec) + 1;
+    // 5. Crisp Horizontal Square Borders, Beats & Measure Lines (ALWAYS aligned to cells!)
+    const lineDiv = isTriplet ? subDiv : Math.max(16, subDiv);
+    const linePerBeat = lineDiv / 4;
+    const lineStepSec = spm / lineDiv;
+    const firstStep = Math.max(0, Math.floor((tMin - ce.gridPhaseSec) / lineStepSec));
+    const lastStep = Math.ceil((tMax - ce.gridPhaseSec) / lineStepSec) + 1;
 
     for (let k = firstStep; k <= lastStep; k++) {
-      const ts = ce.gridPhaseSec + k * stepSec;
-      if (ts < -0.02 || ts > dur + 0.005) continue;
-      const drawTs = Math.max(0, ts);
-      const y = Math.round(timeToY(drawTs) - scrollTop) + 0.5;
+      const ts = ce.gridPhaseSec + k * lineStepSec;
+      if (ts < -0.001 || ts > dur + 0.005) continue;
+      const y = Math.round(timeToY(ts) - scrollTop) + 0.5;
       if (y < -4 || y > vh + 4) continue;
 
-      const stepInMeasure = ((k % subDiv) + subDiv) % subDiv;
+      const stepInMeasure = ((k % lineDiv) + lineDiv) % lineDiv;
       const isMeasure = stepInMeasure === 0;
-      const isBeat = !isMeasure && (subPerBeat >= 1) && (stepInMeasure % Math.round(subPerBeat) === 0);
-      const isHalfBeat = !isMeasure && !isBeat && (subDiv % 8 === 0) && (stepInMeasure % (subDiv / 8) === 0);
+      const isBeat = !isMeasure && (linePerBeat >= 1) && (stepInMeasure % Math.round(linePerBeat) === 0);
+      const isHalfBeat = !isMeasure && !isBeat && (lineDiv % 8 === 0) && (stepInMeasure % (lineDiv / 8) === 0);
+      const isBaseSquare = !isMeasure && !isBeat && !isHalfBeat && (lineDiv % 16 === 0) && (stepInMeasure % (lineDiv / 16) === 0);
+      const isSnapLine = ce.snap > 0 && ((k * ce.snap) % lineDiv === 0);
 
       if (isMeasure) {
-        ctx.strokeStyle = "rgba(250, 204, 21, 0.72)";
+        ctx.strokeStyle = "rgba(250, 204, 21, 0.80)";
         ctx.lineWidth = 2;
       } else if (isBeat) {
-        ctx.strokeStyle = "rgba(226, 232, 240, 0.34)";
-        ctx.lineWidth = 1.2;
+        ctx.strokeStyle = "rgba(226, 232, 240, 0.42)";
+        ctx.lineWidth = 1.25;
       } else if (isHalfBeat) {
-        ctx.strokeStyle = "rgba(56, 189, 248, 0.22)";
+        ctx.strokeStyle = isSnapLine ? "rgba(56, 189, 248, 0.28)" : "rgba(148, 163, 184, 0.16)";
         ctx.lineWidth = 1;
-      } else if (pxBeat / subPerBeat >= 10) {
-        ctx.strokeStyle = isTriplet ? "rgba(192, 132, 252, 0.20)" : "rgba(148, 163, 184, 0.12)";
+      } else if (isBaseSquare || isTriplet) {
+        ctx.strokeStyle = isTriplet ? "rgba(192, 132, 252, 0.22)" : "rgba(148, 163, 184, 0.16)";
+        ctx.lineWidth = 1;
+      } else if (pxBeat / linePerBeat >= 10) {
+        ctx.strokeStyle = "rgba(56, 189, 248, 0.13)";
         ctx.lineWidth = 1;
       } else {
         continue;
@@ -803,30 +804,30 @@
       ctx.lineTo(m.gxEnd, y);
       ctx.stroke();
 
-      // Crisp Ruler Labels
+      // Crisp Ruler Labels (tucked cleanly inside the top of each measure/beat!)
       if (isMeasure) {
-        const mNum = Math.floor(k / subDiv) + 1;
+        const mNum = Math.floor(k / lineDiv) + 1;
         if (mNum >= 1) {
-          ctx.fillStyle = "rgba(250, 204, 21, 0.16)";
-          ctx.fillRect(5, y - 9, m.rulerW - 8, 17);
+          ctx.fillStyle = "rgba(250, 204, 21, 0.18)";
+          ctx.fillRect(4, y + 1, m.rulerW - 7, 16);
           ctx.fillStyle = "#fde047";
           ctx.font = "bold 10px ui-monospace, Consolas, monospace";
           ctx.textAlign = "right";
           ctx.textBaseline = "middle";
-          ctx.fillText(`#${mNum}`, m.rulerW - 6, y);
+          ctx.fillText(`#${mNum}`, m.rulerW - 6, y + 9);
           if (m.rulerW >= 46) {
             ctx.fillStyle = "#94a3b8";
             ctx.font = "8.5px ui-monospace, Consolas, monospace";
-            ctx.fillText(B.fmtShort(drawTs), m.rulerW - 6, y + 13);
+            ctx.fillText(B.fmtShort(ts), m.rulerW - 6, y + 23);
           }
         }
       } else if (isBeat && pxBeat >= 44) {
-        const bNum = Math.floor(stepInMeasure / subPerBeat) + 1;
-        ctx.fillStyle = "rgba(148, 163, 184, 0.65)";
+        const bNum = Math.floor(stepInMeasure / linePerBeat) + 1;
+        ctx.fillStyle = "rgba(148, 163, 184, 0.72)";
         ctx.font = "9.5px ui-monospace, Consolas, monospace";
         ctx.textAlign = "right";
         ctx.textBaseline = "middle";
-        ctx.fillText(`·${bNum}`, m.rulerW - 8, y);
+        ctx.fillText(`·${bNum}`, m.rulerW - 8, y + Math.min(12, cellH * 0.45));
       }
     }
 
@@ -885,62 +886,66 @@
       }
     }
 
-    // 8. Hover Row / Column Highlight + Cell Target Box (BEFORE clicking!)
+    // 8. Exact Square-Cell Hover Highlight (100% locked inside the grid square!)
+    const arrowSize = Math.max(16, Math.min(34, m.cw * 0.66, cellH * 0.82));
     if (ce.hover && ce.hover.col >= 0 && !ce.drag) {
       const hCol = ce.hover.col;
       const hx = colToX(hCol, m);
-      const hy = timeToY(ce.hover.snappedSec) - scrollTop;
-      const cellH = Math.max(14, Math.min(34, stepDurationSec() * pps));
+      const cellTop = timeToY(ce.hover.snappedSec) - scrollTop;
+      const snapSpanH = ce.snap > 0 ? (stepDurationSec() * pps) : cellH;
 
-      // Subtle vertical column spotlight & horizontal row spotlight
+      // Subtle vertical column spotlight & exact row spotlight
       ctx.fillStyle = "rgba(255, 255, 255, 0.032)";
       ctx.fillRect(hx, 0, m.cw, vh);
-      ctx.fillStyle = "rgba(255, 255, 255, 0.04)";
-      ctx.fillRect(m.gx0, hy - cellH / 2, m.gxEnd - m.gx0, cellH);
+      if (snapSpanH > cellH + 1) {
+        // Subtle hint of full 1/8 or 1/4 snap span, with crisp target square at its top
+        ctx.fillStyle = "rgba(255, 255, 255, 0.024)";
+        ctx.fillRect(m.gx0, cellTop, m.gxEnd - m.gx0, snapSpanH);
+      }
+      ctx.fillStyle = "rgba(255, 255, 255, 0.055)";
+      ctx.fillRect(m.gx0, cellTop, m.gxEnd - m.gx0, cellH);
 
       if (ce.tool === "brush" && !ce.hover.note) {
         const colColor = B.LANE_COLORS[ce.hover.d % 4];
-        // Glowing target cell frame
+        // Glowing target frame hugging the EXACT 4 borders of the square!
         ctx.save();
-        ctx.fillStyle = `${colColor}22`;
-        ctx.fillRect(hx + 2, hy - cellH / 2, m.cw - 4, cellH);
+        ctx.fillStyle = `${colColor}26`;
+        ctx.fillRect(hx + 1, cellTop + 1, m.cw - 2, cellH - 2);
         ctx.strokeStyle = colColor;
         ctx.lineWidth = 1.6;
-        ctx.strokeRect(hx + 2.5, hy - cellH / 2 + 0.5, m.cw - 5, cellH - 1);
-        B.drawArrow(ctx, hx + m.cw / 2, hy, Math.max(20, Math.min(34, m.cw * 0.58)), ce.hover.d % 4, colColor, "#ffffff", 0.58);
+        ctx.strokeRect(hx + 1.5, cellTop + 1.5, m.cw - 3, cellH - 3);
+        B.drawArrow(ctx, hx + m.cw / 2, cellTop + cellH * 0.5, arrowSize * 0.94, ce.hover.d % 4, colColor, "#ffffff", 0.68);
         ctx.restore();
       }
     }
 
-    // 9. Pattern Hover Ghost Preview (shows beginners EXACTLY what pattern card will do!)
+    // 9. Pattern Hover Ghost Preview (shows beginners EXACTLY which squares get arrows!)
     if (ce.hoverPattern && !ce.drag) {
       const preview = computePatternPreview(ce.hoverPattern, curSec);
       if (preview && preview.length) {
-        const gSize = Math.max(20, Math.min(34, m.cw * 0.58));
         ctx.save();
         for (const gn of preview) {
           const col = D_TO_COL[gn.d];
           if (col === undefined) continue;
-          const gy = timeToY(gn.t / 1000.0) - scrollTop;
+          const gTop = timeToY(gn.t / 1000.0) - scrollTop;
+          const gy = gTop + cellH * 0.5;
           if (gy < -30 || gy > vh + 30) continue;
-          const gx = colToX(col, m) + m.cw / 2;
+          const gx0 = colToX(col, m);
+          const gx = gx0 + m.cw / 2;
           const colColor = B.LANE_COLORS[gn.d % 4];
           ctx.fillStyle = "rgba(56, 189, 248, 0.22)";
-          ctx.beginPath();
-          ctx.arc(gx, gy, gSize * 0.58, 0, Math.PI * 2);
-          ctx.fill();
+          ctx.fillRect(gx0 + 1.5, gTop + 1.5, m.cw - 3, cellH - 3);
           ctx.strokeStyle = "#38bdf8";
           ctx.lineWidth = 1.5;
-          ctx.stroke();
-          B.drawArrow(ctx, gx, gy, gSize, gn.d % 4, colColor, "#ffffff", 0.85);
+          ctx.strokeRect(gx0 + 1.5, gTop + 1.5, m.cw - 3, cellH - 3);
+          B.drawArrow(ctx, gx, gy, arrowSize * 0.92, gn.d % 4, colColor, "#ffffff", 0.88);
         }
         ctx.restore();
       }
     }
 
-    // 10. Existing Notes & Hold Tails
+    // 10. Existing Notes & Hold Tails (dead-center inside their exact FNF squares!)
     const notes = getNotes();
-    const arrowSize = Math.max(20, Math.min(38, m.cw * 0.64));
     const tailW = Math.max(8, Math.min(13, m.cw * 0.21));
 
     // Pass A: Hold tails behind heads
@@ -952,13 +957,13 @@
       const col = D_TO_COL[n.d];
       if (col === undefined) continue;
       const cx = colToX(col, m) + m.cw / 2;
-      const y0 = timeToY(ts) - scrollTop;
-      const y1 = timeToY(te) - scrollTop;
+      const y0 = noteCenterY(ts) - scrollTop;
+      const y1 = noteCenterY(te) - scrollTop;
       const color = B.LANE_COLORS[n.d % 4];
       const isSel = ce.selectedKeys.has(noteKey(n));
 
       ctx.save();
-      ctx.globalAlpha = isSel ? 0.92 : 0.62;
+      ctx.globalAlpha = isSel ? 0.92 : 0.64;
       ctx.fillStyle = color;
       ctx.fillRect(cx - tailW / 2, y0, tailW, Math.max(4, y1 - y0));
       // Golden draggable bottom cap
@@ -970,14 +975,16 @@
       ctx.restore();
     }
 
-    // Pass B: Arrow heads
+    // Pass B: Arrow heads locked cleanly inside their grid squares
     for (const n of notes) {
       const ts = n.t / 1000.0;
       if (ts < tMin - 0.1 || ts > tMax + 0.1) continue;
       const col = D_TO_COL[n.d];
       if (col === undefined) continue;
-      const cx = colToX(col, m) + m.cw / 2;
-      const cy = timeToY(ts) - scrollTop;
+      const x0 = colToX(col, m);
+      const cx = x0 + m.cw / 2;
+      const yTop = timeToY(ts) - scrollTop;
+      const cy = yTop + cellH * 0.5;
       const isSel = ce.selectedKeys.has(noteKey(n));
       const isHovered = ce.hover && ce.hover.note === n;
 
@@ -986,7 +993,7 @@
         ctx.strokeStyle = "#38bdf8";
         ctx.lineWidth = 2;
         ctx.beginPath();
-        ctx.roundRect(cx - m.cw * 0.44, cy - arrowSize * 0.56, m.cw * 0.88, arrowSize * 1.12, 7);
+        ctx.roundRect(x0 + 1.5, yTop + 1.5, m.cw - 3, cellH - 3, 5);
         ctx.fill();
         ctx.stroke();
       } else if (isHovered) {
@@ -995,7 +1002,7 @@
         ctx.fillStyle = eraseLook ? "rgba(239, 68, 68, 0.22)" : "rgba(255, 255, 255, 0.08)";
         ctx.lineWidth = 1.8;
         ctx.beginPath();
-        ctx.roundRect(cx - m.cw * 0.44, cy - arrowSize * 0.56, m.cw * 0.88, arrowSize * 1.12, 7);
+        ctx.roundRect(x0 + 1.5, yTop + 1.5, m.cw - 3, cellH - 3, 5);
         ctx.fill();
         ctx.stroke();
       }
@@ -1039,9 +1046,9 @@
       ctx.fillText(B.fmtShort(curSec), m.rulerW / 2, py);
     }
 
-    // 13. Floating Hover Coordinate Pill (near hovered cell when not dragging)
+    // 13. Floating Hover Coordinate Pill (tucked cleanly ABOVE the hovered square!)
     if (ce.hover && ce.hover.col >= 0 && !ce.drag && ce.tool === "brush") {
-      const hy = timeToY(ce.hover.snappedSec) - scrollTop;
+      const cellTop = timeToY(ce.hover.snappedSec) - scrollTop;
       const hx = colToX(ce.hover.col, m);
       const tip = ce.hover.note
         ? (ce.hover.part === "hold" ? "↕ Arrastra cola Hold" : `${LANE_NAMES[ce.hover.note.d]} · Arrastra o Clic der. borrar`)
@@ -1049,7 +1056,7 @@
       ctx.font = "600 10px ui-monospace, Consolas, monospace";
       const tw = ctx.measureText(tip).width + 14;
       const tx = Math.max(m.gx0 + 4, Math.min(m.gxEnd - tw - 4, hx + m.cw / 2 - tw / 2));
-      const ty = hy > 34 ? hy - 28 : hy + 18;
+      const ty = cellTop > 24 ? cellTop - 22 : cellTop + cellH + 4;
       ctx.fillStyle = "rgba(8, 12, 24, 0.92)";
       ctx.strokeStyle = ce.hover.note ? "rgba(255,255,255,0.4)" : B.LANE_COLORS[ce.hover.d % 4];
       ctx.lineWidth = 1;
@@ -1773,7 +1780,7 @@
     const mNum = measureIndexAt(hoverObj.snappedSec);
     const stepDiv = ce.snap > 0 ? ce.snap : 16;
     const localSec = Math.max(0, hoverObj.snappedSec - (ce.gridPhaseSec + (mNum - 1) * spm));
-    const stepNum = Math.min(stepDiv, Math.max(1, Math.round((localSec / spm) * stepDiv) + 1));
+    const stepNum = Math.min(stepDiv, Math.max(1, Math.floor((localSec + 1e-5) / (spm / stepDiv)) + 1));
     const laneTxt = hoverObj.d >= 0 ? ` · ${LANE_NAMES[hoverObj.d]}` : "";
     el.textContent = `Compás #${mNum} · Paso ${stepNum}/${stepDiv} · ${B.fmtTime(hoverObj.snappedSec)}${laneTxt}`;
   }
@@ -1841,7 +1848,7 @@
 
       // Click in left ruler or side waveform strip = seek playhead immediately!
       if (pos.x < m.gx0) {
-        const ts = snapSec(yToTime(pos.yDoc));
+        const ts = snapCellSec(yToTime(pos.yDoc));
         B.seekTo(ts);
         if (ce.loopActive) setLoopAtTime(ts, ce.loopBars);
         updateScopeBadge(ts);
@@ -1902,6 +1909,7 @@
         B.pushUndo();
         ce.drag = {
           kind: "move_notes",
+          startCellSec: snapCellSec(yToTime(pos.yDoc)),
           startSec: yToTime(pos.yDoc),
           startCol: D_TO_COL[hit.note.d],
           items: sel.map((n) => ({ note: n, origT: n.t, origCol: D_TO_COL[n.d] })),
@@ -1919,11 +1927,12 @@
         return;
       }
 
-      // Brush mode on empty cell: place note + drag down to draw Hold!
+      // Brush mode on empty cell: place note EXACTLY in the clicked square + drag down for Hold!
       const col = xToCol(pos.x, m);
       if (col < 0) return;
       const d = COL_TO_D[col];
-      const tSec = snapSec(yToTime(pos.yDoc));
+      const pointerSec = ce.snap > 0 ? yToTime(pos.yDoc) : yToTime(pos.yDoc - baseStepPx() * 0.5);
+      const tSec = snapCellSec(pointerSec);
       const tMs = Math.round(tSec * 100000) / 100;
       B.pushUndo();
       const notes = getNotes().slice();
@@ -1945,8 +1954,8 @@
       if (!p) return;
       const pos = getCanvasPos(e);
       const m = getGridMetrics(pos.vw);
-      const rawSec = yToTime(pos.yDoc);
-      const snapped = snapSec(rawSec);
+      const rawSec = ce.snap > 0 ? yToTime(pos.yDoc) : yToTime(pos.yDoc - baseStepPx() * 0.5);
+      const snapped = snapCellSec(rawSec);
       const col = xToCol(pos.x, m);
       const d = col >= 0 ? COL_TO_D[col] : -1;
       const hit = findNoteAt(pos.x, pos.yDoc, m);
@@ -1981,7 +1990,7 @@
 
       if (ce.drag.kind === "draw_hold" || ce.drag.kind === "resize_hold") {
         const n = ce.drag.note;
-        const endSec = snapSec(rawSec);
+        const endSec = snapCellSec(rawSec);
         const holdMs = Math.max(0, Math.min(6000, Math.round((endSec * 1000.0) - n.t)));
         if (holdMs >= 65) n.l = holdMs;
         else delete n.l;
@@ -1991,9 +2000,10 @@
       }
 
       if (ce.drag.kind === "move_notes") {
-        const dtSec = rawSec - ce.drag.startSec;
-        const step = ce.snap > 0 ? (secPerMeasure() / ce.snap) : 0.005;
-        const snappedDtMs = Math.round(dtSec / step) * step * 1000.0;
+        const curCellSec = snapCellSec(rawSec);
+        const snappedDtMs = ce.snap > 0
+          ? (curCellSec - ce.drag.startCellSec) * 1000.0
+          : (rawSec - ce.drag.startSec) * 1000.0;
         const curCol = col >= 0 ? col : ce.drag.startCol;
         const dCol = curCol - ce.drag.startCol;
         const durMs = (p.duration || 1) * 1000.0;
@@ -2035,11 +2045,11 @@
         const m = getGridMetrics(sc.clientWidth);
         const xMin = Math.min(d.x0, d.x1);
         const xMax = Math.max(d.x0, d.x1);
-        const tMin = yToTime(Math.min(d.y0, d.y1));
-        const tMax = yToTime(Math.max(d.y0, d.y1));
+        const yMin = Math.min(d.y0, d.y1);
+        const yMax = Math.max(d.y0, d.y1);
         const picked = getNotes().filter((n) => {
-          const ts = n.t / 1000.0;
-          if (ts < tMin || ts > tMax) return false;
+          const cy = noteCenterY(n.t / 1000.0);
+          if (cy < yMin || cy > yMax) return false;
           const c = D_TO_COL[n.d];
           const cx = colToX(c, m) + m.cw / 2;
           return cx >= xMin && cx <= xMax;

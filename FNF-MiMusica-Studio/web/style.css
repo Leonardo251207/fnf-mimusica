@@ -1650,14 +1650,12 @@ kbd {
   color: var(--text);
   cursor: pointer;
   text-align: left;
-  transition: border-color 0.14s, background 0.14s, transform 0.1s;
+  transition: border-color 0.14s, background 0.14s;
 }
 .ce-pat-card:hover {
   background: #161d33;
-  border-color: rgba(56, 189, 248, 0.6);
-  transform: translateY(-1px);
+  border-color: rgba(56, 189, 248, 0.65);
 }
-.ce-pat-card:active { transform: translateY(0); }
 .ce-pat-viz {
   display: flex;
   flex-direction: column;
@@ -1708,13 +1706,20 @@ kbd {
 
 .ce-pat-hint {
   font-size: 10.5px;
-  line-height: 1.38;
+  line-height: 1.35;
   color: #cbd5e1;
-  background: rgba(15, 23, 42, 0.72);
-  border: 1px solid rgba(56, 189, 248, 0.22);
+  background: rgba(15, 23, 42, 0.78);
+  border: 1px solid rgba(56, 189, 248, 0.24);
   border-radius: 6px;
   padding: 6px 8px;
-  min-height: 40px;
+  height: 58px;
+  min-height: 58px;
+  max-height: 58px;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+  margin-top: 2px;
 }
 .ce-actions-title {
   font-size: 10px;
