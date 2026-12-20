@@ -262,7 +262,7 @@ def start_reanalyze_job(song_id: str, payload: dict):
             "id": job_id,
             "status": "running",
             "percent": 5,
-            "stage": "Iniciando análisis neuronal IA v5 (5 dificultades)...",
+            "stage": "Iniciando análisis neuronal IA v9.0 (5 dificultades)...",
             "songId": song_id,
             "error": None,
             "createdAt": time.time(),
@@ -281,7 +281,7 @@ def start_reanalyze_job(song_id: str, payload: dict):
                 job_id,
                 status="done",
                 percent=100,
-                stage="¡Re-analizado con IA v5 (Easy → Nightmare) y guardado en el mod!",
+                stage="¡Re-analizado con IA v9.0 (Easy → Nightmare) y guardado en el mod!",
                 songId=proj["id"],
             )
         except Exception as exc:
@@ -289,7 +289,7 @@ def start_reanalyze_job(song_id: str, payload: dict):
             update_job(
                 job_id,
                 status="error",
-                stage="Error al re-analizar con IA v5",
+                stage="Error al re-analizar con IA v9.0",
                 error=str(exc),
             )
 
@@ -1391,7 +1391,7 @@ def main():
     server = ReusableThreadingHTTPServer((bind_host, port), StudioHandler)
     rt = get_runtime_info()
     print(f"====================================================")
-    print(f"  FNF MiMusica Studio v8.4 activo en: {url} (bind {bind_host}:{port})")
+    print(f"  FNF MiMusica Studio v9.0 activo en: {url} (bind {bind_host}:{port})")
     print(f"  Motor IA:          {rt['device']}")
     print(f"  Modo Nube/Móvil:   {'SI (Google Colab / Cloud)' if (args.cloud or rt['isCloud']) else 'PC Local'}")
     print(f"  Carpeta de musica: {MI_MUSICA_DIR}")

@@ -2297,7 +2297,7 @@
 
     const has5 = Boolean(p.chart && p.chart.notes && p.chart.notes.erect && p.chart.notes.nightmare);
     $("pillEngine").textContent = has5
-      ? (p.effectiveSource === "melody" ? "IA v8.5 · Puro Ritmo" : "IA v8.5 · 5 Dificultades")
+      ? (p.effectiveSource === "melody" ? "IA v9.0 · Puro Ritmo" : "IA v9.0 · 5 Dificultades")
       : "IA anterior · Pulsa Re-analizar";
 
     const ai = p.analysisInfo || {};
@@ -2737,7 +2737,7 @@
       if ($("modalFileLabel")) $("modalFileLabel").classList.add("hidden");
       if ($("modBatchNote")) $("modBatchNote").classList.add("hidden");
       if ($("modInpArtist") && $("modInpArtist").value.trim() === "FNF Modder") $("modInpArtist").value = "";
-      $("btnConfirmImport").textContent = "Descargar e integrar con IA v8.8";
+      $("btnConfirmImport").textContent = "Descargar e integrar con IA v9.0";
     } else {
       $("modalImportTitle").textContent = "Modo Modder — Pistas separadas (BF / Rival / Inst)";
       if ($("modalFileLabel")) $("modalFileLabel").classList.add("hidden");
@@ -2985,7 +2985,7 @@
       ? `[${state.batchIndex}/${state.batchTotal}] ${baseTitle}`
       : baseTitle;
     state.jobStartMs = Date.now();
-    showTerrariaJob(`Procesando ${label}`, "Iniciando motor IA v8.8...", 4, 1);
+    showTerrariaJob(`Procesando ${label}`, "Iniciando motor IA v9.0...", 4, 1);
 
     try {
       const res = await fetch("/api/jobs/process", {
@@ -3118,7 +3118,7 @@
       $("importModal").classList.add("hidden");
       window.scrollTo({ top: 0, behavior: "smooth" });
       state.jobStartMs = Date.now();
-      showTerrariaJob(sTitle, "Iniciando motor IA v8.8...", 4, 1);
+      showTerrariaJob(sTitle, "Iniciando motor IA v9.0...", 4, 1);
       const res = await fetch("/api/jobs/process", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -3170,7 +3170,7 @@
           showToast(
             isMob
               ? `✅ ¡Canción lista! (${tot} en tu mod). Toca "＋ Canción" para sumar más o "Android ZIP" para descargar.`
-              : `✅ ¡Listo con IA v8.8 (${tot} canciones en tu mod)! Pulsa F5 en FNF.`
+              : `✅ ¡Listo con IA v9.0 (${tot} canciones en tu mod)! Pulsa F5 en FNF.`
           );
           if (job.songId) openProject(job.songId);
           return;

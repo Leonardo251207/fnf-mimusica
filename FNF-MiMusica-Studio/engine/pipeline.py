@@ -187,7 +187,13 @@ def process_new_song(
         feats = ensure_inst_melody_features(proj_dir, voc_tr, inst_tr, sig_v3, feats, force=True, progress_cb=progress_cb)
 
     peaks = build_waveform_peaks(voc_tr, inst_tr, n_bins=1200)
+    feats["_fnfChromatic"] = bool(analysis_info.get("fnfChromaticMode"))
     chart_json, stats, lyrics, fast_bursts = generate_chart(feats, sections, bpm, cfg, eff_source=eff_source)
+    if feats.get("_bpmClean"):
+        bpm = float(feats["_bpmClean"])
+    if feats.get("_masterBeats"):
+        feats["beats"] = feats["_masterBeats"]
+        feats["downbeats"] = feats.get("_masterDownbeats") or feats.get("downbeats") or []
 
     has_video = False
     if source_url and download_video and cfg.get("tvHeadEnabled", True):
@@ -228,7 +234,7 @@ def process_new_song(
         "sourceFile": os.path.basename(src_path),
         "sourceUrl": source_url or "",
         "bpm": bpm,
-        "engineVersion": 7,
+        "engineVersion": 9,
         "someActive": bool(feats.get("some_vocals")),
         "refinerActive": bool(feats.get("refiner_active")),
         "effectiveSource": eff_source,
@@ -259,7 +265,7 @@ def process_new_song(
         json.dump(proj, f, indent=2, ensure_ascii=False)
 
     if progress_cb:
-        progress_cb(100, "¡Canción procesada con IA v6 (5 dificultades + banner + letra exacta)!")
+        progress_cb(100, "¡Canción procesada con IA v9.0 (precisión nivel humano + 5 dificultades)!")
 
     proj["chart"] = chart_json
     return proj
@@ -440,7 +446,13 @@ def rebuild_project(song_id: str, payload: dict, chart_only: bool = False, progr
         feats = ensure_inst_melody_features(proj_dir, voc_tr, inst_tr, sig_v3, feats, force=True, progress_cb=progress_cb)
 
     peaks = build_waveform_peaks(voc_tr, inst_tr, n_bins=1200) if (trim_changed or not proj.get("peaks")) else proj["peaks"]
+    feats["_fnfChromatic"] = bool(analysis_info.get("fnfChromaticMode"))
     chart_json, stats, lyrics, fast_bursts = generate_chart(feats, sections, bpm, cfg, eff_source=eff_source)
+    if reanalyze and feats.get("_bpmClean"):
+        bpm = float(feats["_bpmClean"])
+    if reanalyze and feats.get("_masterBeats"):
+        feats["beats"] = feats["_masterBeats"]
+        feats["downbeats"] = feats.get("_masterDownbeats") or feats.get("downbeats") or []
 
     def _vocal_mask_sig(secs):
         return [
@@ -530,7 +542,7 @@ def rebuild_project(song_id: str, payload: dict, chart_only: bool = False, progr
         "title": title,
         "artist": artist,
         "bpm": bpm,
-        "engineVersion": 7,
+        "engineVersion": 9,
         "someActive": bool(feats.get("some_vocals")),
         "refinerActive": bool(feats.get("refiner_active")),
         "effectiveSource": eff_source,
@@ -869,7 +881,7 @@ def process_modder_stems(
         "sourceUrl": "",
         "modderMultiStem": True,
         "bpm": bpm,
-        "engineVersion": 8,
+        "engineVersion": 9,
         "someActive": bool(feats_main.get("some_vocals")),
         "refinerActive": bool(feats_main.get("refiner_active")),
         "effectiveSource": "vocals",
