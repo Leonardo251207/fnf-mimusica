@@ -4092,6 +4092,246 @@ kbd {
   }
 }
 
+/* =========================================================================
+   v10.5: CUSTOM SPRITE CREATOR & BOYFRIEND MIX CHROMATIC UI
+   ========================================================================= */
+.char-picker-btns {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+.btn-accent-mini {
+  background: linear-gradient(135deg, rgba(56, 189, 248, 0.22), rgba(168, 85, 247, 0.24));
+  border-color: rgba(56, 189, 248, 0.45);
+  color: #e0f2fe;
+}
+.btn-accent-mini:hover {
+  background: linear-gradient(135deg, rgba(56, 189, 248, 0.34), rgba(168, 85, 247, 0.36));
+  border-color: rgba(125, 211, 252, 0.7);
+}
+.bf-mix-box {
+  margin-top: 4px;
+  padding: 8px 10px;
+  border-radius: 9px;
+  background: rgba(15, 23, 42, 0.42);
+  border: 1px solid rgba(56, 189, 248, 0.22);
+}
+.bf-mix-chrom-wrap {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px dashed rgba(148, 163, 184, 0.22);
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+.bf-mix-chrom-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.beta-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  margin-left: 4px;
+  border-radius: 999px;
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: #fde68a;
+  background: rgba(245, 158, 11, 0.20);
+  border: 1px solid rgba(251, 191, 36, 0.55);
+  vertical-align: middle;
+}
+.bf-mix-beta-note {
+  padding: 6px 8px;
+  border-radius: 7px;
+  font-size: 11px;
+  line-height: 1.38;
+  color: #fef3c7;
+  background: rgba(245, 158, 11, 0.11);
+  border: 1px solid rgba(245, 158, 11, 0.34);
+}
+.bf-mix-beta-note strong {
+  color: #fbbf24;
+}
+.modal-custom-sprite {
+  max-width: 720px;
+  width: min(95vw, 720px);
+  max-height: 90dvh;
+  overflow-y: auto;
+}
+.cs-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 8px;
+}
+.cs-template-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: rgba(14, 165, 233, 0.09);
+  border: 1px solid rgba(56, 189, 248, 0.28);
+  flex-wrap: wrap;
+}
+.cs-tpl-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1 1 280px;
+  min-width: 0;
+}
+.cs-tpl-copy strong {
+  font-size: 12.5px;
+  color: #e0f2fe;
+}
+.cs-tpl-copy span {
+  font-size: 11.4px;
+  color: var(--text-2);
+  line-height: 1.4;
+}
+.cs-tpl-btns {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.cs-tpl-btns a {
+  text-decoration: none;
+}
+.cs-upload-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 8px;
+}
+.cs-config-row {
+  display: flex;
+  align-items: stretch;
+  gap: 12px;
+  padding: 10px;
+  border-radius: 10px;
+  background: rgba(15, 23, 42, 0.55);
+  border: 1px solid var(--border);
+}
+.cs-preview-box {
+  width: 108px;
+  min-height: 108px;
+  flex-shrink: 0;
+  border-radius: 9px;
+  background: repeating-conic-gradient(#131b2e 0% 25%, #0c1220 0% 50%) 50% / 14px 14px;
+  border: 1px solid var(--border-strong);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+}
+.cs-live-thumb {
+  max-width: 100%;
+  max-height: 106px;
+  object-fit: contain;
+}
+.cs-live-empty {
+  font-size: 11px;
+  color: var(--text-3);
+}
+.cs-fields {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.cs-checks-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.cs-saved-wrap {
+  margin-top: 4px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.cs-saved-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(195px, 1fr));
+  gap: 8px;
+  max-height: 210px;
+  overflow-y: auto;
+}
+.cs-saved-card {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 8px;
+  border-radius: 9px;
+  background: rgba(15, 23, 42, 0.65);
+  border: 1px solid var(--border);
+}
+.cs-saved-card img {
+  width: 44px;
+  height: 44px;
+  border-radius: 7px;
+  object-fit: contain;
+  background: #0b1120;
+  border: 1px solid var(--border);
+  flex-shrink: 0;
+}
+.cs-saved-meta {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.cs-saved-meta strong {
+  font-size: 12px;
+  color: var(--text-1);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.cs-saved-meta span {
+  font-size: 10.5px;
+  color: var(--text-3);
+}
+.cs-saved-acts {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+@media (max-width: 920px) {
+  #csRoleGroup,
+  #csModeGroup {
+    flex-wrap: wrap;
+  }
+  #csRoleGroup button,
+  #csModeGroup button {
+    flex: 1 1 auto;
+    min-width: 0;
+    padding: 6px 6px;
+    font-size: 11.5px;
+    white-space: nowrap;
+  }
+  .cs-config-row {
+    flex-direction: column;
+    align-items: center;
+  }
+  .cs-fields {
+    width: 100%;
+  }
+}
+
 /* Guarantee .hidden always wins over flex/grid helper classes */
 .hidden,
 .toggle-item.hidden,

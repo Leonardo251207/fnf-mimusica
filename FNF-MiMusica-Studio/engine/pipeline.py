@@ -20,6 +20,7 @@ from .exporter import export_audio_stems, export_mod_package, export_synced_lyri
 from .ai_director import DEFAULT_AI_DIRECTIVES, resolve_ai_directives, apply_section_directives
 from .lyrics_fetcher import fetch_exact_lyrics, lines_to_lrc_text, build_lines_from_whisper
 from .url_importer import download_video_for_tvhead, transcode_video_for_tvhead
+from .bf_voice_synth import synthesize_bf_mix_tracks
 
 
 def normalize_sections(sections: list, dur_s: float) -> list:
@@ -209,12 +210,37 @@ def process_new_song(
             print(f"[TV-Head] Aviso descargando video: {exc}")
 
     out_song_dir = os.path.join(MOD_DIR, "songs", sid)
-    export_audio_stems(
-        voc_tr, inst_tr, sections, out_song_dir, proj_dir,
-        progress_cb=progress_cb,
-        player_char=cfg.get("playerChar", "bf"),
-        opp_char=cfg.get("opponentChar", "dad"),
-    )
+    vmix = str(cfg.get("voiceMixMode", "original") or "original").strip().lower()
+    if vmix in ("bf_full", "duet_bf", "fnf_classic"):
+        inst_mix, bf_mix, opp_mix = synthesize_bf_mix_tracks(
+            voc_tr, inst_tr,
+            chart_notes=(chart_json.get("notes") or {}).get("hard") or [],
+            feats=feats,
+            sections=sections,
+            voice_mix_mode=vmix,
+            eff_source=eff_source,
+            bf_chromatic_id=cfg.get("bfChromaticId", "rvc_bf_kits"),
+            rival_chromatic_id=cfg.get("rivalChromaticId", "auto_rival"),
+            opp_char=cfg.get("opponentChar", "dad"),
+            player_char=cfg.get("playerChar", "bf"),
+            rvc_pitch_shift=cfg.get("rvcPitchShift", "auto"),
+            progress_cb=progress_cb,
+        )
+        export_audio_stems(
+            voc_tr, inst_mix, sections, out_song_dir, proj_dir,
+            progress_cb=progress_cb,
+            player_char=cfg.get("playerChar", "bf"),
+            opp_char=cfg.get("opponentChar", "dad"),
+            bf_voc_direct=bf_mix,
+            opp_voc_direct=opp_mix,
+        )
+    else:
+        export_audio_stems(
+            voc_tr, inst_tr, sections, out_song_dir, proj_dir,
+            progress_cb=progress_cb,
+            player_char=cfg.get("playerChar", "bf"),
+            opp_char=cfg.get("opponentChar", "dad"),
+        )
 
     if progress_cb:
         progress_cb(95, "Generando banner personalizado, HUD, subtítulos y mod FNF...")
@@ -484,13 +510,40 @@ def rebuild_project(song_id: str, payload: dict, chart_only: bool = False, progr
             for fn in ("preview_vocals.ogg", "preview_inst.ogg")
         )
         sections_mask_changed = _vocal_mask_sig(sections) != _vocal_mask_sig(proj.get("sections"))
-        need_stems = trim_changed or sections_mask_changed or (not mod_audio_ok) or (not preview_audio_ok)
+        old_cfg = proj.get("settings") or {}
+        vmix_new = str(cfg.get("voiceMixMode", "original") or "original").strip().lower()
+        vmix_old = str(old_cfg.get("voiceMixMode", "original") or "original").strip().lower()
+        vmix_changed = (
+            vmix_new != vmix_old
+            or str(cfg.get("bfChromaticId", "rvc_bf_kits")) != str(old_cfg.get("bfChromaticId", "rvc_bf_kits"))
+            or str(cfg.get("rivalChromaticId", "auto_rival")) != str(old_cfg.get("rivalChromaticId", "auto_rival"))
+            or str(cfg.get("rvcPitchShift", "auto")) != str(old_cfg.get("rvcPitchShift", "auto"))
+            or (vmix_new == "fnf_classic" and str(cfg.get("opponentChar", "dad")) != str(old_cfg.get("opponentChar", "dad")))
+            or (vmix_new != "original" and (reanalyze or apply_dir_flag or bf_ratio_changed))
+        )
+        need_stems = trim_changed or sections_mask_changed or vmix_changed or (not mod_audio_ok) or (not preview_audio_ok)
         if need_stems:
             bf_direct_p = os.path.join(stems_dir, "vocals_bf.wav")
             opp_direct_p = os.path.join(stems_dir, "vocals_opp.wav")
             bf_direct_tr = None
             opp_direct_tr = None
-            if os.path.isfile(bf_direct_p) or os.path.isfile(opp_direct_p):
+            inst_for_export = inst_tr
+            if vmix_new in ("bf_full", "duet_bf", "fnf_classic"):
+                inst_for_export, bf_direct_tr, opp_direct_tr = synthesize_bf_mix_tracks(
+                    voc_tr, inst_tr,
+                    chart_notes=(chart_json.get("notes") or {}).get("hard") or [],
+                    feats=feats,
+                    sections=sections,
+                    voice_mix_mode=vmix_new,
+                    eff_source=eff_source,
+                    bf_chromatic_id=cfg.get("bfChromaticId", "rvc_bf_kits"),
+                    rival_chromatic_id=cfg.get("rivalChromaticId", "auto_rival"),
+                    opp_char=cfg.get("opponentChar", "dad"),
+                    player_char=cfg.get("playerChar", "bf"),
+                    rvc_pitch_shift=cfg.get("rvcPitchShift", "auto"),
+                    progress_cb=progress_cb,
+                )
+            elif os.path.isfile(bf_direct_p) or os.path.isfile(opp_direct_p):
                 import soundfile as sf
                 import numpy as np
                 s0 = int(round(new_t0 * SR))
@@ -506,9 +559,9 @@ def rebuild_project(song_id: str, payload: dict, chart_only: bool = False, progr
                         a = np.stack([a, a], axis=-1)
                     opp_direct_tr = a[s0:s1]
             export_audio_stems(
-                voc_tr, inst_tr, sections, out_song_dir, proj_dir,
+                voc_tr, inst_for_export, sections, out_song_dir, proj_dir,
                 progress_cb=progress_cb,
-                skip_preview=(not trim_changed and preview_audio_ok),
+                skip_preview=(not trim_changed and not vmix_changed and preview_audio_ok),
                 player_char=cfg.get("playerChar", "bf"),
                 opp_char=cfg.get("opponentChar", "dad"),
                 bf_voc_direct=bf_direct_tr,

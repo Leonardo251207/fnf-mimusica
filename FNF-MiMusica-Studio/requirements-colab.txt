@@ -11,4 +11,8 @@ resampy
 mir-eval
 yt-dlp
 Pillow
+pyworld-prebuilt
+torchfcpe
+transformers
+faiss-cpu
 beat-this @ https://github.com/CPJKU/beat_this/archive/main.zip

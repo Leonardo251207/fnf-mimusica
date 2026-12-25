@@ -21,6 +21,7 @@ import unicodedata
 import zipfile
 
 from .config import MOD_DIR, PROJECTS_DIR
+from .custom_sprites import build_psych_character_json, load_custom_characters_registry
 
 
 LEEME_PSYCH = """================================================================
@@ -210,6 +211,16 @@ _PSYCH_SAFE_GFS = {
 }
 
 
+def _resolve_psych_char(char_id: str, safe_map: dict, fallback: str) -> str:
+    cid = str(char_id or fallback).strip() or fallback
+    if cid in safe_map:
+        return safe_map[cid]
+    # Preserve custom characters installed in MOD_DIR/data/characters/<cid>.json!
+    if os.path.isfile(os.path.join(MOD_DIR, "data", "characters", f"{cid}.json")):
+        return cid
+    return fallback
+
+
 def _convert_vslice_to_psych_chart(
     display_name: str,
     bpm: float,
@@ -308,9 +319,9 @@ def _convert_vslice_to_psych_chart(
             "bpm": round(bpm, 2),
             "needsVoices": True,
             "speed": round(speed, 2),
-            "player1": _PSYCH_SAFE_PLAYERS.get(player_char, "bf"),
-            "player2": _PSYCH_SAFE_OPPONENTS.get(opp_char, "dad"),
-            "gfVersion": _PSYCH_SAFE_GFS.get(gf_char, "gf"),
+            "player1": _resolve_psych_char(player_char, _PSYCH_SAFE_PLAYERS, "bf"),
+            "player2": _resolve_psych_char(opp_char, _PSYCH_SAFE_OPPONENTS, "dad"),
+            "gfVersion": _resolve_psych_char(gf_char, _PSYCH_SAFE_GFS, "gf"),
             "stage": "stage",
             "validScore": True,
         }
@@ -525,6 +536,7 @@ def build_psych_mod_zip(song_id: str = None, song_ids: list = None, progress_cb=
         files_added += 2
 
         n_sel = max(1, len(selected_ids))
+        psych_custom_chars = {}
         for idx_s, sid in enumerate(selected_ids):
             base_pct = 16 + int((idx_s / float(n_sel)) * 74)
             _prog(base_pct, f"Convirtiendo a Psych Engine ({idx_s + 1}/{n_sel}): {sid[:26]}...")
@@ -549,7 +561,10 @@ def build_psych_mod_zip(song_id: str = None, song_ids: list = None, progress_cb=
             p_char = str(chars_meta.get("player") or "bf")
             o_char = str(chars_meta.get("opponent") or "dad")
             g_char = str(chars_meta.get("girlfriend") or "gf")
-            o_icon = _PSYCH_SAFE_OPPONENTS.get(o_char, "dad")
+            for role_c, cid_c in (("player", p_char), ("opponent", o_char), ("girlfriend", g_char)):
+                if os.path.isfile(os.path.join(MOD_DIR, "data", "characters", f"{cid_c}.json")):
+                    psych_custom_chars[cid_c] = role_c
+            o_icon = _resolve_psych_char(o_char, _PSYCH_SAFE_OPPONENTS, "dad")
 
             display_name, psych_slug = _format_psych_display_and_slug(raw_name, sid)
             if psych_slug in used_slugs:
@@ -622,6 +637,35 @@ def build_psych_mod_zip(song_id: str = None, song_ids: list = None, progress_cb=
             if merged_v and os.path.isfile(merged_v):
                 zf.write(merged_v, f"MiMusica-Psych/songs/{psych_slug}/Voices.ogg", compress_type=zipfile.ZIP_STORED)
                 files_added += 1
+
+        # Bundle any custom sprites converted to native Psych Engine format!
+        if psych_custom_chars:
+            reg_map = {e["id"]: e for e in load_custom_characters_registry()}
+            for cid_c, role_c in sorted(psych_custom_chars.items()):
+                cj_p = os.path.join(MOD_DIR, "data", "characters", f"{cid_c}.json")
+                if not os.path.isfile(cj_p):
+                    continue
+                try:
+                    vs_data = json.load(open(cj_p, "r", encoding="utf-8-sig"))
+                    ic_col = (reg_map.get(cid_c) or {}).get("iconColor") or [0, 210, 255]
+                    pj_char = build_psych_character_json(vs_data, cid_c, role=role_c, icon_color=tuple(ic_col))
+                    zf.writestr(
+                        f"MiMusica-Psych/characters/{cid_c}.json",
+                        json.dumps(pj_char, indent=2, ensure_ascii=False).encode("utf-8"),
+                    )
+                    files_added += 1
+                    for rel_src, rel_dst in (
+                        (os.path.join("images", "characters", f"{cid_c}.png"), f"MiMusica-Psych/images/characters/{cid_c}.png"),
+                        (os.path.join("images", "characters", f"{cid_c}.xml"), f"MiMusica-Psych/images/characters/{cid_c}.xml"),
+                        (os.path.join("images", "icons", f"icon-{cid_c}.png"), f"MiMusica-Psych/images/icons/icon-{cid_c}.png"),
+                    ):
+                        sp = os.path.join(MOD_DIR, rel_src)
+                        if os.path.isfile(sp):
+                            ctype = zipfile.ZIP_STORED if sp.lower().endswith(".png") else zipfile.ZIP_DEFLATED
+                            zf.write(sp, rel_dst, compress_type=ctype)
+                            files_added += 1
+                except Exception:
+                    pass
 
         # Write Psych Week JSON so all songs immediately show up in Freeplay & Story Mode!
         week_json = {

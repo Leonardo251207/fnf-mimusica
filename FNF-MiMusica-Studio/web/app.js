@@ -36,6 +36,14 @@
   const state = {
     stages: [],
     characters: { players: [], opponents: [], girlfriends: [] },
+    customCharacters: [],
+    chromatics: [],
+    charPreviewVer: Date.now(),
+    csRole: "player",
+    csMode: "template",
+    csImgB64: null,
+    csXmlB64: null,
+    csIconB64: null,
     particleThemes: [],
     miMusica: [],
     modSongs: [],
@@ -1585,6 +1593,8 @@
     if (!data.ok) return;
     state.stages = data.stages || [];
     state.characters = data.characters || { players: [], opponents: [], girlfriends: [] };
+    state.customCharacters = data.customCharacters || [];
+    state.chromatics = data.chromatics || [];
     state.particleThemes = data.particleThemes || [];
     state.miMusica = data.miMusica || [];
     state.modSongs = data.modSongs || [];
@@ -1631,6 +1641,8 @@
     populateCharSelect($("modSelOpponentChar"), state.characters.opponents, "dad");
     populateCharSelect($("selGfChar"), state.characters.girlfriends, "gf");
     populateCharSelect($("modSelGfChar"), state.characters.girlfriends, "gf");
+    populateChromaticSelects();
+    renderCustomSkinsList();
     syncStudioCharPreviews();
     syncModalCharPreviews();
     if ($("skinGalleryBox") && !$("skinGalleryBox").classList.contains("hidden")) {
@@ -1685,7 +1697,7 @@
     const img = $(imgId);
     if (!img) return;
     const cid = charId || "bf";
-    img.src = `/api/characters/${encodeURIComponent(cid)}/preview?v=8.6`;
+    img.src = `/api/characters/${encodeURIComponent(cid)}/preview?v=${state.charPreviewVer}`;
     img.alt = cid;
   }
 
@@ -1926,7 +1938,7 @@
       btn.type = "button";
       btn.className = "skin-card" + (ch.id === curVal ? " active" : "");
       btn.title = `${ch.label} (${ch.id})`;
-      btn.innerHTML = `<img src="/api/characters/${encodeURIComponent(ch.id)}/preview?v=8.6" alt="${escapeHtml(ch.label)}" loading="lazy" /><span>${escapeHtml(ch.label)}</span>`;
+      btn.innerHTML = `<img src="/api/characters/${encodeURIComponent(ch.id)}/preview?v=${state.charPreviewVer}" alt="${escapeHtml(ch.label)}" loading="lazy" /><span>${escapeHtml(ch.label)}</span>`;
       btn.onclick = () => {
         if ($(selId)) $(selId).value = ch.id;
         syncStudioCharPreviews();
@@ -2331,6 +2343,7 @@
       renderSkinGallery(state.skinGalleryRole);
     }
     syncBfRatioUI(cfg.bfVocalRatio || "auto");
+    syncVoiceMixUI(cfg.voiceMixMode || "original", cfg.bfChromaticId || "rvc_bf_kits", cfg.rivalChromaticId || "auto_rival", cfg.rvcPitchShift || "auto");
     $("selSensitivity").value = cfg.sensitivity || "balanced";
     $("selVoiceMode").value = cfg.voiceMode || "auto";
 
@@ -2515,6 +2528,10 @@
         opponentChar: $("selOpponentChar") ? $("selOpponentChar").value : "dad",
         gfChar: $("selGfChar") ? $("selGfChar").value : "gf",
         bfVocalRatio: readBfRatioValue(),
+        voiceMixMode: $("selVoiceMixMode") ? $("selVoiceMixMode").value : "original",
+        bfChromaticId: $("selBfChromatic") ? $("selBfChromatic").value : "rvc_bf_kits",
+        rivalChromaticId: $("selRivalChromatic") ? $("selRivalChromatic").value : "auto_rival",
+        rvcPitchShift: $("selRvcPitch") ? $("selRvcPitch").value : "auto",
         perfMode: state.perfMode || "full",
         particlesEnabled: $("chkParticles") ? $("chkParticles").checked : true,
         particlesTheme: $("selParticlesTheme") ? $("selParticlesTheme").value : "auto",
@@ -2554,50 +2571,129 @@
     };
   }
 
+  function setBfMixProgress(visible, stage = "", pct = 0) {
+    const wrap = $("bfMixProgWrap");
+    if (!wrap) return;
+    wrap.classList.toggle("hidden", !visible);
+    if (!visible) return;
+    const cleanPct = Math.max(0, Math.min(100, Math.round(Number(pct) || 0)));
+    if ($("bfMixProgStage")) $("bfMixProgStage").textContent = stage || "Sintetizando voz cromática...";
+    if ($("bfMixProgPct")) $("bfMixProgPct").textContent = `${cleanPct}%`;
+    if ($("bfMixProgBar")) $("bfMixProgBar").style.width = `${cleanPct}%`;
+  }
+
   async function runRebuild(chartOnly, extra = {}) {
     if (!state.project) return;
     const prevTime = getCurrentTime();
     const wasPlaying = state.isPlaying;
     stopAudio();
 
+    const vmixNow = $("selVoiceMixMode") ? $("selVoiceMixMode").value : "original";
+    const isBfMix = vmixNow !== "original";
+    const useAsyncProgress = !chartOnly && !extra.saveCustomNotesOnly;
+
     $("btnQuickPreview").disabled = true;
     $("btnSaveMod").disabled = true;
     $("btnUpgradeAI").disabled = true;
+    if ($("btnApplyBfMix")) $("btnApplyBfMix").disabled = true;
     syncMobileDockState();
-    showToast(
-      extra.saveCustomNotesOnly
-        ? "Guardando tus notas manuales en FNF..."
-        : (chartOnly ? "Recalculando las 5 dificultades (Easy → Nightmare)..." : "Exportando 5 dificultades, OGG y luces disco al mod...")
-    );
+
+    const jobTitle = isBfMix
+      ? `Sintetizando Boyfriend Mix: ${state.project.title}`
+      : `Guardando en FNF: ${state.project.title}`;
 
     try {
-      const payload = collectSettingsPayload({ chartOnly, ...extra });
-      const res = await fetch(`/api/projects/${encodeURIComponent(state.project.id)}/rebuild`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
-      });
-      const d = await res.json();
-      if (!d.ok) throw new Error(d.error || "Error al regenerar");
-      state.project = d.project;
-      markCustomDirty(false);
-      applyProjectToUI();
-      if (d.project.audioReloaded) await loadProjectAudio(state.project.id);
-      state.playOffset = Math.min(prevTime, Math.max(0, state.project.duration - 0.1));
-      if (wasPlaying) startAudio(state.playOffset);
+      const payload = collectSettingsPayload({ songId: state.project.id, chartOnly, ...extra });
+      let updatedProj = null;
+
+      if (useAsyncProgress) {
+        state.jobStartMs = Date.now();
+        const initStage = isBfMix
+          ? "Iniciando motor cromático Boyfriend Mix..."
+          : "Exportando 5 dificultades y pistas OGG...";
+        showTerrariaJob(jobTitle, initStage, 6);
+        if (isBfMix) setBfMixProgress(true, initStage, 6);
+
+        const res = await fetch("/api/jobs/rebuild", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        });
+        const startData = await safeReadJson(res);
+        if (!startData.ok || !startData.jobId) {
+          throw new Error(startData.error || "No se pudo iniciar el guardado");
+        }
+
+        // Poll real backend progress until done or error!
+        const jid = startData.jobId;
+        while (true) {
+          await new Promise((r) => setTimeout(r, 350));
+          const pr = await fetch(`/api/jobs/${encodeURIComponent(jid)}`, { cache: "no-store" });
+          const pd = await safeReadJson(pr);
+          if (!pd.ok || !pd.job) throw new Error(pd.error || "Trabajo interrumpido");
+          const jb = pd.job;
+          const pct = Number(jb.percent || 0);
+          const stg = jb.stage || "Procesando...";
+          showTerrariaJob(jobTitle, stg, pct);
+          if (isBfMix) setBfMixProgress(true, stg, pct);
+          if (jb.status === "done") {
+            updatedProj = jb.project;
+            finishTerrariaJob(false, isBfMix ? "¡Boyfriend Mix listo!" : "¡Guardado en FNF!", stg, 3200);
+            if (isBfMix) {
+              setBfMixProgress(true, "✅ ¡Listo! Pulsa ▶ Reproducir para escucharlo.", 100);
+              setTimeout(() => setBfMixProgress(false), 3600);
+            }
+            break;
+          }
+          if (jb.status === "error") {
+            finishTerrariaJob(true, "Error al procesar", jb.error || stg, 5500);
+            setBfMixProgress(false);
+            throw new Error(jb.error || stg);
+          }
+        }
+      } else {
+        showToast(
+          extra.saveCustomNotesOnly
+            ? "Guardando tus notas manuales en FNF..."
+            : "Recalculando las 5 dificultades (Easy → Nightmare)..."
+        );
+        const res = await fetch(`/api/projects/${encodeURIComponent(state.project.id)}/rebuild`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        });
+        const d = await safeReadJson(res);
+        if (!d.ok) throw new Error(d.error || "Error al regenerar");
+        updatedProj = d.project;
+      }
+
+      if (updatedProj) {
+        state.project = updatedProj;
+        markCustomDirty(false);
+        applyProjectToUI();
+        if (updatedProj.audioReloaded) await loadProjectAudio(state.project.id);
+        state.playOffset = Math.min(prevTime, Math.max(0, state.project.duration - 0.1));
+        if (wasPlaying) startAudio(state.playOffset);
+      }
       if (!chartOnly || extra.saveCustomNotesOnly) {
         await refreshStatus();
-        showToast("✅ Guardado (Easy → Nightmare) en mods/MiMusica. Pulsa F5 en FNF.");
+        showToast(
+          isBfMix
+            ? "✅ ¡BF Mix listo! Pulsa ▶ Reproducir para escucharlo o F5 en FNF."
+            : "✅ Guardado (Easy → Nightmare) en mods/MiMusica. Pulsa F5 en FNF."
+        );
       } else {
         showToast("⚡ Vista previa de las 5 dificultades lista. Pulsa '💾 Guardar en FNF'.");
       }
     } catch (err) {
-      showToast(err.message, true);
+      setBfMixProgress(false);
+      showToast(err.message || "Error al guardar", true);
     } finally {
       const can = Boolean(state.project && state.project.editableStems);
       $("btnQuickPreview").disabled = !can;
       $("btnSaveMod").disabled = !can;
       $("btnUpgradeAI").disabled = !can;
+      if ($("btnApplyBfMix")) $("btnApplyBfMix").disabled = !can;
       syncMobileDockState();
     }
   }
@@ -3018,6 +3114,7 @@
       chartSource: $("modSelSource") ? $("modSelSource").value : "auto",
       voiceMode: $("modSelVoice") ? $("modSelVoice").value : "auto",
       bfVocalRatio: $("modSelBfRatio") ? $("modSelBfRatio").value : "auto",
+      voiceMixMode: $("modSelVoiceMixMode") ? $("modSelVoiceMixMode").value : "original",
       processingMode: $("modSelProcMode") ? $("modSelProcMode").value : "balanced",
       perfMode,
       particlesEnabled: !isLite && partTheme !== "off",
@@ -4059,10 +4156,11 @@
         if (!box) return;
         const willOpen = box.classList.contains("hidden");
         box.classList.toggle("hidden", !willOpen);
-        $("btnToggleSkinGallery").textContent = willOpen ? "✕ Ocultar catálogo" : "👁️ Catálogo visual";
+        $("btnToggleSkinGallery").textContent = willOpen ? "✕ Ocultar catálogo" : "👁️ Catálogo";
         if (willOpen) renderSkinGallery(state.skinGalleryRole);
       };
     }
+    bindCustomSpriteAndBfMixEvents();
     if ($("skinGalleryTabs")) {
       $("skinGalleryTabs").onclick = (e) => {
         const btn = e.target.closest("button");
@@ -4411,6 +4509,475 @@
   function saveCustomNotesNow() {
     if (!state.project || !state.project.chart) return;
     runRebuild(false, { saveCustomNotesOnly: true, customNotes: state.project.chart.notes });
+  }
+
+  // =========================================================================
+  // v10.5: BOYFRIEND MIX CHROMATIC VOICE & CUSTOM SPRITE CREATOR
+  // =========================================================================
+  const VOICE_MIX_HELP = {
+    original: "Mantiene las voces originales de la canción tal cual (recomendado).",
+    bf_full: "BETA Experimental: quita la voz original y Boyfriend canta toda la melodía sobre el instrumental puro.",
+    duet_bf: "BETA Experimental: el Rival conserva la voz original y tú contestas con la voz de Boyfriend.",
+    fnf_classic: "BETA Experimental: el Rival canta con su SoundFont/UTAU (Dad, Pico, Tankman, Mom...) y tú con Boyfriend.",
+  };
+
+  const VOICE_MIX_TAGS = {
+    original: "Original",
+    bf_full: "BETA · BF Mix",
+    duet_bf: "BETA · Duelo",
+    fnf_classic: "BETA · Mix FNF",
+  };
+
+  function populateChromaticSelects() {
+    const list = state.chromatics || [];
+    const bfSel = $("selBfChromatic");
+    const rvSel = $("selRivalChromatic");
+    if (bfSel) {
+      const prev = bfSel.value;
+      bfSel.innerHTML = "";
+      const bfItems = list.filter((c) => c.role === "bf" || c.role === "any" || !c.builtin);
+      for (const c of (bfItems.length ? bfItems : [{ id: "rvc_bf_kits", name: "🔥 Boyfriend IA RVC v2 (Kits.AI)", builtin: true }])) {
+        const o = document.createElement("option");
+        o.value = c.id;
+        o.textContent = c.builtin ? c.name : `★ ${c.name}${c.kind === "rvc" ? "" : ` (${c.notes || 0} zonas)`}`;
+        bfSel.appendChild(o);
+      }
+      if (prev && Array.from(bfSel.options).some((o) => o.value === prev)) bfSel.value = prev;
+    }
+    if (rvSel) {
+      const prev = rvSel.value;
+      rvSel.innerHTML = "";
+      const rvItems = list.filter((c) => c.role === "rival" || c.role === "any" || !c.builtin);
+      for (const c of (rvItems.length ? rvItems : [{ id: "auto_rival", name: "Auto según Skin del Rival (Recomendado)", builtin: true }])) {
+        const o = document.createElement("option");
+        o.value = c.id;
+        o.textContent = c.builtin ? c.name : `★ ${c.name}${c.kind === "rvc" ? "" : ` (${c.notes || 0} zonas)`}`;
+        rvSel.appendChild(o);
+      }
+      if (prev && Array.from(rvSel.options).some((o) => o.value === prev)) rvSel.value = prev;
+    }
+  }
+
+  function refreshRvcPitchVisibility() {
+    const mode = $("selVoiceMixMode") ? $("selVoiceMixMode").value : "original";
+    const bfVal = $("selBfChromatic") ? $("selBfChromatic").value : "";
+    const rvVal = $("selRivalChromatic") ? $("selRivalChromatic").value : "";
+    const isRvc = (v) => v && (v.startsWith("rvc_") || v.startsWith("rvccustom-"));
+    const showPitch = mode !== "original" && (isRvc(bfVal) || (mode === "fnf_classic" && isRvc(rvVal)));
+    if ($("rvcPitchWrap")) $("rvcPitchWrap").classList.toggle("hidden", !showPitch);
+  }
+
+  function syncVoiceMixUI(mode, bfChromId, rivalChromId, rvcPitch) {
+    const clean = (mode && mode in VOICE_MIX_HELP) ? mode : "original";
+    if ($("selVoiceMixMode")) $("selVoiceMixMode").value = clean;
+    if ($("lblVoiceMixTag")) $("lblVoiceMixTag").textContent = VOICE_MIX_TAGS[clean] || "Original";
+    if ($("voiceMixHelp")) $("voiceMixHelp").textContent = VOICE_MIX_HELP[clean] || "";
+    if ($("bfMixChromWrap")) $("bfMixChromWrap").classList.toggle("hidden", clean === "original");
+    if ($("rivalChromCol")) $("rivalChromCol").classList.toggle("hidden", clean !== "fnf_classic");
+    populateChromaticSelects();
+    const normBf = (bfChromId === "auto_bf" || !bfChromId) ? "rvc_bf_kits" : (bfChromId === "sf2_bf_nyx_vowels" ? "sf2_bf_pro" : bfChromId);
+    const normRv = (rivalChromId === "auto_dad" || !rivalChromId) ? "auto_rival" : rivalChromId;
+    if (normBf && $("selBfChromatic") && Array.from($("selBfChromatic").options).some((o) => o.value === normBf)) {
+      $("selBfChromatic").value = normBf;
+    }
+    if (normRv && $("selRivalChromatic") && Array.from($("selRivalChromatic").options).some((o) => o.value === normRv)) {
+      $("selRivalChromatic").value = normRv;
+    }
+    if (rvcPitch !== undefined && $("selRvcPitch")) {
+      const pv = String(rvcPitch === null ? "auto" : rvcPitch);
+      if (Array.from($("selRvcPitch").options).some((o) => o.value === pv)) $("selRvcPitch").value = pv;
+    }
+    refreshRvcPitchVisibility();
+  }
+
+  function readFileAsBase64(file) {
+    return new Promise((resolve, reject) => {
+      const fr = new FileReader();
+      fr.onload = () => resolve(String(fr.result || ""));
+      fr.onerror = () => reject(new Error("No se pudo leer el archivo."));
+      fr.readAsDataURL(file);
+    });
+  }
+
+  function syncCustomSpriteModalUI() {
+    const role = state.csRole || "player";
+    const mode = state.csMode || "template";
+    document.querySelectorAll("#csRoleGroup button").forEach((b) => b.classList.toggle("active", b.dataset.csrole === role));
+    document.querySelectorAll("#csModeGroup button").forEach((b) => b.classList.toggle("active", b.dataset.csmode === mode));
+
+    const lnk = $("lnkDownloadSpriteTpl");
+    if (lnk) {
+      lnk.href = `/api/custom-sprites/template?role=${encodeURIComponent(role)}`;
+      lnk.textContent = role === "player"
+        ? "⬇ Plantilla Boyfriend PNG"
+        : (role === "opponent" ? "⬇ Plantilla Rival PNG" : "⬇ Plantilla Bocina (GF) PNG");
+    }
+    if ($("csTemplateBar")) $("csTemplateBar").classList.toggle("hidden", mode === "psych_port");
+    if ($("csPsychJsonSlot")) $("csPsychJsonSlot").classList.toggle("hidden", mode !== "psych_port");
+    if ($("csXmlSlot")) $("csXmlSlot").classList.toggle("hidden", mode !== "sparrow" && mode !== "psych_port");
+    if ($("csIconSlot")) $("csIconSlot").classList.toggle("hidden", role === "girlfriend");
+
+    if ($("csMainImgTitle") && $("csMainImgSub")) {
+      if (mode === "template") {
+        $("csMainImgTitle").textContent = "Subir Plantilla PNG rellena";
+        $("csMainImgSub").textContent = role === "girlfriend"
+          ? "4 cuadros (Baile Izq, Baile Der, Cheer, Asustada) · Fondo transparente"
+          : "5 cuadros (Idle, ←, ↓, ↑, →) · Fondo transparente recomendado";
+      } else if (mode === "single") {
+        $("csMainImgTitle").textContent = "Subir 1 imagen PNG de tu personaje";
+        $("csMainImgSub").textContent = "El Studio genera automáticamente las animaciones de baile y flechas";
+      } else if (mode === "psych_port") {
+        $("csMainImgTitle").textContent = "Subir Spritesheet del personaje Psych (.png)";
+        $("csMainImgSub").textContent = "La imagen PNG de images/characters/ de tu mod de Psych Engine";
+      } else {
+        $("csMainImgTitle").textContent = "Subir hoja Sparrow (.png)";
+        $("csMainImgSub").textContent = "Spritesheet exportado de Adobe Animate, Psych Engine o GameBanana";
+      }
+    }
+    if ($("btnCreateCustomSprite")) {
+      $("btnCreateCustomSprite").textContent = mode === "psych_port"
+        ? "🔄 Convertir Psych → FNF Mobile y Aplicar"
+        : "✨ Crear Skin y Aplicar";
+    }
+  }
+
+  function openCustomSpriteModal(defaultRole = "player") {
+    state.csRole = ["player", "opponent", "girlfriend"].includes(defaultRole) ? defaultRole : "player";
+    state.csMode = "template";
+    state.csImgB64 = null;
+    state.csXmlB64 = null;
+    state.csIconB64 = null;
+    state.csPsychJsonB64 = null;
+    if ($("csMainImgInput")) $("csMainImgInput").value = "";
+    if ($("csXmlInput")) $("csXmlInput").value = "";
+    if ($("csIconInput")) $("csIconInput").value = "";
+    if ($("csPsychJsonInput")) $("csPsychJsonInput").value = "";
+    if ($("csPsychJsonSub")) $("csPsychJsonSub").textContent = "Sube el archivo characters/tu_personaje.json de Psych Engine (convierte animaciones, offsets, escala y colores)";
+    if ($("csInpName")) $("csInpName").value = "";
+    if ($("csRngScale")) $("csRngScale").value = "1.00";
+    if ($("csLblScale")) $("csLblScale").textContent = "1.00x";
+    if ($("csChkPixel")) $("csChkPixel").checked = false;
+    if ($("csChkFlipX")) $("csChkFlipX").checked = (state.csRole === "player");
+    if ($("csLiveThumb")) { $("csLiveThumb").src = ""; $("csLiveThumb").classList.add("hidden"); }
+    if ($("csLiveEmpty")) $("csLiveEmpty").classList.remove("hidden");
+    if ($("csXmlSub")) $("csXmlSub").textContent = "Obligatorio en Modo Sparrow (Adobe Animate / GameBanana)";
+    if ($("csIconSub")) $("csIconSub").textContent = "Si lo dejas vacío, se crea automático recortando la cara";
+    syncCustomSpriteModalUI();
+    renderCustomSkinsList();
+    if ($("customSpriteModal")) $("customSpriteModal").classList.remove("hidden");
+  }
+
+  function renderCustomSkinsList() {
+    const wrap = $("csSavedList");
+    const cnt = $("csSavedCount");
+    const items = state.customCharacters || [];
+    if (cnt) cnt.textContent = String(items.length);
+    if (!wrap) return;
+    if (!items.length) {
+      wrap.innerHTML = `<div class="empty-hint" style="grid-column:1/-1; padding:10px;">Aún no creas sprites personalizados. ¡Descarga una plantilla o sube un PNG arriba!</div>`;
+      return;
+    }
+    const roleNames = { player: "Jugador (BF)", opponent: "Rival", girlfriend: "Bocina (GF)" };
+    wrap.innerHTML = "";
+    for (const ch of items) {
+      const card = document.createElement("div");
+      card.className = "cs-saved-card";
+      card.innerHTML = `
+        <img src="/api/characters/${encodeURIComponent(ch.id)}/preview?v=${state.charPreviewVer}" alt="${escapeHtml(ch.name)}" />
+        <div class="cs-saved-meta">
+          <strong>${escapeHtml(ch.name)}</strong>
+          <span>${escapeHtml(roleNames[ch.role] || ch.role)} · ${ch.scale || 1}x</span>
+        </div>
+        <div class="cs-saved-acts">
+          <button type="button" class="btn-mini cs-use-btn" title="Seleccionar en la canción actual">Usar</button>
+          <a class="btn-mini" href="/api/custom-sprites/download-mobile-zip?id=${encodeURIComponent(ch.id)}" download title="Descargar este personaje como ZIP listo para FNF Mobile (Android)">⬇ Mobile</a>
+          <button type="button" class="btn-mini btn-danger cs-del-btn" title="Eliminar skin">✕</button>
+        </div>
+      `;
+      card.querySelector(".cs-use-btn").onclick = () => {
+        const selId = ch.role === "player" ? "selPlayerChar" : (ch.role === "girlfriend" ? "selGfChar" : "selOpponentChar");
+        const modSelId = ch.role === "player" ? "modSelPlayerChar" : (ch.role === "girlfriend" ? "modSelGfChar" : "modSelOpponentChar");
+        if ($(selId)) $(selId).value = ch.id;
+        if ($(modSelId)) $(modSelId).value = ch.id;
+        syncStudioCharPreviews();
+        syncModalCharPreviews();
+        if (ch.role === "opponent") loadTvCalibForChar(ch.id);
+        if ($("customSpriteModal")) $("customSpriteModal").classList.add("hidden");
+        showToast(`Skin "${ch.name}" seleccionada. Pulsa "Guardar en FNF" para aplicarla a tu canción.`);
+      };
+      card.querySelector(".cs-del-btn").onclick = async () => {
+        if (!confirm(`¿Eliminar tu skin personalizada "${ch.name}"?`)) return;
+        try {
+          const res = await fetch("/api/custom-sprites/delete", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ id: ch.id }),
+          });
+          const d = await safeReadJson(res);
+          if (!d.ok) throw new Error(d.error || "Error eliminando skin");
+          state.charPreviewVer = Date.now();
+          state.characters = d.characters || state.characters;
+          state.customCharacters = d.customCharacters || [];
+          populateCharSelect($("selPlayerChar"), state.characters.players, "bf");
+          populateCharSelect($("modSelPlayerChar"), state.characters.players, "bf");
+          populateCharSelect($("selOpponentChar"), state.characters.opponents, "dad");
+          populateCharSelect($("modSelOpponentChar"), state.characters.opponents, "dad");
+          populateCharSelect($("selGfChar"), state.characters.girlfriends, "gf");
+          populateCharSelect($("modSelGfChar"), state.characters.girlfriends, "gf");
+          syncStudioCharPreviews();
+          syncModalCharPreviews();
+          renderCustomSkinsList();
+          showToast(`Skin "${ch.name}" eliminada.`);
+        } catch (err) {
+          showToast(err.message || "Error eliminando skin", true);
+        }
+      };
+      wrap.appendChild(card);
+    }
+  }
+
+  function bindCustomSpriteAndBfMixEvents() {
+    if ($("selVoiceMixMode")) {
+      $("selVoiceMixMode").onchange = () => {
+        syncVoiceMixUI($("selVoiceMixMode").value);
+        if ($("selVoiceMixMode").value !== "original") {
+          showToast("Modo BF Mix (BETA experimental) elegido. Pulsa '🎤 Aplicar BF Mix (BETA)' para probarlo.");
+        }
+      };
+    }
+    if ($("selBfChromatic")) $("selBfChromatic").onchange = refreshRvcPitchVisibility;
+    if ($("selRivalChromatic")) $("selRivalChromatic").onchange = refreshRvcPitchVisibility;
+    if ($("btnApplyBfMix")) {
+      $("btnApplyBfMix").onclick = () => runRebuild(false);
+    }
+    if ($("btnUploadChromatic") && $("chromUploadInput")) {
+      $("btnUploadChromatic").onclick = () => $("chromUploadInput").click();
+      $("chromUploadInput").onchange = async (e) => {
+        const f = e.target.files && e.target.files[0];
+        if (!f) return;
+        const baseName = f.name.replace(/\.[^.]+$/, "").slice(0, 28);
+        const isRvc = /\.(zip|pth)$/i.test(f.name);
+        const isSf2 = /\.sf2$/i.test(f.name);
+        $("btnUploadChromatic").disabled = true;
+        $("btnUploadChromatic").textContent = isRvc ? "Validando RVC v2..." : (isSf2 ? "Calibrando .SF2..." : "Procesando .WAV...");
+        try {
+          const res = await fetch("/api/bf-mix/upload-chromatic", {
+            method: "POST",
+            headers: {
+              "X-Filename": encodeURIComponent(f.name),
+              "X-Chromatic-Name": encodeURIComponent(baseName),
+              "X-Chromatic-Role": "any",
+            },
+            body: f,
+          });
+          const d = await safeReadJson(res);
+          if (!d.ok) throw new Error(d.error || "Error subiendo modelo RVC / SoundFont / Chromatic");
+          state.chromatics = d.chromatics || state.chromatics;
+          populateChromaticSelects();
+          if (d.chromatic && d.chromatic.id && $("selBfChromatic")) {
+            $("selBfChromatic").value = d.chromatic.id;
+          }
+          refreshRvcPitchVisibility();
+          showToast(`¡Voz "${d.chromatic.name}" instalada! Pulsa 🎤 Aplicar BF Mix (BETA).`);
+        } catch (err) {
+          showToast(err.message || "Error procesando archivo RVC / .SF2 / .WAV", true);
+        } finally {
+          $("btnUploadChromatic").disabled = false;
+          $("btnUploadChromatic").textContent = "+ Subir RVC / .SF2 / .WAV";
+          e.target.value = "";
+        }
+      };
+    }
+
+    if ($("btnOpenCustomSprite")) {
+      $("btnOpenCustomSprite").onclick = () => openCustomSpriteModal("player");
+    }
+    if ($("btnOpenCustomSpriteFromImport")) {
+      $("btnOpenCustomSpriteFromImport").onclick = () => openCustomSpriteModal("opponent");
+    }
+    if ($("btnCloseCustomSprite")) {
+      $("btnCloseCustomSprite").onclick = () => $("customSpriteModal").classList.add("hidden");
+    }
+    if ($("csRoleGroup")) {
+      $("csRoleGroup").onclick = (e) => {
+        const b = e.target.closest("button");
+        if (!b) return;
+        state.csRole = b.dataset.csrole;
+        if ($("csChkFlipX")) $("csChkFlipX").checked = (state.csRole === "player");
+        syncCustomSpriteModalUI();
+      };
+    }
+    if ($("csModeGroup")) {
+      $("csModeGroup").onclick = (e) => {
+        const b = e.target.closest("button");
+        if (!b) return;
+        state.csMode = b.dataset.csmode;
+        syncCustomSpriteModalUI();
+      };
+    }
+    if ($("csRngScale")) {
+      $("csRngScale").oninput = (e) => {
+        if ($("csLblScale")) $("csLblScale").textContent = `${parseFloat(e.target.value || "1").toFixed(2)}x`;
+      };
+    }
+    if ($("csMainImgInput")) {
+      $("csMainImgInput").onchange = async (e) => {
+        const f = e.target.files && e.target.files[0];
+        if (!f) return;
+        try {
+          state.csImgB64 = await readFileAsBase64(f);
+          if ($("csMainImgTitle")) $("csMainImgTitle").textContent = `✅ ${f.name}`;
+          if ($("csLiveThumb")) {
+            $("csLiveThumb").src = state.csImgB64;
+            $("csLiveThumb").classList.remove("hidden");
+          }
+          if ($("csLiveEmpty")) $("csLiveEmpty").classList.add("hidden");
+          if ($("csInpName") && !$("csInpName").value.trim()) {
+            $("csInpName").value = f.name.replace(/\.[^.]+$/, "").replace(/^Plantilla_/i, "").slice(0, 28);
+          }
+        } catch (err) {
+          showToast(err.message || "Error leyendo imagen", true);
+        }
+      };
+    }
+    if ($("csXmlInput")) {
+      $("csXmlInput").onchange = async (e) => {
+        const f = e.target.files && e.target.files[0];
+        if (!f) return;
+        try {
+          state.csXmlB64 = await readFileAsBase64(f);
+          if ($("csXmlSub")) $("csXmlSub").textContent = `✅ ${f.name}`;
+        } catch (err) {
+          showToast(err.message || "Error leyendo XML", true);
+        }
+      };
+    }
+    if ($("csIconInput")) {
+      $("csIconInput").onchange = async (e) => {
+        const f = e.target.files && e.target.files[0];
+        if (!f) return;
+        try {
+          state.csIconB64 = await readFileAsBase64(f);
+          if ($("csIconSub")) $("csIconSub").textContent = `✅ ${f.name}`;
+        } catch (err) {
+          showToast(err.message || "Error leyendo icono", true);
+        }
+      };
+    }
+    if ($("csPsychJsonInput")) {
+      $("csPsychJsonInput").onchange = async (e) => {
+        const f = e.target.files && e.target.files[0];
+        if (!f) return;
+        try {
+          state.csPsychJsonB64 = await readFileAsBase64(f);
+          const txt = await f.text();
+          const pj = JSON.parse(txt);
+          const nAnims = Array.isArray(pj.animations) ? pj.animations.length : 0;
+          if ($("csPsychJsonSub")) $("csPsychJsonSub").textContent = `✅ ${f.name} (${nAnims} animaciones detectadas)`;
+          if ($("csInpName") && !$("csInpName").value.trim()) {
+            $("csInpName").value = (pj.healthicon || f.name.replace(/\.json$/i, "")).slice(0, 28);
+          }
+          if (typeof pj.scale === "number" && $("csRngScale")) {
+            const sc = Math.max(0.5, Math.min(2.0, pj.scale));
+            $("csRngScale").value = sc.toFixed(2);
+            if ($("csLblScale")) $("csLblScale").textContent = `${sc.toFixed(2)}x`;
+          }
+          if (typeof pj.no_antialiasing === "boolean" && $("csChkPixel")) $("csChkPixel").checked = pj.no_antialiasing;
+          if (typeof pj.flip_x === "boolean" && $("csChkFlipX")) $("csChkFlipX").checked = pj.flip_x;
+          if (Array.isArray(pj.healthbar_colors) && pj.healthbar_colors.length >= 3 && $("csInpColor")) {
+            const toHex = (n) => Math.max(0, Math.min(255, Math.round(Number(n) || 0))).toString(16).padStart(2, "0");
+            $("csInpColor").value = `#${toHex(pj.healthbar_colors[0])}${toHex(pj.healthbar_colors[1])}${toHex(pj.healthbar_colors[2])}`;
+          }
+        } catch (err) {
+          showToast("El archivo .json no parece un JSON válido de Psych Engine.", true);
+        }
+      };
+    }
+    if ($("btnCreateCustomSprite")) {
+      $("btnCreateCustomSprite").onclick = async () => {
+        if (state.csMode === "psych_port" && !state.csPsychJsonB64) {
+          showToast("Sube primero el archivo .json del personaje de Psych Engine.", true);
+          return;
+        }
+        if (!state.csImgB64) {
+          showToast("Sube primero la imagen PNG (tu plantilla rellena, PNG o Sparrow).", true);
+          return;
+        }
+        if ((state.csMode === "sparrow" || state.csMode === "psych_port") && !state.csXmlB64) {
+          showToast("Debes subir también el archivo .xml de animaciones Sparrow.", true);
+          return;
+        }
+        const btn = $("btnCreateCustomSprite");
+        btn.disabled = true;
+        btn.textContent = state.csMode === "psych_port" ? "Convirtiendo Psych → FNF Mobile..." : "Empaquetando Sparrow + Icono...";
+        try {
+          const endpoint = state.csMode === "psych_port" ? "/api/custom-sprites/convert-psych" : "/api/custom-sprites/create";
+          const payload = state.csMode === "psych_port"
+            ? {
+                name: ($("csInpName") ? $("csInpName").value.trim() : "") || "",
+                role: state.csRole,
+                psychJsonBase64: state.csPsychJsonB64,
+                imageBase64: state.csImgB64,
+                xmlBase64: state.csXmlB64,
+                iconBase64: state.csIconB64,
+                scale: parseFloat($("csRngScale") ? $("csRngScale").value : "1") || 1.0,
+                isPixel: Boolean($("csChkPixel") && $("csChkPixel").checked),
+                flipX: Boolean($("csChkFlipX") && $("csChkFlipX").checked),
+              }
+            : {
+                name: ($("csInpName") ? $("csInpName").value.trim() : "") || "",
+                role: state.csRole,
+                mode: state.csMode,
+                imageBase64: state.csImgB64,
+                xmlBase64: state.csMode === "sparrow" ? state.csXmlB64 : null,
+                iconBase64: state.csIconB64,
+                scale: parseFloat($("csRngScale") ? $("csRngScale").value : "1") || 1.0,
+                isPixel: Boolean($("csChkPixel") && $("csChkPixel").checked),
+                flipX: Boolean($("csChkFlipX") && $("csChkFlipX").checked),
+                iconColor: ($("csInpColor") ? $("csInpColor").value : "#38bdf8"),
+              };
+          const res = await fetch(endpoint, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(payload),
+          });
+          const d = await safeReadJson(res);
+          if (!d.ok) throw new Error(d.error || "Error creando skin personalizada");
+          state.charPreviewVer = Date.now();
+          state.characters = d.characters || state.characters;
+          state.customCharacters = d.customCharacters || [];
+
+          populateCharSelect($("selPlayerChar"), state.characters.players, "bf");
+          populateCharSelect($("modSelPlayerChar"), state.characters.players, "bf");
+          populateCharSelect($("selOpponentChar"), state.characters.opponents, "dad");
+          populateCharSelect($("modSelOpponentChar"), state.characters.opponents, "dad");
+          populateCharSelect($("selGfChar"), state.characters.girlfriends, "gf");
+          populateCharSelect($("modSelGfChar"), state.characters.girlfriends, "gf");
+
+          const ch = d.character;
+          if (ch && ch.id) {
+            const selId = ch.role === "player" ? "selPlayerChar" : (ch.role === "girlfriend" ? "selGfChar" : "selOpponentChar");
+            const modSelId = ch.role === "player" ? "modSelPlayerChar" : (ch.role === "girlfriend" ? "modSelGfChar" : "modSelOpponentChar");
+            if ($(selId)) $(selId).value = ch.id;
+            if ($(modSelId)) $(modSelId).value = ch.id;
+            if (ch.role === "opponent") loadTvCalibForChar(ch.id);
+          }
+          syncStudioCharPreviews();
+          syncModalCharPreviews();
+          renderCustomSkinsList();
+          if ($("skinGalleryBox") && !$("skinGalleryBox").classList.contains("hidden")) {
+            renderSkinGallery(state.skinGalleryRole);
+          }
+          showToast(`✨ ¡Skin "${ch.name}" creada y seleccionada! Pulsa "Guardar en FNF" para aplicarla.`);
+          if ($("customSpriteModal")) $("customSpriteModal").classList.add("hidden");
+        } catch (err) {
+          showToast(err.message || "Error creando skin personalizada", true);
+        } finally {
+          btn.disabled = false;
+          btn.textContent = "✨ Crear Skin y Aplicar";
+        }
+      };
+    }
   }
 
   // Expose clean shared API for chart_editor_pro.js & playlists_ui.js

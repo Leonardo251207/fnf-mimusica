@@ -2,6 +2,28 @@
 
 All notable changes to **FNF MiMusica Studio** are documented here.
 
+## [v11.0.0] — Real RVC v2 AI Voice Cloning, Psych Engine → FNF Mobile Converter & Android ZIP TV-Head Fix
+### Added
+- **Pure-PyTorch RVC v2 AI Voice Cloning Engine (`engine/rvc_engine.py` + `bf_voice_synth.py`):** Clones any song's vocal track in Spanish or English so Boyfriend sings the real lyrics using `ContentVec (lengyue233/content-vec-best) + TorchFCPE + RVC v2 NSF-HiFiGAN + FAISS` with zero `fairseq` dependency (runs on both PC CPU and Google Colab GPU).
+  - **4 Built-In Public Boyfriend RVC v2 Models** (downloaded on demand into gitignored `models/rvc/` with HTTP Range resume): `Boyfriend IA RVC v2 (Kits.AI)`, `Weights.gg`, `Funkadelix`, and `Clásico FNF`.
+  - **Custom RVC v2 Model Upload & Pitch Control:** Upload any `.zip` (`.pth` + `.index`) or standalone `.pth` RVC v2 model up to 350 MB, plus `Auto` or `-12..+12` semitone pitch selector (`#selRvcPitch`).
+  - **Pure-Instrumental Fallback:** Automatically falls back to the multipitch SF2/UTAU chromatic voice engine when a track has no vocals.
+- **Psych Engine → FNF Mobile (V-Slice) Sprite Converter (`engine/custom_sprites.py` + `POST /api/custom-sprites/convert-psych` + `GET /api/custom-sprites/download-mobile-zip`):** Converts Psych Engine characters (`.json` + Sparrow `.png` + `.xml` + optional icon) directly to FNF V-Slice `0.8.6–0.8.9+` / Mobile format (animations, relative offsets, `frameIndices`, `scale`, `flip_x`, `no_antialiasing`, `healthbar_colors`, `camera_position`, `sing_duration`) with live JSON auto-fill and standalone `Skin-<id>-FNF-Mobile.zip` download.
+- **Updated v11.0 Documentation & Showcase Media (`README.md`, `docs/studio-v11-*.png`, `docs/studio-v11-demo.gif`, `docs/FNF-MiMusica-Studio-v11-Demo.mp4`, Colab notebook v11.0).**
+
+### Fixed
+- **TV-Head Missing on Android Unextracted `MiMusica.zip` (`engine/exporter.py`):** `ensureTVHead()` now detects when `FunkinVideoSprite.load()` fails inside an unextracted Android `.zip` archive and extracts `Assets.getBytes(vidPath)` to `mods/.mimusica_tv_cache/` automatically before playback. Added clear MP3/YouTube video guidance in **Portada & TV** and `LEEME_ANDROID.txt`.
+- **RVC v2 `"auto"` String Pitch Handling (`engine/rvc_engine.py`):** Safely normalizes `"auto"`/`""` pitch arguments to automatic range detection.
+
+## [v10.5.0] — Custom Sprite Creator & BF Mix Chromatic/UTAU Synthesis (BETA)
+### Added
+- **Custom Sprite Creator (`engine/custom_sprites.py`):** Downloadable Boyfriend / Rival / GF templates, 1-image auto-animated PNG mode, and Sparrow `.png + .xml` upload with instant PC, Android ZIP, and Psych ZIP packaging.
+- **BF Mix (BETA) Chromatic & OpenUTAU WORLDLINE Engine (`engine/bf_voice_synth.py`):** Multi-character SoundFont/UTAU vocal replacement with live progress bar and experimental BETA labeling.
+
+## [v10.0.0] — Auto-Charter v10 Viterbi 4K Human-Grade Engine
+### Added
+- **Viterbi 4K Dynamic Programming Choreographer, Octave-Folded Multi-BPM Beat Grid, Neural Hold Quantizer & HTDemucs 8-Bit Vocal Rescue** (`+0.1 ms` sync, `92 %` melodic fidelity, zero impossible `< 150 ms` jacks).
+
 ## [v8.6.0] — Interactive Director IA Co-Pilot, Auto+Manual TV-Head Calibrator, Floor-Grounded Skins, Mobile-Safe Subtitles, Aligned Albums & Clean Modern UI
 ### Added
 - **Modern Interactive Director IA Co-Pilot (`engine/ai_assistant.py` + `POST /api/assistant/chat`):** Upgraded `Director IA` into a full interactive assistant (100% local & offline-safe on PC and Mobile Colab) with a clear capability showcase, live chat thread, quick-start chips, and collapsible 4K style drawer:

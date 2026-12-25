@@ -414,6 +414,8 @@ import funkin.graphics.video.FunkinVideoSprite;
 import funkin.play.PlayState;
 import funkin.play.song.Song;
 import haxe.Json;
+import sys.FileSystem;
+import sys.io.File;
 
 class {cls_name} extends Song
 {{
@@ -875,6 +877,34 @@ class {cls_name} extends Song
       }}
 
       var loadedOk:Bool = tvVideo.load(vidPath, [':no-audio']);
+      // Android/Polymod .zip fix: hxvlc/libvlc cannot open .mp4 compressed inside mods/MiMusica.zip.
+      // Extract the lightweight .mp4 to a real local cache file on disk and load from there!
+      if (!loadedOk)
+      {{
+        try
+        {{
+          var vidBytes = Assets.getBytes(vidPath);
+          if (vidBytes != null && vidBytes.length > 2048)
+          {{
+            var cacheDir:String = 'mods/.mimusica_tv_cache';
+            try {{ if (!FileSystem.exists(cacheDir)) FileSystem.createDirectory(cacheDir); }} catch (_e1:Dynamic) {{ cacheDir = '.'; }}
+            var cachePath:String = cacheDir + '/mm-{song_id}.mp4';
+            var needWrite:Bool = true;
+            try
+            {{
+              if (FileSystem.exists(cachePath) && FileSystem.stat(cachePath).size == vidBytes.length)
+                needWrite = false;
+            }}
+            catch (_e2:Dynamic) {{ needWrite = true; }}
+            if (needWrite) File.saveBytes(cachePath, vidBytes);
+            loadedOk = tvVideo.load(cachePath, [':no-audio']);
+          }}
+        }}
+        catch (ze:Dynamic)
+        {{
+          trace('[MiMusica TV-Head] Zip cache fallback error: ' + ze);
+        }}
+      }}
       if (!loadedOk)
       {{
         destroyTVHead();

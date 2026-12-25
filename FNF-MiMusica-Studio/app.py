@@ -63,6 +63,19 @@ from engine.playlist_manager import (
     delete_playlist,
     reorder_playlists,
 )
+from engine.custom_sprites import (
+    generate_template_png,
+    load_custom_characters_registry,
+    create_custom_character,
+    convert_psych_character_to_vslice,
+    build_custom_character_mobile_zip,
+    delete_custom_character,
+)
+from engine.bf_voice_synth import (
+    VOICE_MIX_MODES,
+    list_custom_chromatics,
+    install_custom_chromatic,
+)
 
 JOBS = {}
 JOBS_LOCK = threading.Lock()
@@ -290,6 +303,64 @@ def start_reanalyze_job(song_id: str, payload: dict):
                 job_id,
                 status="error",
                 stage="Error al re-analizar con IA v10.0",
+                error=str(exc),
+            )
+
+    t = threading.Thread(target=worker, daemon=True)
+    t.start()
+    return job_id
+
+
+def start_rebuild_job(song_id: str, payload: dict):
+    """Run rebuild_project (including BF Mix chromatic synthesis & OGG encoding) with real-time progress bar updates!"""
+    job_id = uuid.uuid4().hex[:10]
+    vmix = str(((payload or {}).get("settings") or {}).get("voiceMixMode") or "original").strip().lower()
+    init_stage = (
+        "Preparando síntesis cromática Boyfriend Mix..."
+        if vmix in ("bf_full", "duet_bf", "fnf_classic")
+        else "Preparando exportación de 5 dificultades y audio..."
+    )
+    with JOBS_LOCK:
+        JOBS[job_id] = {
+            "id": job_id,
+            "status": "running",
+            "percent": 6,
+            "stage": init_stage,
+            "songId": song_id,
+            "project": None,
+            "error": None,
+            "createdAt": time.time(),
+            "updatedAt": time.time(),
+        }
+
+    def worker():
+        try:
+            def on_prog(pct, msg):
+                update_job(job_id, percent=max(6, min(99, int(pct))), stage=str(msg))
+
+            p = dict(payload or {})
+            chart_only = bool(p.get("chartOnly", False))
+            on_prog(12, "Actualizando chart y secciones de la canción...")
+            proj = rebuild_project(song_id, p, chart_only=chart_only, progress_cb=on_prog)
+            done_msg = (
+                "¡BF Mix sintetizado y guardado en FNF! Pulsa ▶ Reproducir para escucharlo."
+                if vmix in ("bf_full", "duet_bf", "fnf_classic")
+                else "¡Guardado en mods/MiMusica (Easy → Nightmare)! Pulsa F5 en FNF."
+            )
+            update_job(
+                job_id,
+                status="done",
+                percent=100,
+                stage=done_msg,
+                songId=proj["id"],
+                project=proj,
+            )
+        except Exception as exc:
+            traceback.print_exc()
+            update_job(
+                job_id,
+                status="error",
+                stage="Error guardando o sintetizando audio",
                 error=str(exc),
             )
 
@@ -546,11 +617,57 @@ class StudioHandler(BaseHTTPRequestHandler):
                     "runtime": get_runtime_info(),
                     "stages": STAGES,
                     "characters": get_characters_with_custom_mods(),
+                    "customCharacters": load_custom_characters_registry(),
+                    "chromatics": list_custom_chromatics(),
+                    "voiceMixModes": VOICE_MIX_MODES,
                     "particleThemes": PARTICLE_THEMES,
                     "miMusica": list_mi_musica_files(),
                     "modSongs": list_mod_songs(),
                     "playlists": load_playlists(),
                     "activeJobs": active,
+                })
+                return
+
+            if path == "/api/custom-sprites/template":
+                qs = parse_qs(parsed.query)
+                role = (qs.get("role", ["player"])[0] or "player").strip().lower()
+                raw_png, dl_name = generate_template_png(role)
+                self.send_response(HTTPStatus.OK)
+                self.send_header("Content-Type", "image/png")
+                self.send_header("Content-Disposition", f'attachment; filename="{dl_name}"')
+                self.send_header("Content-Length", str(len(raw_png)))
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                self.wfile.write(raw_png)
+                return
+
+            if path == "/api/custom-sprites/download-mobile-zip":
+                qs = parse_qs(parsed.query)
+                cid = (qs.get("id", [""])[0] or "").strip()
+                fnf_ver = (qs.get("fnf_version", ["0.8.0"])[0] or "0.8.0").strip()
+                raw_zip, dl_name = build_custom_character_mobile_zip(cid, fnf_version=fnf_ver)
+                self.send_response(HTTPStatus.OK)
+                self.send_header("Content-Type", "application/zip")
+                self.send_header("Content-Disposition", f'attachment; filename="{dl_name}"')
+                self.send_header("Content-Length", str(len(raw_zip)))
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                self.wfile.write(raw_zip)
+                return
+
+            if path == "/api/custom-sprites":
+                self._send_json({
+                    "ok": True,
+                    "customCharacters": load_custom_characters_registry(),
+                    "characters": get_characters_with_custom_mods(),
+                })
+                return
+
+            if path == "/api/bf-mix/chromatics":
+                self._send_json({
+                    "ok": True,
+                    "chromatics": list_custom_chromatics(),
+                    "voiceMixModes": VOICE_MIX_MODES,
                 })
                 return
 
@@ -807,6 +924,101 @@ class StudioHandler(BaseHTTPRequestHandler):
         path = unquote(parsed.path)
 
         try:
+            if path == "/api/custom-sprites/create":
+                import base64 as _b64
+                body = self._read_json_body()
+                def _dec_b64(val):
+                    if not val:
+                        return None
+                    s = str(val)
+                    if "," in s and s.lstrip().startswith("data:"):
+                        s = s.split(",", 1)[1]
+                    return _b64.b64decode(s)
+
+                pose_map = None
+                if isinstance(body.get("poseFiles"), dict):
+                    pose_map = {k: _dec_b64(v) for k, v in body["poseFiles"].items() if v}
+
+                entry = create_custom_character(
+                    name=str(body.get("name") or "").strip(),
+                    role=str(body.get("role") or "opponent").strip(),
+                    mode=str(body.get("mode") or "template").strip(),
+                    image_bytes=_dec_b64(body.get("imageBase64")),
+                    xml_bytes=_dec_b64(body.get("xmlBase64")),
+                    icon_bytes=_dec_b64(body.get("iconBase64")),
+                    scale=float(body.get("scale", 1.0) or 1.0),
+                    is_pixel=bool(body.get("isPixel", False)),
+                    flip_x=body.get("flipX") if "flipX" in body else None,
+                    icon_color=str(body.get("iconColor") or "#38bdf8"),
+                    pose_files=pose_map,
+                )
+                self._send_json({
+                    "ok": True,
+                    "character": entry,
+                    "customCharacters": load_custom_characters_registry(),
+                    "characters": get_characters_with_custom_mods(),
+                })
+                return
+
+            if path == "/api/custom-sprites/convert-psych":
+                import base64 as _b64
+                body = self._read_json_body()
+                def _dec_b64_p(val):
+                    if not val:
+                        return None
+                    s = str(val)
+                    if "," in s and s.lstrip().startswith("data:"):
+                        s = s.split(",", 1)[1]
+                    return _b64.b64decode(s)
+
+                entry = convert_psych_character_to_vslice(
+                    psych_json_bytes=_dec_b64_p(body.get("psychJsonBase64")),
+                    image_bytes=_dec_b64_p(body.get("imageBase64")),
+                    xml_bytes=_dec_b64_p(body.get("xmlBase64")),
+                    name=str(body.get("name") or "").strip(),
+                    role=str(body.get("role") or "opponent").strip(),
+                    icon_bytes=_dec_b64_p(body.get("iconBase64")),
+                    scale_override=float(body["scale"]) if body.get("scale") is not None else None,
+                    flip_x_override=bool(body["flipX"]) if "flipX" in body else None,
+                    is_pixel_override=bool(body["isPixel"]) if "isPixel" in body else None,
+                )
+                self._send_json({
+                    "ok": True,
+                    "character": entry,
+                    "customCharacters": load_custom_characters_registry(),
+                    "characters": get_characters_with_custom_mods(),
+                })
+                return
+
+            if path == "/api/custom-sprites/delete":
+                body = self._read_json_body()
+                cid = str(body.get("id") or "").strip()
+                deleted = delete_custom_character(cid)
+                self._send_json({
+                    "ok": True,
+                    "deleted": deleted,
+                    "customCharacters": load_custom_characters_registry(),
+                    "characters": get_characters_with_custom_mods(),
+                })
+                return
+
+            if path == "/api/bf-mix/upload-chromatic":
+                fname = os.path.basename(unquote(self.headers.get("X-Filename", "chromatic.wav")))
+                cname = unquote(self.headers.get("X-Chromatic-Name", "")).strip()
+                crole = re.sub(r"[^a-z]", "", (self.headers.get("X-Chromatic-Role", "any") or "any").lower())
+                length = int(self.headers.get("Content-Length", "0") or "0")
+                if length <= 0 or length > 350 * 1024 * 1024:
+                    self._send_error_json("Archivo RVC / SoundFont / Chromatic inválido (máximo 350 MB).")
+                    return
+                raw_audio = self.rfile.read(length)
+                entry = install_custom_chromatic(cname, raw_audio, orig_filename=fname, role=crole)
+                self._send_json({
+                    "ok": True,
+                    "chromatic": entry,
+                    "chromatics": list_custom_chromatics(),
+                })
+                return
+
             if path == "/api/assistant/chat":
                 body = self._read_json_body()
                 msg = str(body.get("message") or "").strip()
@@ -978,6 +1190,16 @@ class StudioHandler(BaseHTTPRequestHandler):
                     self._send_error_json("ID de canción inválido.")
                     return
                 jid = start_reanalyze_job(sid, body)
+                self._send_json({"ok": True, "jobId": jid})
+                return
+
+            if path == "/api/jobs/rebuild":
+                body = self._read_json_body()
+                sid = str(body.get("songId") or "").strip()
+                if not sid or "/" in sid or ".." in sid:
+                    self._send_error_json("ID de canción inválido.")
+                    return
+                jid = start_rebuild_job(sid, body)
                 self._send_json({"ok": True, "jobId": jid})
                 return
 

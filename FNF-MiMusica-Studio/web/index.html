@@ -3,11 +3,11 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-  <title>FNF MiMusica Studio v10.0 — Auto-Charter IA v10 Viterbi 4K Nivel Humano, TV-Head &amp; Skins</title>
+  <title>FNF MiMusica Studio v11.0 — Auto-Charter IA, Clonación RVC v2, Convertidor Psych→Mobile &amp; TV-Head</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/style.css?v=10.0.0" />
+  <link rel="stylesheet" href="/style.css?v=11.0.0" />
 </head>
 <body>
   <div class="app-shell">
@@ -22,7 +22,7 @@
         <div class="brand-text">
           <div class="brand-title-row">
             <h1>MiMusica Studio</h1>
-            <span class="ver-badge">v10.0</span>
+            <span class="ver-badge">v11.0</span>
           </div>
           <p>FNF 0.8.6–0.8.9+ · Psych · Android</p>
         </div>
@@ -378,8 +378,11 @@
 
               <div class="cfg-group">
                 <div class="char-picker-head">
-                  <span class="section-sublabel" style="margin:0">Personajes / Skins <span class="info-tip" title="Sprites reales del juego. Si instalas una skin propia en mods/, aparecerá aquí automáticamente.">?</span></span>
-                  <button id="btnToggleSkinGallery" type="button" class="btn-mini" title="Abrir galería visual con retratos reales">👁️ Catálogo</button>
+                  <span class="section-sublabel" style="margin:0">Personajes / Skins <span class="info-tip" title="Sprites reales del juego o tus propios sprites personalizados para BF, Rival y Bocinas.">?</span></span>
+                  <div class="char-picker-btns">
+                    <button id="btnOpenCustomSprite" type="button" class="btn-mini btn-accent-mini" title="Crea tus propios sprites (BF, Rival o Bocina) con plantilla descargable o Sparrow">✨ Crear Skin</button>
+                    <button id="btnToggleSkinGallery" type="button" class="btn-mini" title="Abrir galería visual con retratos reales">👁️ Catálogo</button>
+                  </div>
                 </div>
                 <div class="char-preview-grid">
                   <div class="char-slot-card">
@@ -432,6 +435,65 @@
                   <div id="bfRatioSliderWrap" class="bf-slider-wrap hidden">
                     <input id="rngBfVocalRatio" type="range" min="0" max="100" step="5" value="80" />
                     <span class="field-help" style="margin:0">0% Rival · 100% Boyfriend</span>
+                  </div>
+                </div>
+
+                <!-- OPTIONAL BOYFRIEND MIX / COMMUNITY SF2 & UTAU WORLD ENGINE (BETA) -->
+                <div class="field-row bf-mix-box">
+                  <div class="sync-head">
+                    <label>Estilo de voz (BF Mix) <span class="beta-badge" title="Función experimental en desarrollo: la calidad aún se sigue mejorando.">BETA</span> <span class="info-tip" title="Función experimental (BETA): sustituye la voz cantada usando SoundFonts (.sf2) y voces UTAU con WORLD Vocoder. Todavía está en desarrollo y puede variar según la canción. Créditos Apache 2.0: KawaiSprite, NyxTheShield, Kreagato y GenoX.">?</span></label>
+                    <span id="lblVoiceMixTag" class="meta-chip" style="font-size:10.5px;">Original</span>
+                  </div>
+                  <select id="selVoiceMixMode">
+                    <option value="original" selected>Voz original de la canción (Recomendado)</option>
+                    <option value="bf_full">🧪 [BETA] BF Mix Completo (100% Voz Boyfriend)</option>
+                    <option value="duet_bf">🧪 [BETA] Duelo Mix (Rival original vs Tú voz BF)</option>
+                    <option value="fnf_classic">🧪 [BETA] Mix FNF Clásico (Rival SF2/UTAU vs BF)</option>
+                  </select>
+                  <p id="voiceMixHelp" class="field-help compact-help">Mantiene las voces originales del audio tal cual.</p>
+                  <div id="bfMixChromWrap" class="bf-mix-chrom-wrap hidden">
+                    <div class="bf-mix-beta-note">
+                      <strong>⚠️ Experimental (BETA):</strong> elige <strong>Boyfriend IA RVC v2</strong> para que Boyfriend cante la letra real (estilo <em>California</em>) o un banco <strong>SF2/UTAU</strong> para estilo clásico FNF. También puedes subir cualquier modelo <code>.zip/.pth</code> de RVC v2.
+                    </div>
+                    <div class="field-2col">
+                      <div class="field-row">
+                        <label>Voz Boyfriend (RVC v2 / SF2 / UTAU)</label>
+                        <select id="selBfChromatic"></select>
+                      </div>
+                      <div id="rivalChromCol" class="field-row hidden">
+                        <label>Voz Rival (RVC v2 / SF2 / UTAU)</label>
+                        <select id="selRivalChromatic"></select>
+                      </div>
+                    </div>
+                    <div id="rvcPitchWrap" class="field-row hidden">
+                      <label>Ajuste de tono RVC v2 <span class="info-tip" title="Ajusta los semitonos de la voz clonada: Auto detecta la altura ideal; usa +4 a +6 para voces graves masculinas o 0 para mantener el tono exacto.">?</span></label>
+                      <select id="selRvcPitch">
+                        <option value="auto" selected>Auto (Detecta el mejor tono)</option>
+                        <option value="0">0 semitonos (Tono original exacto)</option>
+                        <option value="2">+2 semitonos (Un poco más agudo)</option>
+                        <option value="4">+4 semitonos (Voz grave → BF)</option>
+                        <option value="6">+6 semitonos (Muy grave → BF)</option>
+                        <option value="12">+12 semitonos (+1 octava)</option>
+                        <option value="-2">-2 semitonos (Un poco más grave)</option>
+                        <option value="-4">-4 semitonos (Voz aguda → BF)</option>
+                        <option value="-6">-6 semitonos (Muy aguda → BF)</option>
+                        <option value="-12">-12 semitonos (-1 octava)</option>
+                      </select>
+                    </div>
+                    <div class="bf-mix-chrom-actions">
+                      <input id="chromUploadInput" type="file" accept=".zip,.pth,.sf2,audio/*,.wav,.ogg,.mp3,.flac" hidden />
+                      <button id="btnUploadChromatic" type="button" class="btn-mini" title="Sube cualquier modelo RVC v2 (.zip de Weights.gg/HuggingFace o .pth), SoundFont (.sf2) o Chromatic (.wav)">+ Subir RVC / .SF2 / .WAV</button>
+                      <button id="btnApplyBfMix" type="button" class="btn btn-primary btn-xs" title="Clona/sintetiza la voz (BETA) ahora y actualiza el reproductor y el mod">🎤 Aplicar BF Mix (BETA)</button>
+                    </div>
+                    <div id="bfMixProgWrap" class="bf-mix-prog hidden">
+                      <div class="sync-head">
+                        <span id="bfMixProgStage" style="font-size:11.2px; color:#bae6fd;">Sintetizando voz cromática...</span>
+                        <strong id="bfMixProgPct" style="font-size:11.5px; color:#38bdf8;">0%</strong>
+                      </div>
+                      <div class="progress-track" style="height:7px; margin-top:4px;">
+                        <div id="bfMixProgBar" class="progress-fill" style="width:0%"></div>
+                      </div>
+                    </div>
                   </div>
                 </div>
 
@@ -530,6 +592,7 @@
                   <button id="btnUploadTvVideo" type="button" class="btn btn-ghost btn-xs">Subir MP4</button>
                   <button id="btnRemoveTvVideo" type="button" class="btn btn-ghost btn-xs text-danger hidden">Quitar video</button>
                 </div>
+                <p class="field-help compact-help" style="margin-top:4px;">💡 Si subiste un <strong>MP3</strong> sin video, vincula aquí un link de YouTube o sube un <strong>MP4</strong> para que aparezca la TV. En Android ya funciona incluso dentro de <code>MiMusica.zip</code> sin descomprimir.</p>
 
                 <!-- LIVE VISUAL TV-HEAD CALIBRATION OVER REAL RIVAL SPRITE -->
                 <div id="tvCalibBox" class="tv-calib-box">
@@ -1532,16 +1595,27 @@
             <p id="modVoiceModeHelp" class="field-help compact-help"><strong>Auto:</strong> Detecta 1 cantante, collab o batalla 1v1 automáticamente.</p>
           </div>
         </div>
-        <div class="field-row">
-          <label>¿Quién canta? (Porcentaje de Boyfriend)</label>
-          <select id="modSelBfRatio">
-            <option value="auto" selected>Auto (IA reparte turnos)</option>
-            <option value="100">100% Boyfriend (Solo tú)</option>
-            <option value="80">80% Boyfriend / 20% Rival</option>
-            <option value="65">65% Boyfriend / 35% Rival</option>
-            <option value="50">50% Boyfriend / 50% Rival</option>
-            <option value="duet">Dueto Completo (Ambos)</option>
-          </select>
+        <div class="field-2col">
+          <div class="field-row">
+            <label>¿Quién canta? (% Boyfriend)</label>
+            <select id="modSelBfRatio">
+              <option value="auto" selected>Auto (IA reparte turnos)</option>
+              <option value="100">100% Boyfriend (Solo tú)</option>
+              <option value="80">80% Boyfriend / 20% Rival</option>
+              <option value="65">65% Boyfriend / 35% Rival</option>
+              <option value="50">50% Boyfriend / 50% Rival</option>
+              <option value="duet">Dueto Completo (Ambos)</option>
+            </select>
+          </div>
+          <div class="field-row">
+            <label>Estilo de voz (BF Mix) <span class="beta-badge">BETA</span></label>
+            <select id="modSelVoiceMixMode">
+              <option value="original" selected>Voz original de la canción (Recomendado)</option>
+              <option value="bf_full">🧪 [BETA] BF Mix (100% Voz Boyfriend)</option>
+              <option value="duet_bf">🧪 [BETA] Duelo (Rival original vs BF)</option>
+              <option value="fnf_classic">🧪 [BETA] Mix FNF (Rival + BF)</option>
+            </select>
+          </div>
         </div>
       </div>
 
@@ -1584,6 +1658,10 @@
         </div>
       </div>
 
+      <div class="char-picker-head" style="margin:2px 0 4px;">
+        <span class="section-sublabel" style="margin:0">Personajes de la batalla</span>
+        <button id="btnOpenCustomSpriteFromImport" type="button" class="btn-mini btn-accent-mini">✨ Crear Skin Custom</button>
+      </div>
       <div class="char-preview-grid">
         <div class="char-slot-card">
           <img id="imgModPlayerPrev" class="char-thumb" src="/api/characters/bf/preview?v=8.6.2" alt="Jugador" />
@@ -1867,6 +1945,130 @@
     </div>
   </div>
 
+  <!-- ==================== CUSTOM SPRITE CREATOR MODAL (BF / RIVAL / GF) ==================== -->
+  <div id="customSpriteModal" class="modal hidden">
+    <div class="modal-card modal-guide modal-custom-sprite">
+      <div class="modal-head">
+        <div>
+          <h3>✨ Creador de Sprites Personalizados (PC · Android · Psych)</h3>
+          <p class="modal-sub" style="margin:2px 0 0">Crea tu propio Boyfriend, Rival o Bocina (GF) descargando nuestra plantilla o subiendo tu Sparrow (.png + .xml)</p>
+        </div>
+        <button id="btnCloseCustomSprite" class="btn-icon" title="Cerrar">✕</button>
+      </div>
+
+      <div class="cs-body">
+        <!-- ROLE SELECTOR -->
+        <div class="seg-group seg-full" id="csRoleGroup">
+          <button type="button" data-csrole="player" class="active">🎤 Boyfriend (Tú)</button>
+          <button type="button" data-csrole="opponent">😈 Rival (Oponente)</button>
+          <button type="button" data-csrole="girlfriend">🔊 Bocina (GF)</button>
+        </div>
+
+        <!-- STEP 1: DOWNLOADABLE TEMPLATE BAR -->
+        <div id="csTemplateBar" class="cs-template-bar">
+          <div class="cs-tpl-copy">
+            <strong>Paso 1 (Opcional): Descarga la plantilla lista para dibujar</strong>
+            <span id="csTplDesc">Cuadrícula transparente para ibisPaint X, Photoshop o Aseprite. Dibuja dentro de los cuadros y súbela tal cual — el Studio recorta etiquetas y bordes automáticamente.</span>
+          </div>
+          <div class="cs-tpl-btns">
+            <a id="lnkDownloadSpriteTpl" class="btn btn-secondary btn-xs" href="/api/custom-sprites/template?role=player" download>⬇ Plantilla PNG</a>
+            <a class="btn btn-ghost btn-xs" href="/api/custom-sprites/template?role=icon" download>⬇ Plantilla Icono</a>
+          </div>
+        </div>
+
+        <!-- STEP 2: UPLOAD MODE SWITCHER -->
+        <div class="seg-group seg-full" id="csModeGroup">
+          <button type="button" data-csmode="template" class="active">🧩 Plantilla</button>
+          <button type="button" data-csmode="single">🖼️ 1 Imagen PNG</button>
+          <button type="button" data-csmode="sparrow">⚙️ Sparrow XML</button>
+          <button type="button" data-csmode="psych_port">🔄 Psych → Mobile</button>
+        </div>
+
+        <div class="cs-upload-grid">
+          <label class="mod-stem-slot hidden" id="csPsychJsonSlot">
+            <input id="csPsychJsonInput" type="file" accept=".json,application/json" hidden />
+            <span class="ms-ico">🔄</span>
+            <div class="ms-copy">
+              <strong>Personaje Psych Engine (.json)</strong>
+              <span id="csPsychJsonSub">Sube el archivo <code>characters/tu_personaje.json</code> de Psych Engine (convierte animaciones, offsets, escala y colores)</span>
+            </div>
+          </label>
+
+          <label class="mod-stem-slot" id="csMainImgSlot">
+            <input id="csMainImgInput" type="file" accept="image/png,image/webp,image/jpeg" hidden />
+            <span class="ms-ico">🎨</span>
+            <div class="ms-copy">
+              <strong id="csMainImgTitle">Subir Plantilla PNG rellena</strong>
+              <span id="csMainImgSub">5 poses (Idle, ←, ↓, ↑, →) · Fondo transparente recomendado</span>
+            </div>
+          </label>
+
+          <label class="mod-stem-slot hidden" id="csXmlSlot">
+            <input id="csXmlInput" type="file" accept=".xml,text/xml,application/xml" hidden />
+            <span class="ms-ico">📄</span>
+            <div class="ms-copy">
+              <strong>Archivo Sparrow .xml</strong>
+              <span id="csXmlSub">Obligatorio en Modo Sparrow (Adobe Animate / GameBanana)</span>
+            </div>
+          </label>
+
+          <label class="mod-stem-slot" id="csIconSlot">
+            <input id="csIconInput" type="file" accept="image/png,image/webp" hidden />
+            <span class="ms-ico">❤️</span>
+            <div class="ms-copy">
+              <strong>Icono de vida (Opcional)</strong>
+              <span id="csIconSub">Si lo dejas vacío, se crea automático recortando la cara</span>
+            </div>
+          </label>
+        </div>
+
+        <!-- LIVE PREVIEW + SETTINGS -->
+        <div class="cs-config-row">
+          <div class="cs-preview-box">
+            <img id="csLiveThumb" class="cs-live-thumb hidden" alt="Vista previa" />
+            <span id="csLiveEmpty" class="cs-live-empty">Vista previa</span>
+          </div>
+          <div class="cs-fields">
+            <div class="field-2col">
+              <div class="field-row">
+                <label>Nombre de la Skin</label>
+                <input id="csInpName" type="text" maxlength="32" placeholder="Ej. Mi OC / Goku / Gatito" />
+              </div>
+              <div class="field-row">
+                <div class="sync-head">
+                  <label>Tamaño</label>
+                  <strong id="csLblScale">1.00x</strong>
+                </div>
+                <input id="csRngScale" type="range" min="0.50" max="2.00" step="0.05" value="1.00" />
+              </div>
+            </div>
+            <div class="cs-checks-row">
+              <label class="rec-chk"><input id="csChkPixel" type="checkbox" /> Pixel Art (sin borrosidad)</label>
+              <label class="rec-chk"><input id="csChkFlipX" type="checkbox" checked /> Voltear X (mira al rival)</label>
+              <label class="color-pick" style="margin-left:auto;">
+                <span>Color barra</span>
+                <input id="csInpColor" type="color" value="#38bdf8" />
+              </label>
+            </div>
+          </div>
+        </div>
+
+        <div class="modal-actions" style="margin-top:6px;">
+          <button id="btnCreateCustomSprite" type="button" class="btn btn-primary" style="flex:1;">✨ Crear Skin y Aplicar</button>
+        </div>
+
+        <!-- MY CUSTOM SKINS LIST -->
+        <div class="cs-saved-wrap">
+          <div class="esp-head">
+            <strong>Mis Skins Personalizadas (<span id="csSavedCount">0</span>)</strong>
+            <span class="field-help" style="margin:0">Se incluyen automáticamente en PC, Android ZIP y Psych ZIP</span>
+          </div>
+          <div id="csSavedList" class="cs-saved-list"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <!-- ==================== STICKY MOBILE BOTTOM DOCK (<= 920px) ==================== -->
   <nav id="mobileBottomDock" class="mobile-bottom-dock" aria-label="Exportar y navegación móvil">
     <div class="mob-dock-actions">
@@ -1896,8 +2098,8 @@
 
   <div id="toast" class="toast hidden"></div>
 
-  <script src="/app.js?v=10.0.0"></script>
-  <script src="/chart_editor_pro.js?v=10.0.0"></script>
-  <script src="/playlists_ui.js?v=10.0.0"></script>
+  <script src="/app.js?v=11.0.0"></script>
+  <script src="/chart_editor_pro.js?v=10.5.0"></script>
+  <script src="/playlists_ui.js?v=10.5.0"></script>
 </body>
 </html>

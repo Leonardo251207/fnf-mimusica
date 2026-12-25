@@ -58,7 +58,8 @@ PASOS (30 segundos, NO necesitas ZArchiver ni PC):
    `mods/MiMusica.zip` o `mods/MiMusica-<cancion>.zip`).
 4. Cierra FNF Mobile por completo (deslizalo de apps recientes) y vuelve
    a abrirlo -> entra a **Freeplay** -> tus canciones ya aparecen con
-   portada, colores, audio completo, subtitulos y Easy -> Nightmare!
+   portada, colores, audio completo, video TV-Head (auto-extraido),
+   subtitulos y Easy -> Nightmare!
 
 ================================================================
   METODO 2 (OPCIONAL — EXTRAIDO CON ZARCHIVER, PARA VIDEO TV-HEAD)
@@ -355,6 +356,7 @@ def build_android_mod_zip(
                         files_added += 1
 
         # 5) Per-song data, audio stems, scripts, albums (including Sparrow XML!), banners, and optional mobile TV-Head video
+        custom_char_ids = set()
         n_sel = max(1, len(selected_ids))
         for idx_s, sid in enumerate(selected_ids):
             base_pct = 18 + int((idx_s / float(n_sel)) * 74)
@@ -375,6 +377,9 @@ def build_android_mod_zip(
                             if isinstance(chars, dict):
                                 if fn.endswith("-erect.json"):
                                     chars["instrumental"] = ""
+                                for ck in (chars.get("player"), chars.get("opponent"), chars.get("girlfriend")):
+                                    if ck:
+                                        custom_char_ids.add(str(ck).strip())
                                 for vk in (chars.get("playerVocals") or ["bf"]) + (chars.get("opponentVocals") or ["dad"]):
                                     if vk:
                                         req_vocal_files.add(f"voices-{str(vk).lower()}.ogg")
@@ -452,6 +457,39 @@ def build_android_mod_zip(
                     files_added += 1
                     videos_added += 1
 
+        # 6) Bundle custom character sprites (V-Slice JSON + Sparrow PNG/XML + Health Icon + Preview + Registry)
+        chars_dir = os.path.join(MOD_DIR, "data", "characters")
+        if os.path.isdir(chars_dir):
+            # Include any custom character referenced by exported songs OR created in Studio (`custom-*.json`)
+            cand_cids = set(custom_char_ids)
+            if not is_single_stackable:
+                for fn in os.listdir(chars_dir):
+                    if fn.endswith(".json"):
+                        cand_cids.add(fn[:-5])
+            bundled_cids = set()
+            for cid in sorted(cand_cids):
+                cj = os.path.join(chars_dir, f"{cid}.json")
+                if not os.path.isfile(cj):
+                    continue
+                zf.write(cj, f"data/characters/{cid}.json")
+                files_added += 1
+                bundled_cids.add(cid)
+                for rel_c in (
+                    os.path.join("images", "characters", f"{cid}.png"),
+                    os.path.join("images", "characters", f"{cid}.xml"),
+                    os.path.join("images", "icons", f"icon-{cid}.png"),
+                    os.path.join("images", "char_previews", f"{cid}.png"),
+                ):
+                    cp = os.path.join(MOD_DIR, rel_c)
+                    if os.path.isfile(cp):
+                        ctype = zipfile.ZIP_STORED if cp.lower().endswith(".png") else zipfile.ZIP_DEFLATED
+                        zf.write(cp, rel_c.replace("\\", "/"), compress_type=ctype)
+                        files_added += 1
+            reg_p = os.path.join(MOD_DIR, "data", "custom_characters.json")
+            if bundled_cids and os.path.isfile(reg_p):
+                zf.write(reg_p, "data/custom_characters.json")
+                files_added += 1
+
     _prog(98, "Finalizando archivo Android ZIP...")
 
     # Auto-mirror to Google Drive (when mounted in Colab) for instant 2-second 50MB/s downloads!
@@ -496,10 +534,15 @@ def import_existing_android_zip(zip_path: str) -> dict:
 
     allowed_prefixes = (
         "data/songs/",
+        "data/characters/",
+        "data/custom_characters.json",
         "songs/",
         "scripts/songs/",
         "data/ui/freeplay/albums/",
         "images/freeplay/albumRoll/",
+        "images/characters/",
+        "images/icons/",
+        "images/char_previews/",
         "images/mimusica/",
         "videos/videos/",
     )

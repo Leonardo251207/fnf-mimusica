@@ -625,10 +625,11 @@ def get_character_preview_bytes(char_id: str) -> tuple[bytes, str]:
 
 def get_characters_with_custom_mods() -> dict:
     """
-    Return the standard `CHARACTERS` catalog enriched with any custom skins
-    installed by the player in `funkin-windows-64bit/mods/*/data/characters/*.json`
-    (or Psych `mods/*/characters/*.json`) so custom skins are immediately selectable
-    AND automatically previewed with their real sprite!
+    Return the standard `CHARACTERS` catalog enriched with:
+      1. Custom skins created inside the Studio (`MOD_DIR/data/custom_characters.json`)
+         pinned cleanly in their exact role (`players`, `opponents`, `girlfriends`).
+      2. Any external custom mod skins installed in `mods/*/data/characters/*.json`
+         (or Psych `mods/*/characters/*.json`).
     """
     out = {
         "players": [dict(c) for c in CHARACTERS.get("players", [])],
@@ -636,6 +637,31 @@ def get_characters_with_custom_mods() -> dict:
         "girlfriends": [dict(c) for c in CHARACTERS.get("girlfriends", [])],
     }
     known_ids = {c["id"] for g in out.values() for c in g}
+
+    # 1) Studio Custom Skins Registry first (exact role placement!)
+    reg_p = os.path.join(MOD_DIR, "data", "custom_characters.json")
+    if os.path.isfile(reg_p):
+        try:
+            reg = json.load(open(reg_p, "r", encoding="utf-8"))
+            entries = reg.get("characters") if isinstance(reg, dict) else reg
+            for e in (entries or []):
+                cid = str(e.get("id") or "").strip()
+                if not cid or cid in known_ids:
+                    continue
+                if not os.path.isfile(os.path.join(MOD_DIR, "data", "characters", f"{cid}.json")):
+                    continue
+                known_ids.add(cid)
+                nm = str(e.get("name") or cid).strip()
+                role = str(e.get("role") or "opponent").strip().lower()
+                item = {"id": cid, "label": f"✨ {nm} (Custom)", "custom": True, "studioCustom": True, "role": role}
+                if role == "player":
+                    out["players"].insert(0, dict(item))
+                elif role == "girlfriend":
+                    out["girlfriends"].insert(0, dict(item))
+                else:
+                    out["opponents"].insert(0, dict(item))
+        except Exception:
+            pass
 
     custom_found = []
     for root in _search_roots():
@@ -663,7 +689,6 @@ def get_characters_with_custom_mods() -> dict:
                 custom_found.append({"id": cid, "label": f"★ {label} ({mod_name})", "custom": True})
 
     if custom_found:
-        # Custom skins can be played as Player OR Opponent (and GF if name hints speaker/gf)
         for item in custom_found:
             out["players"].append(dict(item))
             out["opponents"].append(dict(item))

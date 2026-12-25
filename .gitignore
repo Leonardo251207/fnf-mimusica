@@ -2,27 +2,27 @@
 FNF-MiMusica-Studio/.venv/
 FNF-MiMusica-Studio/requirements-lock.txt
 
-# CachÃƒÂ© temporal de stems WAV (~50-60MB c/u), modelos pesados y anÃƒÂ¡lisis de audio
+# Caché temporal de stems WAV (~50-60MB c/u), modelos pesados y análisis de audio
 FNF-MiMusica-Studio/projects/
 FNF-MiMusica-Studio/models/
+FNF-MiMusica-Studio/.local_voice_cache/
 
-# Carpeta del juego FNF v0.8.6 y canciones personales (cada usuario usa su propia copia de FNF y su propia mÃƒÂºsica!)
-funkin-windows-64bit/
-Mi Musica/*
-!Mi Musica/.gitkeep
+# Carpeta temporal de subida a GameBanana
 GameBanana_Upload/
 
-# CachÃƒÂ©s de Python y archivos temporales
+# Cachés de Python y archivos temporales
 **/__pycache__/
 *.pyc
 *.pyo
 *.tmp.wav
 .DS_Store
 Thumbs.db
-*.log
 
-# Archivos locales personales y videos promocionales
+# Logs de errores del juego y credenciales locales
+funkin-windows-64bit/crash/
+*.log
 FNF-MiMusica-Studio/cookies.txt
+cookies.txt
+
 FNF-MiMusica-Studio/playlists.json
-Promo_Videos/
-FNF-MiMusica-Studio/android_mod/
+

@@ -125,6 +125,10 @@ DEFAULT_SETTINGS = {
     "chartSource": "auto",      # auto | vocals | melody | hybrid
     "voiceMode": "auto",        # auto | solo | duet | rap_battle
     "bfVocalRatio": "auto",     # auto | 100 | 80 | 65 | 50 | 35 | duet | int(0..100)
+    "voiceMixMode": "original", # original | bf_full | duet_bf | fnf_classic
+    "bfChromaticId": "rvc_bf_kits",
+    "rivalChromaticId": "auto_rival",
+    "rvcPitchShift": "auto",    # auto | -12..+12 semitones for RVC v2 cloning
     "perfMode": "full",         # lite | balanced | full
     "processingMode": "balanced",  # fast | balanced | quality
     "particlesEnabled": True,   # themed falling confetti/particles in intense moments

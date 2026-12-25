@@ -44,27 +44,27 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.meta.outputs.tag }}
-          name: "🎤 FNF MiMusica Studio ${{ steps.meta.outputs.tag }} (Instalador PC Blindado + Personajes + IA v8.6 Melodía + Android Multi-Canción)"
+          name: "🎤 FNF MiMusica Studio ${{ steps.meta.outputs.tag }} (Clonación Boyfriend IA RVC v2 + Psych → Mobile + TV-Head Android ZIP + Auto-Charter v10)"
           draft: false
           prerelease: false
           generate_release_notes: true
           body: |
-            ## 🎤 FNF MiMusica Studio ${{ steps.meta.outputs.tag }} — Open-Source FNF Auto-Charter, Personajes, Mobile UI Pro, Psych Engine & Spotify Playlists
+            ## 🎤 FNF MiMusica Studio ${{ steps.meta.outputs.tag }} — Clonación de Voz Boyfriend RVC v2, Convertidor Psych → FNF Mobile, Auto-Charter v10 & TV-Head Android
 
             > **🎮 Compatible FNF Versions:** **Friday Night Funkin' `v0.8.6 – v0.8.9+` (Official V-Slice PC & Android)** + **Psych Engine `0.6.3 / 0.7.3 / 1.0` (PC & Android)**.
-            > **⚠️ Requisitos importantes:** Windows 10/11 64-bit · 8 GB RAM · ~4 GB libres para modelos IA locales · Copia oficial de FNF (0 canciones comerciales ni binarios incluidos).
+            > **⚠️ Requisitos importantes:** Windows 10/11 64-bit · 8 GB RAM · ~4–5 GB libres para modelos IA locales · Copia oficial de FNF (0 canciones comerciales ni binarios incluidos).
 
             ### ⚡ Instalación Rápida (Windows 64-bit)
-            1. Descarga **`FNF-MiMusica-Studio-${{ steps.meta.outputs.tag }}-Windows.zip`** abajo y descomprímelo.
-            2. Descarga **Friday Night Funkin' oficial (`v0.8.6–v0.8.9`)** desde [FunkinCrew GitHub](https://github.com/FunkinCrew/Funkin/releases) o [itch.io](https://ninja-muffin24.itch.io/funkin) y colócalo dentro de `funkin-windows-64bit/Funkin.exe`.
+            1. Descarga **`FNF-MiMusica-Studio-${{ steps.meta.outputs.tag }}-Windows.zip`** abajo y **descomprímelo**.
+            2. Descarga **Friday Night Funkin' oficial (`v0.8.6–v0.8.9+`)** desde [FunkinCrew GitHub](https://github.com/FunkinCrew/Funkin/releases) o [itch.io](https://ninja-muffin24.itch.io/funkin) y colócalo dentro de `funkin-windows-64bit/Funkin.exe`.
             3. La primera vez ejecuta **`Instalar_FNF_Studio.bat`**; luego solo abre **`Abrir_FNF_Studio.bat`**.
-            4. Pega **cualquier URL de YouTube** o arrastra un **MP3/WAV** — el Studio crea automáticamente `mods/MiMusica/` y genera **Easy, Normal, Hard, Erect y Nightmare**.
+            4. Pega **cualquier URL de YouTube** o sube tus **MP3/WAV** — el Studio crea `mods/MiMusica/` con **Easy → Nightmare**, clonación opcional **Boyfriend RVC v2**, **TV-Head** y **Playlists**.
 
             ### ✨ Novedades en ${{ steps.meta.outputs.tag }}
-            - **🛠️ Instalador PC Blindado (`Instalar_FNF_Studio.bat` v8.3):** Descarga FFmpeg portable directo (sin bloqueos de `winget`), activa `UV_NATIVE_TLS` y `UV_LINK_MODE=copy` (compatible con antivirus y OneDrive), reintenta automáticamente con Python 3.12 / 3.11 / Python local y muestra el error exacto si algo falla.
-            - **🎭 Selector de Personajes (Jugador, Rival y GF):** Cambia a Boyfriend, Pico, Darnell, Tankman, Skid & Pump, Mommy Mearest, Senpai, Monster, Nene y variantes Dark/Navidad/Pixel tanto al importar una canción como en la configuración (compatible con FNF PC, Android y Psych Engine).
-            - **📱 Multi-Canción sin límites en Android:** Los archivos ZIP de canción individual ahora son apilables en `mods/` (título y `data/levels/mimusica-<cancion>.json` únicos), el selector móvil soporta `audio/*`, el menú se cierra automáticamente para mostrar el progreso de la 2ª/3ª canción, y el botón muestra el conteo exacto de canciones + guardado automático en Google Drive.
-            - **🎻 Motor Melódico Acústico IA v8.6 (Sin voz / Instrumental):** Log-Mel SuperFlux + CQT Skyline armónico con precisión de 10 ms en música clásica, orquestal, piano, synth y chiptune sin depender de voces.
-            - **🟣 Exportador Psych Engine (`Psych ZIP`) + Editor Pro 8C + Playlists tipo Spotify + TV-Head en vivo:** Todo gratis y 100 % Open Source.
+            - **🔥 Motor de Clonación de Voz IA RVC v2 (BETA):** Haz que **Boyfriend cante la letra real** en español o inglés usando `ContentVec + TorchFCPE + NSF-HiFiGAN + FAISS` en PyTorch puro (PC CPU y Google Colab GPU). Incluye 4 modelos públicos de Boyfriend RVC v2 descargables bajo demanda (`Kits.AI`, `Weights.gg`, `Funkadelix`, `Clásico FNF`), selector de tono y subida de modelos `.zip`/`.pth` propios.
+            - **🔄 Convertidor Directo `Psych Engine → FNF Mobile (V-Slice)`:** Convierte personajes de Psych Engine (`.json` + Sparrow `.png` + `.xml` + ícono) a formato V-Slice `0.8.6–0.8.9+` / Mobile y descarga un **`Skin-*-FNF-Mobile.zip`** independiente listo para `mods/`.
+            - **📺 TV-Head Arreglada en Android `.zip` sin Descomprimir:** Extracción automática a caché local cuando `MiMusica.zip` se carga sin extraer en FNF Mobile, más guía clara para MP3 locales en **Portada & TV**.
+            - **🎨 Creador de Sprites Personalizados + 37 Skins Reales:** Plantilla descargable, modo 1 PNG animado, Sparrow `.png + .xml` y previsualizaciones reales in-game.
+            - **🧠 Auto-Charter IA v10 Viterbi 4K + Editor Pro 8C + Playlists tipo Spotify + Modo Modder + Modo Ligero Android:** Todo 100 % gratis y Open Source.
           files: |
             dist/FNF-MiMusica-Studio-*-Windows.zip
